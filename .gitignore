@@ -72,3 +72,10 @@ package-lock.json
 # generated report exports (dev runs of the export menu)
 /backend/data/exports/
 /backend/data/*.db.backup-*
+
+# local analysis output (graphify graph build — 100+ MB, rebuilt with
+# `graphify update .`), manual QA screenshots from Playwright MCP sessions,
+# and a fetched shadcn doc dump
+/graphify-out/
+/.playwright-mcp/
+/docs/shadcn-llms.txt
