@@ -130,6 +130,30 @@
   --sidebar-ring: #0f62fe;
 }
 
+/**
+ * Browser-generated UI follows the active theme.
+ *
+ * `color-scheme` declares the palette to the browser, so the controls it draws
+ * itself — the schedule import dialog's file input, scrollbars, and the rest —
+ * render in the theme's own colors instead of the user-agent default, and
+ * `accent-color` paints checkboxes, radios, and progress fills with the IBM
+ * Blue accent. Text selection keeps the ink-on-accent pairing the theme
+ * already uses for primary buttons.
+ */
+:root {
+  color-scheme: light;
+  accent-color: var(--primary);
+}
+
+.dark {
+  color-scheme: dark;
+}
+
+::selection {
+  background-color: var(--primary);
+  color: var(--primary-foreground);
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;

@@ -23,7 +23,10 @@ function Tabs({
 }
 
 const tabsListVariants = cva(
-  "group/tabs-list inline-flex w-fit items-center justify-center rounded p-[3px] text-muted-foreground group-data-horizontal/tabs:h-8 group-data-vertical/tabs:h-fit group-data-vertical/tabs:flex-col data-[variant=line]:rounded-none",
+  // A long row scrolls inside the list instead of pushing the page wide:
+  // `w-fit` keeps the list hugging its triggers, `max-w-full overflow-x-auto`
+  // caps it at the container when the labels do not all fit.
+  "group/tabs-list inline-flex w-fit max-w-full items-center justify-center overflow-x-auto rounded p-[3px] text-muted-foreground group-data-horizontal/tabs:h-8 group-data-vertical/tabs:h-fit group-data-vertical/tabs:flex-col data-[variant=line]:rounded-none",
   {
     variants: {
       variant: {

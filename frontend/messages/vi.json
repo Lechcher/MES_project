@@ -20,7 +20,9 @@
       "home": "Trang chủ",
       "noDepartment": "Không có phòng ban",
       "noRole": "Không có vai trò",
-      "signOut": "Đăng xuất"
+      "signOut": "Đăng xuất",
+      "menu": "Trình đơn",
+      "menuTitle": "Điều hướng"
     },
     "apps": {
       "jobs": {
@@ -75,7 +77,8 @@
       "system": "Theo hệ thống",
       "light": "Sáng",
       "dark": "Tối"
-    }
+    },
+    "skipToContent": "Bỏ đến nội dung chính"
   },
   "auth": {
     "signInTitle": "Đăng nhập vào MES Prototype",
@@ -930,7 +933,8 @@
       "aiBotTitle": "Bot chat AI",
       "aiBotDescription": "Bot riêng chỉ trả lời câu hỏi qua agent chỉ đọc. Tạo bằng @BotFather — hai bot cần hai token khác nhau.",
       "aiBotToken": "Token bot AI",
-      "aiBotEnabled": "Bật bot chat AI"
+      "aiBotEnabled": "Bật bot chat AI",
+      "linksCaption": "Các tài khoản Telegram đã liên kết"
     }
   },
   "auditLog": {

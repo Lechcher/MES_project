@@ -216,3 +216,17 @@ export function appDescriptionFor(
 export function visibleApps(viewer: MesViewer | null): MesAppDescriptor[] {
   return MES_APPS.filter((app) => canViewApp(viewer, app.code));
 }
+
+/**
+ * Whether a shell navigation link points at the screen the viewer is on.
+ *
+ * The dashboard href matches exactly — a prefix rule would make it match every
+ * screen — while every other href also covers its own subtree, so a link stays
+ * current through the screens nested under it (for example `/jobs/new`).
+ */
+export function isActiveNavLink(pathname: string, href: string): boolean {
+  if (href === "/") {
+    return pathname === "/";
+  }
+  return pathname === href || pathname.startsWith(`${href}/`);
+}

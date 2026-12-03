@@ -63,7 +63,11 @@ export function ThemeSwitcher({ id = "theme-switcher" }: { id?: string }) {
     >
       <SelectTrigger id={id} size="sm" aria-label={t("switchTheme")}>
         <ModeIcon className="size-3.5 text-muted-foreground" />
-        <SelectValue />
+        {/* Below the small breakpoint the trigger keeps only the icon, so the
+            header row still fits a phone; the accessible name carries it. */}
+        <span className="hidden sm:flex">
+          <SelectValue />
+        </span>
       </SelectTrigger>
       <SelectContent>
         {(

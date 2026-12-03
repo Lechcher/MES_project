@@ -48,7 +48,11 @@ export function LanguageSwitcher({
     >
       <SelectTrigger id={id} size="sm" aria-label="Language">
         <Languages className="size-3.5 text-muted-foreground" />
-        <SelectValue />
+        {/* Below the small breakpoint the trigger keeps only the icon, so the
+            header row still fits a phone; the accessible name carries it. */}
+        <span className="hidden sm:flex">
+          <SelectValue />
+        </span>
       </SelectTrigger>
       <SelectContent>
         {MES_LOCALES.map((code) => (

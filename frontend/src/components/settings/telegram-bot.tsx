@@ -11,6 +11,15 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
+import {
+  Table,
+  TableBody,
+  TableCaption,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { useErrorText } from "@/lib/mes/i18n/error-text";
 import {
   REFRESH_TELEGRAM_AI_MODELS_MUTATION,
@@ -339,31 +348,32 @@ export function TelegramBotPanel() {
           <LoadingState label={t("loadingLinks")} rows={2} />
         ) : null}
         {links.length > 0 ? (
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="text-left text-xs text-muted-foreground">
-                <th className="py-1">{t("linkUser")}</th>
-                <th className="py-1">{t("linkTelegram")}</th>
-                <th className="py-1">{t("linkStatus")}</th>
-                <th className="py-1" />
-              </tr>
-            </thead>
-            <tbody>
+          <Table>
+            <TableCaption className="sr-only">{t("linksCaption")}</TableCaption>
+            <TableHeader>
+              <TableRow>
+                <TableHead>{t("linkUser")}</TableHead>
+                <TableHead>{t("linkTelegram")}</TableHead>
+                <TableHead>{t("linkStatus")}</TableHead>
+                <TableHead />
+              </TableRow>
+            </TableHeader>
+            <TableBody>
               {links.map((link) => (
-                <tr key={link.id} className="border-t">
-                  <td className="py-1">
+                <TableRow key={link.id}>
+                  <TableCell>
                     {link.fullName ?? "—"}{" "}
                     <span className="text-xs text-muted-foreground">
                       {link.userCode ?? ""}
                     </span>
-                  </td>
-                  <td className="py-1">
+                  </TableCell>
+                  <TableCell>
                     {link.telegramUsername ?? link.telegramUserId}
-                  </td>
-                  <td className="py-1">
+                  </TableCell>
+                  <TableCell>
                     {link.isActive ? t("linkActive") : t("linkInactive")}
-                  </td>
-                  <td className="py-1 text-right">
+                  </TableCell>
+                  <TableCell className="text-right">
                     {link.isActive ? (
                       <Button
                         variant="outline"
@@ -374,11 +384,11 @@ export function TelegramBotPanel() {
                         {t("revoke")}
                       </Button>
                     ) : null}
-                  </td>
-                </tr>
+                  </TableCell>
+                </TableRow>
               ))}
-            </tbody>
-          </table>
+            </TableBody>
+          </Table>
         ) : null}
       </div>
     </section>

@@ -14,6 +14,7 @@ import {
   appAccessFor,
   appDescriptionFor,
   canViewApp,
+  isActiveNavLink,
   MES_APP_ACCESS,
   MES_APPS,
   MES_MODULE_CODES,
@@ -124,5 +125,35 @@ describe("settings access", () => {
   test("no viewer sees any app", () => {
     expect(visibleApps(null)).toEqual([]);
     expect(appAccessFor(null, "settings")).toBe("HIDDEN");
+  });
+});
+
+describe("isActiveNavLink", () => {
+  test("the dashboard href matches only the dashboard", () => {
+    expect(isActiveNavLink("/", "/")).toBe(true);
+    expect(isActiveNavLink("/jobs", "/")).toBe(false);
+    expect(isActiveNavLink("/performance", "/")).toBe(false);
+  });
+
+  test("an app href matches its own screen", () => {
+    expect(isActiveNavLink("/jobs", "/jobs")).toBe(true);
+    expect(isActiveNavLink("/planning", "/planning")).toBe(true);
+    expect(isActiveNavLink("/settings", "/settings")).toBe(true);
+  });
+
+  test("an app href stays current through the screens nested under it", () => {
+    expect(isActiveNavLink("/jobs/new", "/jobs")).toBe(true);
+    expect(isActiveNavLink("/planning/leave/new", "/planning")).toBe(true);
+    expect(isActiveNavLink("/settings/users", "/settings")).toBe(true);
+  });
+
+  test("a prefixed-but-different route is not current", () => {
+    expect(isActiveNavLink("/jobs-archive", "/jobs")).toBe(false);
+    expect(isActiveNavLink("/jobsx", "/jobs")).toBe(false);
+  });
+
+  test("another app's screen is never current", () => {
+    expect(isActiveNavLink("/performance", "/jobs")).toBe(false);
+    expect(isActiveNavLink("/telegram", "/planning")).toBe(false);
   });
 });

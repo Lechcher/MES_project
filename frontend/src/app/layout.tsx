@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { IBM_Plex_Sans } from "next/font/google";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { prePaintLocaleScript } from "@/lib/mes/i18n/pre-paint";
 import { LocaleProvider } from "@/lib/mes/i18n/provider";
 import { MesSessionProvider } from "@/lib/mes/session";
 import { prePaintThemeScript } from "@/lib/mes/theme/pre-paint";
@@ -41,10 +42,24 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         rather than report it as a mismatch and recover from it.
       */}
       <head>
+        {/*
+          The theme class and the document language both have to be right
+          before the first frame — a dark viewer must not see a light flash,
+          and a Vietnamese viewer must not be announced with English rules —
+          so both are written by compile-time-constant scripts in the same
+          head, before React hydrates. `suppressHydrationWarning` on <html>
+          tells React to accept the class and the lang these scripts write
+          rather than report a mismatch and recover.
+        */}
         <script
           id="mes-theme-pre-paint"
           // biome-ignore lint/security/noDangerouslySetInnerHtml: compile-time constant script body, not request data
           dangerouslySetInnerHTML={{ __html: prePaintThemeScript() }}
+        />
+        <script
+          id="mes-locale-pre-paint"
+          // biome-ignore lint/security/noDangerouslySetInnerHtml: compile-time constant script body, not request data
+          dangerouslySetInnerHTML={{ __html: prePaintLocaleScript() }}
         />
       </head>
       <body className="flex min-h-full flex-col">

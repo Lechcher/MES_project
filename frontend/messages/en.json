@@ -20,7 +20,9 @@
       "home": "Home",
       "noDepartment": "No department",
       "noRole": "No role",
-      "signOut": "Sign out"
+      "signOut": "Sign out",
+      "menu": "Menu",
+      "menuTitle": "Navigation"
     },
     "apps": {
       "jobs": {
@@ -75,7 +77,8 @@
       "system": "Follow system",
       "light": "Light",
       "dark": "Dark"
-    }
+    },
+    "skipToContent": "Skip to main content"
   },
   "auth": {
     "signInTitle": "Sign in to MES Prototype",
@@ -930,7 +933,8 @@
       "aiBotTitle": "AI chat bot",
       "aiBotDescription": "A separate bot that only answers questions through the read-only agent. Create it with @BotFather — the two bots need two distinct tokens.",
       "aiBotToken": "AI bot token",
-      "aiBotEnabled": "AI chat bot enabled"
+      "aiBotEnabled": "AI chat bot enabled",
+      "linksCaption": "Linked Telegram accounts"
     }
   },
   "auditLog": {
