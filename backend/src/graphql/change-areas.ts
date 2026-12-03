@@ -2,7 +2,7 @@
  * Mutation → change-area mapping.
  *
  * One central hook turns a successful mutation into bus publications: the
- * mapping table below decides which domain area each mutation field
+ * mapping table below decides which domain areas each mutation field
  * invalidates, and the GraphQL layer publishes the unique set after execution
  * (see `./index`). Editing resolvers or domain services is deliberately not
  * required — the table is the single place a new mutation declares what it
@@ -24,13 +24,18 @@ import {
 import type { ChangeArea } from "../events/event-bus";
 
 /**
- * Every field of `type Mutation` in `./schema.ts`, mapped to the area it
+ * Every field of `type Mutation` in `./schema.ts`, mapped to the areas it
  * invalidates — or `null` when it changes no displayed domain data.
  *
  * The mapping is guarded by a coverage test (see `./change-areas.test.ts`):
  * a new schema mutation fails the suite until it is decided here.
+ *
+ * A mutation whose domain event fires an in-app notification also lists
+ * `notifications`: the header badge and an open inbox follow that area on the
+ * live channel. Only the mutations that actually write inbox items carry it —
+ * the mapping stays a statement about what changed, not a broadcast.
  */
-export const MUTATION_AREAS: Record<string, ChangeArea | null> = {
+export const MUTATION_AREAS: Record<string, readonly ChangeArea[] | null> = {
 	// Auth — own-session changes only.
 	login: null,
 	logout: null,
@@ -41,46 +46,46 @@ export const MUTATION_AREAS: Record<string, ChangeArea | null> = {
 	confirmEmailChange: null,
 
 	// Jobs & Projects.
-	createTask: "tickets",
-	acceptTask: "tickets",
-	logTaskProgress: "tickets",
-	submitTaskReport: "tickets",
-	approveTask: "tickets",
-	returnTask: "tickets",
-	cancelTask: "tickets",
-	requestExtension: "tickets",
-	explainLateSubmission: "tickets",
-	reviewTaskRequest: "tickets",
-	submitTaskCompletionRequest: "tickets",
-	reviewTaskCompletionRequest: "tickets",
+	createTask: ["tickets"],
+	acceptTask: ["tickets", "notifications"],
+	logTaskProgress: ["tickets"],
+	submitTaskReport: ["tickets", "notifications"],
+	approveTask: ["tickets", "notifications"],
+	returnTask: ["tickets", "notifications"],
+	cancelTask: ["tickets", "notifications"],
+	requestExtension: ["tickets", "notifications"],
+	explainLateSubmission: ["tickets", "notifications"],
+	reviewTaskRequest: ["tickets"],
+	submitTaskCompletionRequest: ["tickets", "notifications"],
+	reviewTaskCompletionRequest: ["tickets", "notifications"],
 
 	// Planning & Attendance.
-	registerLeave: "leave",
-	reviewLeave: "leave",
-	assignPenaltyLeave: "leave",
-	recordOvertime: "leave",
-	reviewOvertime: "leave",
-	updateTask: "tickets",
-	deleteTask: "tickets",
-	duplicateTask: "tickets",
+	registerLeave: ["leave", "notifications"],
+	reviewLeave: ["leave", "notifications"],
+	assignPenaltyLeave: ["leave", "notifications"],
+	recordOvertime: ["leave"],
+	reviewOvertime: ["leave"],
+	updateTask: ["tickets"],
+	deleteTask: ["tickets"],
+	duplicateTask: ["tickets"],
 	previewTaskImport: null,
-	commitTaskImport: "tickets",
+	commitTaskImport: ["tickets"],
 
 	// Settings & IAM.
-	createUser: "users",
-	updateUser: "users",
-	resetUserPassword: "users",
-	deactivateUser: "users",
-	createDepartment: "users",
-	updateDepartment: "users",
-	updateRolePermissions: "users",
-	updateAppSetting: "users",
-	updateTelegramWebhookConfig: "users",
+	createUser: ["users"],
+	updateUser: ["users"],
+	resetUserPassword: ["users"],
+	deactivateUser: ["users"],
+	createDepartment: ["users"],
+	updateDepartment: ["users"],
+	updateRolePermissions: ["users"],
+	updateAppSetting: ["users"],
+	updateTelegramWebhookConfig: ["users"],
 	// The bot configuration is settings-editor data: a change invalidates the
 	// settings view, not the domain modules.
-	saveTelegramBotSettings: "users",
-	refreshTelegramAiModels: "users",
-	revokeTelegramLink: "users",
+	saveTelegramBotSettings: ["users"],
+	refreshTelegramAiModels: ["users"],
+	revokeTelegramLink: ["users"],
 	// The viewer's own Telegram accounts change nothing the domain views
 	// display: the module's live state comes from the browser clients, so
 	// there is no area to invalidate.
@@ -88,39 +93,43 @@ export const MUTATION_AREAS: Record<string, ChangeArea | null> = {
 	removeTelegramAccount: null,
 
 	// Audit Log app.
-	exportAuditLogs: "audit",
+	exportAuditLogs: ["audit"],
 
 	// Shopify commerce.
 	shoptifyBeginOAuth: null,
-	shoptifyConnectStore: "shoptify",
-	shoptifyDeactivateStore: "shoptify",
-	shoptifyUpdateOrderFlags: "shoptify",
-	shoptifyBulkFulfill: "shoptify",
-	shoptifyUpdateVariant: "shoptify",
-	shoptifySyncInventory: "shoptify",
-	shoptifySetCustomerFlags: "shoptify",
-	shoptifySetOrderExpenses: "shoptify",
-	shoptifyRecordPayout: "shoptify",
-	shoptifySaveRule: "shoptify",
-	shoptifyDeleteRule: "shoptify",
-	shoptifyExportOrders: "shoptify",
-	shoptifyExportProducts: "shoptify",
+	shoptifyConnectStore: ["shoptify"],
+	shoptifyDeactivateStore: ["shoptify"],
+	shoptifyUpdateOrderFlags: ["shoptify"],
+	shoptifyBulkFulfill: ["shoptify"],
+	shoptifyUpdateVariant: ["shoptify"],
+	shoptifySyncInventory: ["shoptify"],
+	shoptifySetCustomerFlags: ["shoptify"],
+	shoptifySetOrderExpenses: ["shoptify"],
+	shoptifyRecordPayout: ["shoptify"],
+	shoptifySaveRule: ["shoptify"],
+	shoptifyDeleteRule: ["shoptify"],
+	shoptifyExportOrders: ["shoptify"],
+	shoptifyExportProducts: ["shoptify"],
 
 	// Print / export — reports scoped to one module's data.
-	printTaskSlip: "tickets",
-	exportTasks: "tickets",
-	exportSchedule: "tickets",
-	taskImportTemplate: "tickets",
-	printLeaveRequest: "leave",
-	printAttendanceCalendar: "leave",
-	exportAttendance: "leave",
-	printKpiReport: "performance",
-	exportAuditWorkbook: "performance",
-	createViolationTicket: "performance",
-	submitViolationTicket: "performance",
-	confirmViolationTicket: "performance",
-	rejectViolationTicket: "performance",
-	printViolationTicket: "performance",
+	printTaskSlip: ["tickets"],
+	exportTasks: ["tickets"],
+	exportSchedule: ["tickets"],
+	taskImportTemplate: ["tickets"],
+	printLeaveRequest: ["leave"],
+	printAttendanceCalendar: ["leave"],
+	exportAttendance: ["leave"],
+	printKpiReport: ["performance"],
+	exportAuditWorkbook: ["performance"],
+	createViolationTicket: ["performance"],
+	submitViolationTicket: ["performance", "notifications"],
+	confirmViolationTicket: ["performance", "notifications"],
+	rejectViolationTicket: ["performance", "notifications"],
+	printViolationTicket: ["performance"],
+	// Reading the caller's own inbox changes the header badge's count, and
+	// nothing else a domain view displays.
+	markInboxItemRead: ["notifications"],
+	markAllInboxItemsRead: ["notifications"],
 };
 
 /** The root field names an operation selects, following fragment spreads. */
@@ -188,8 +197,8 @@ export function areasForMutation(
 			continue;
 		}
 		for (const field of rootFieldNames(document, definition)) {
-			const area = MUTATION_AREAS[field];
-			if (area) areas.add(area);
+			const areas_ = MUTATION_AREAS[field];
+			if (areas_) for (const area of areas_) areas.add(area);
 		}
 	}
 	return [...areas];

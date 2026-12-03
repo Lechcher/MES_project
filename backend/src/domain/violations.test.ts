@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { loadConfig } from "../config";
 import type { DatabaseHandle } from "../db";
 import {
@@ -11,6 +11,7 @@ import {
 	roles,
 	systemAuditLogs,
 	user,
+	userNotifications,
 	userRoles,
 	violationTickets,
 } from "../db/schema";
@@ -20,6 +21,7 @@ import {
 	type Viewer,
 	type ViewerContext,
 } from "../graphql/context";
+import { NOTIFICATION_TEMPLATES } from "./notifications";
 import {
 	confirmViolationTicket,
 	createViolationTicket,
@@ -861,5 +863,76 @@ describe("violation ticket visibility", () => {
 			listViolationTickets(fixture.ctx(fixture.viewer("employee"))),
 		);
 		expect(listFailure.code).toBe("FORBIDDEN");
+	});
+});
+describe("violation ticket inbox recipients", () => {
+	/** The users holding an inbox item of one template on one record. */
+	async function recipientsOf(
+		db: DatabaseHandle,
+		relatedId: string,
+		template: string,
+	): Promise<string[]> {
+		const rows = await db
+			.select({ userId: userNotifications.userId })
+			.from(userNotifications)
+			.where(
+				and(
+					eq(userNotifications.relatedId, relatedId),
+					eq(userNotifications.template, template),
+				),
+			);
+		return rows.map((row) => row.userId).sort();
+	}
+
+	test("a submitted ticket waits on the roles above its issuer", async () => {
+		const fixture = await createFixture();
+		const submitted = await fileAndSubmit(fixture, "head", fixture.employeeId);
+
+		// The Department Head's ticket waits for HR and the Super Admin — the
+		// roles the approval order permits to confirm it — not for itself.
+		expect(
+			await recipientsOf(
+				fixture.db,
+				submitted.id,
+				NOTIFICATION_TEMPLATES.VIOLATION_TICKET_SUBMITTED,
+			),
+		).toEqual(["u-hr", "u-super"]);
+	});
+
+	test("a confirmed ticket reaches the penalized employee and the issuer", async () => {
+		const fixture = await createFixture();
+		const submitted = await fileAndSubmit(fixture, "head", fixture.employeeId);
+		await confirmViolationTicket(
+			fixture.ctx(fixture.viewer("hr")),
+			submitted.id,
+		);
+
+		// Both sides of the decision hear it; the confirming HR Manager, the
+		// acting user, does not.
+		expect(
+			await recipientsOf(
+				fixture.db,
+				submitted.id,
+				NOTIFICATION_TEMPLATES.VIOLATION_TICKET_CONFIRMED,
+			),
+		).toEqual(["u-employee", "u-head"]);
+	});
+
+	test("a rejected ticket reaches only its issuer", async () => {
+		const fixture = await createFixture();
+		const submitted = await fileAndSubmit(fixture, "head", fixture.employeeId);
+		await rejectViolationTicket(
+			fixture.ctx(fixture.viewer("hr")),
+			submitted.id,
+			"The document is missing a signature.",
+		);
+
+		expect(
+			await recipientsOf(
+				fixture.db,
+				submitted.id,
+				NOTIFICATION_TEMPLATES.VIOLATION_TICKET_REJECTED,
+			),
+		).toEqual(["u-head"]);
 	});
 });

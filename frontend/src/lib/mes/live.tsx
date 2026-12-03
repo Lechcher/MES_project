@@ -22,7 +22,8 @@ export type LiveArea =
   | "performance"
   | "users"
   | "audit"
-  | "shoptify";
+  | "shoptify"
+  | "notifications";
 
 export type LiveStatus = "live" | "connecting" | "offline";
 

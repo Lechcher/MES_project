@@ -2104,6 +2104,54 @@ Access rules: the app is hidden from HR Manager, Department Head, and Employee; 
 
 ---
 
+### 6.8 In-app notification inbox
+
+The receiving half of the platform's notification model: every documented
+workflow event that already fires an outbound notification also writes one
+in-app item per affected user, whether or not Telegram is enabled. Every
+operation below acts on the **calling viewer's own items only** — the viewer
+filter is enforced in the domain service, not by arguments — so a foreign or
+unknown id fails with the standard not-found error without revealing whether
+the item exists. The outbound delivery log keeps its own `notifications`
+query (§6.4 Settings, the outbound delivery log), untouched by these operations.
+
+The reader-language summary is composed on the client from `template` and
+`payload`; the row stores the event, not one language's prose.
+
+| Operation | Kind | Signature | Roles | Notes |
+| --- | --- | --- | --- | --- |
+| `inboxItems` | query | `(unreadOnly: Boolean, offset: Int = 0, limit: Int = 20): InboxItemConnection!` | any authenticated viewer | the caller's items, newest first; `unreadOnly` filters to unread |
+| `unreadInboxCount` | query | `: Int!` | any authenticated viewer | the caller's unread count (the header badge's number) |
+| `markInboxItemRead` | mutation | `(id: ID!): InboxItem!` | any authenticated viewer | idempotent: a repeat keeps the original read time; foreign/unknown id → not-found |
+| `markAllInboxItemsRead` | mutation | `: Int!` | any authenticated viewer | marks the caller's unread items read; returns how many changed |
+
+```graphql
+type InboxItem {
+  id: ID!
+  template: String!
+  payload: JSON
+  relatedType: String
+  relatedId: ID
+  readAt: DateTime
+  createdAt: DateTime!
+}
+
+type InboxItemConnection {
+  nodes: [InboxItem!]!
+  pageInfo: OffsetPageInfo!
+}
+
+extend type Query {
+  inboxItems(unreadOnly: Boolean, offset: Int = 0, limit: Int = 20): InboxItemConnection!
+  unreadInboxCount: Int!
+}
+
+extend type Mutation {
+  markInboxItemRead(id: ID!): InboxItem!
+  markAllInboxItemsRead: Int!
+}
+```
+
 ## 7. Shared & Core APIs
 
 Shared, system-wide capabilities consumed by every app: the code registries, the notification log, and print/export.

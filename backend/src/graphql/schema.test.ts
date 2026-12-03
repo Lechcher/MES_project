@@ -53,6 +53,8 @@ const DOCUMENTED_QUERIES = [
 	"telegramAiModels",
 	"telegramAccounts",
 	"notifications",
+	"inboxItems",
+	"unreadInboxCount",
 	"auditLogs",
 	"moduleActivity",
 	"shoptifyStores",
@@ -137,6 +139,8 @@ const DOCUMENTED_MUTATIONS = [
 	"shoptifyDeleteRule",
 	"shoptifyExportOrders",
 	"shoptifyExportProducts",
+	"markInboxItemRead",
+	"markAllInboxItemsRead",
 ] as const;
 
 function enumValues(name: string): string[] {

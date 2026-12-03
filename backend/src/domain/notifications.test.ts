@@ -11,10 +11,19 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { type AppConfig, loadConfig } from "../config";
 import type { DatabaseHandle } from "../db";
-import { notifications, telegramWebhookConfig } from "../db/schema";
+import {
+	notifications,
+	telegramWebhookConfig,
+	user,
+	userNotifications,
+} from "../db/schema";
 import { createTestDatabase, type TestDatabase } from "../db/test-db";
 import { createContext, type ViewerContext } from "../graphql/context";
-import { dispatchNotification, notify } from "./notifications";
+import {
+	dispatchNotification,
+	NOTIFICATION_TEMPLATES,
+	notify,
+} from "./notifications";
 
 let testDb: TestDatabase;
 
@@ -271,6 +280,148 @@ describe("completion-request notification templates", () => {
 			await notify(context(outboundConfig), { template });
 		}
 		expect((await db.select().from(notifications)).length).toBe(before + 3);
+	});
+});
+
+/** A bare recipient account, so items have a user to name. */
+async function createAccount(id: string): Promise<string> {
+	await db
+		.insert(user)
+		.values({
+			id,
+			name: `Account ${id}`,
+			email: `${id}@mes.local`,
+			userCode: id,
+			emailVerified: true,
+			isActive: true,
+		})
+		.onConflictDoNothing();
+	return id;
+}
+
+/** One recipient's items, oldest first. */
+async function readInbox(userId: string) {
+	return db
+		.select()
+		.from(userNotifications)
+		.where(eq(userNotifications.userId, userId))
+		.orderBy(userNotifications.createdAt, userNotifications.id);
+}
+
+describe("in-app inbox items", () => {
+	test("an item is created for each recipient even when delivery is disabled", async () => {
+		await setWebhook({ webhookUrl: null, isEnabled: false });
+		const userA = await createAccount("un-a");
+		const userB = await createAccount("un-b");
+
+		const { status } = await dispatchNotification(context(outboundConfig), {
+			template: "TASK_APPROVED",
+			relatedType: "Task",
+			relatedId: crypto.randomUUID(),
+			payload: { taskCode: "T-4000" },
+			// A duplicate recipient collapses: one item per user per event.
+			recipientUserIds: [userA, userB, userA],
+		});
+
+		expect(status).toBe("FAILED");
+		const rowsA = await readInbox(userA);
+		expect(rowsA).toHaveLength(1);
+		expect(rowsA[0]?.template).toBe("TASK_APPROVED");
+		expect(rowsA[0]?.relatedType).toBe("Task");
+		expect(rowsA[0]?.readAt).toBeNull();
+		expect(rowsA[0]?.createdAt).toBeInstanceOf(Date);
+		expect(JSON.parse(rowsA[0]?.payload ?? "{}")).toMatchObject({
+			taskCode: "T-4000",
+		});
+		expect(await readInbox(userB)).toHaveLength(1);
+	});
+
+	test("a disabled environment still leaves the inbox item", async () => {
+		// The test environment refuses outbound delivery outright; the
+		// recipient's in-app receipt must not depend on it.
+		await setWebhook({
+			webhookUrl: "http://127.0.0.1:1/unused",
+			isEnabled: true,
+		});
+		const userId = await createAccount("un-disabled-env");
+
+		const { status } = await dispatchNotification(context(testConfig), {
+			template: "LEAVE_APPROVED",
+			recipientUserIds: [userId],
+		});
+
+		expect(status).toBe("FAILED");
+		const rows = await readInbox(userId);
+		expect(rows).toHaveLength(1);
+		expect(rows[0]?.template).toBe("LEAVE_APPROVED");
+	});
+
+	test("an event with no resolved recipients writes no item", async () => {
+		await setWebhook({ webhookUrl: null, isEnabled: false });
+		const before = (await db.select().from(userNotifications)).length;
+
+		await dispatchNotification(context(outboundConfig), {
+			template: "SHOPTIFY_LOW_STOCK",
+			payload: { variantIds: ["v-1"] },
+		});
+
+		expect((await db.select().from(userNotifications)).length).toBe(before);
+	});
+
+	test("every documented template can address an inbox item", async () => {
+		// The inbox write path accepts each documented event kind: the table's
+		// check constraint and the resolver's message keys must not drift from
+		// the domain's template list. SHOPTIFY_LOW_STOCK is deliberately
+		// recipient-less — an operations alert, not a user event.
+		await setWebhook({ webhookUrl: null, isEnabled: false });
+		const userId = await createAccount("un-all-templates");
+		const templates = Object.values(NOTIFICATION_TEMPLATES);
+
+		for (const template of templates) {
+			await dispatchNotification(context(outboundConfig), {
+				template,
+				recipientUserIds: [userId],
+			});
+		}
+
+		const rows = await readInbox(userId);
+		expect(rows.map((row) => row.template).sort()).toEqual(
+			[...templates].sort(),
+		);
+	});
+
+	test("a recipient's history is capped, oldest first", async () => {
+		const userId = await createAccount("un-cap");
+		// A full history for one recipient, back-dated so the order is fixed.
+		const minute = 60_000;
+		await db.insert(userNotifications).values(
+			Array.from({ length: 100 }, (_unused, index) => ({
+				id: `un-cap-${index}`,
+				userId,
+				template: "LEAVE_APPROVED",
+				createdAt: new Date(Date.now() - (100 - index) * minute),
+			})),
+		);
+
+		await dispatchNotification(context(outboundConfig), {
+			template: "LEAVE_REJECTED",
+			recipientUserIds: [userId],
+		});
+
+		const rows = await readInbox(userId);
+		expect(rows).toHaveLength(100);
+		// The oldest row made way for the new one; the rest kept their order.
+		expect(rows[0]?.id).toBe("un-cap-1");
+		expect(rows.at(-1)?.template).toBe("LEAVE_REJECTED");
+		expect(rows.at(-1)?.readAt).toBeNull();
+
+		// Another recipient's history is untouched by the pruning.
+		const otherId = await createAccount("un-cap-other");
+		await dispatchNotification(context(outboundConfig), {
+			template: "LEAVE_APPROVED",
+			recipientUserIds: [otherId],
+		});
+		expect(await readInbox(otherId)).toHaveLength(1);
 	});
 });
 

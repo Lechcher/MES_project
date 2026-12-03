@@ -32,7 +32,7 @@ describe("areasForMutation", () => {
       `),
 			ok,
 		);
-		expect(areas.sort()).toEqual(["leave", "tickets"]);
+		expect(areas.sort()).toEqual(["leave", "notifications", "tickets"]);
 	});
 
 	test("returns no areas for a query operation", () => {
@@ -59,7 +59,10 @@ describe("areasForMutation", () => {
       mutation Other { registerLeave(input: { leaveCode: AL, startDate: "2026-01-01", endDate: "2026-01-02", reason: "rest" }) { id } }
     `);
 		expect(areasForMutation(document, ok, "Named")).toEqual(["tickets"]);
-		expect(areasForMutation(document, ok, "Other")).toEqual(["leave"]);
+		expect(areasForMutation(document, ok, "Other")).toEqual([
+			"leave",
+			"notifications",
+		]);
 	});
 
 	test("follows a fragment spread at the mutation root", () => {
@@ -72,7 +75,7 @@ describe("areasForMutation", () => {
       `),
 			ok,
 		);
-		expect(areas).toEqual(["leave"]);
+		expect(areas.sort()).toEqual(["leave", "notifications"]);
 	});
 
 	test("treats auth-only mutations as inert", () => {
@@ -99,7 +102,7 @@ describe("publishMutationAreas", () => {
       `),
 			bus: { publish: (area) => published.push(area) },
 		});
-		expect(published).toEqual(["tickets"]);
+		expect(published.sort()).toEqual(["notifications", "tickets"]);
 	});
 
 	test("stays silent when no bus is wired", () => {
@@ -147,12 +150,49 @@ describe("mapping table coverage", () => {
 			"users",
 			"audit",
 			"shoptify",
+			"notifications",
 			null,
 		];
 		const invalid = Object.entries(MUTATION_AREAS)
-			.filter(([, area]) => !known.includes(area))
+			.filter(([, areas]) => {
+				if (areas === null) return false;
+				return areas.some((area) => !known.includes(area));
+			})
 			.map(([field]) => field);
 		expect(invalid).toEqual([]);
+	});
+
+	test("publishes the notifications area exactly for the mutations that write inbox items", () => {
+		// The mutations whose domain events resolve inbox recipients (see the
+		// change's design.md mapping table). A new inbox-firing mutation must
+		// be decided here, so the badge refreshes for it.
+		const inboxFiring = [
+			"acceptTask",
+			"submitTaskReport",
+			"approveTask",
+			"returnTask",
+			"cancelTask",
+			"requestExtension",
+			"explainLateSubmission",
+			"submitTaskCompletionRequest",
+			"reviewTaskCompletionRequest",
+			"registerLeave",
+			"reviewLeave",
+			"assignPenaltyLeave",
+			"submitViolationTicket",
+			"confirmViolationTicket",
+			"rejectViolationTicket",
+			"markInboxItemRead",
+			"markAllInboxItemsRead",
+		];
+		for (const field of inboxFiring) {
+			expect(MUTATION_AREAS[field]).toContain("notifications");
+		}
+		const publishing = Object.entries(MUTATION_AREAS)
+			.filter(([, areas]) => areas?.includes("notifications"))
+			.map(([field]) => field)
+			.sort();
+		expect(publishing).toEqual([...inboxFiring].sort());
 	});
 
 	test("keeps the auth session mutations inert", () => {

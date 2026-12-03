@@ -1,21 +1,28 @@
 /**
- * Telegram notification engine.
+ * Notification engine: outbound delivery plus the in-app inbox.
  *
  * Documented workflow events are turned into notification records that are
  * delivered through the saved webhook configuration. Delivery is attempted
  * after the domain change is committed, and the outcome is recorded separately
  * so an external outage can neither roll back the domain change nor be reported
  * as a successful delivery.
+ *
+ * The same events also write one in-app inbox item per affected user, before
+ * any delivery attempt, so a recipient's receipt never depends on an external
+ * channel being reachable. See the `recipientUserIds` field below.
  */
 
-import { eq } from "drizzle-orm";
+import { and, count, desc, eq, isNull, notInArray } from "drizzle-orm";
 import type { NotificationStatusValue } from "../db/enums";
 import {
 	notifications,
 	telegramBotSettings,
 	telegramWebhookConfig,
+	userNotifications,
 } from "../db/schema";
+import { requireViewer } from "../graphql/access";
 import type { ViewerContext } from "../graphql/context";
+import { DomainError } from "../graphql/errors";
 import { deliverTelegramPush } from "../telegram/sender";
 
 export interface NotificationInput {
@@ -24,6 +31,223 @@ export interface NotificationInput {
 	payload?: unknown;
 	relatedType?: string | null;
 	relatedId?: string | null;
+	/**
+	 * The users the event affects, each of whom receives one in-app inbox
+	 * item. Resolved by the caller from the record itself — never from
+	 * client input — and excluding the acting user unless the event also
+	 * affects them.
+	 */
+	recipientUserIds?: readonly string[] | null;
+}
+
+/**
+ * How many inbox items one recipient keeps.
+ *
+ * The inbox is an event receipt, not an archive: the related record stays
+ * reachable from the module it belongs to, so an old item is disposable.
+ * Pruning happens at write time, oldest first, so the newest-first and
+ * unread-first listings the bell and the inbox page issue stay bounded.
+ */
+export const INBOX_CAP_PER_RECIPIENT = 100;
+
+/**
+ * Write one inbox item per affected user, before any delivery attempt.
+ *
+ * The in-app receipt exists whether or not an outbound channel is enabled:
+ * a disabled Telegram group must not cost the recipient their notification.
+ */
+async function writeInboxItems(
+	ctx: ViewerContext,
+	input: NotificationInput,
+	payloadText: string | null,
+): Promise<void> {
+	const recipientIds = [...new Set(input.recipientUserIds ?? [])];
+	if (recipientIds.length === 0) return;
+
+	await ctx.db.insert(userNotifications).values(
+		recipientIds.map((userId) => ({
+			id: crypto.randomUUID(),
+			userId,
+			template: input.template,
+			payload: payloadText,
+			relatedType: input.relatedType ?? null,
+			relatedId: input.relatedId ?? null,
+		})),
+	);
+
+	for (const userId of recipientIds) {
+		await enforceInboxCap(ctx, userId);
+	}
+}
+
+/** Drop a recipient's items beyond the cap, oldest first. */
+async function enforceInboxCap(
+	ctx: ViewerContext,
+	userId: string,
+): Promise<void> {
+	const newest = await ctx.db
+		.select({ id: userNotifications.id })
+		.from(userNotifications)
+		.where(eq(userNotifications.userId, userId))
+		.orderBy(desc(userNotifications.createdAt), desc(userNotifications.id))
+		.limit(INBOX_CAP_PER_RECIPIENT);
+	// At or under the cap nothing is pruned; the delete below would be a
+	// no-op even then, but skip the round trip.
+	if (newest.length < INBOX_CAP_PER_RECIPIENT) return;
+
+	const keep = new Set(newest.map((row) => row.id));
+	await ctx.db
+		.delete(userNotifications)
+		.where(
+			and(
+				eq(userNotifications.userId, userId),
+				notInArray(userNotifications.id, [...keep]),
+			),
+		);
+}
+
+/**
+ * The affected side of a record as the inbox recipients of its event.
+ *
+ * Applies the change's recipient-resolution rule at a call site: the side is
+ * named by the record, not by client input, and the acting user is excluded
+ * — an action performed on one's own record does not notify oneself.
+ */
+export function inboxRecipient(
+	userId: string | null | undefined,
+	actorId: string,
+): string[] {
+	return userId && userId !== actorId ? [userId] : [];
+}
+
+/** Several affected sides of one record, deduplicated, minus the actor. */
+export function inboxRecipients(
+	userIds: readonly (string | null | undefined)[],
+	actorId: string,
+): string[] {
+	return [
+		...new Set(
+			userIds.filter(
+				(userId): userId is string => Boolean(userId) && userId !== actorId,
+			),
+		),
+	];
+}
+
+/* ------------------------------------------------------------------ */
+/* Inbox reads and read state                                          */
+/* ------------------------------------------------------------------ */
+
+export interface InboxListResult {
+	nodes: (typeof userNotifications.$inferSelect)[];
+	totalCount: number;
+}
+
+/**
+ * The caller's own inbox items, newest first, page by page.
+ *
+ * The viewer filter is part of every read: an inbox is private to the account
+ * it names, enforced here rather than in the resolver so a direct domain call
+ * cannot widen it.
+ */
+export async function listInboxItems(
+	ctx: ViewerContext,
+	options: { unreadOnly?: boolean; offset: number; limit: number },
+): Promise<InboxListResult> {
+	const viewer = requireViewer(ctx);
+	const conditions = [eq(userNotifications.userId, viewer.id)];
+	if (options.unreadOnly) {
+		conditions.push(isNull(userNotifications.readAt));
+	}
+	const where = and(...conditions);
+
+	const [countRow] = await ctx.db
+		.select({ value: count() })
+		.from(userNotifications)
+		.where(where);
+	const rows = await ctx.db
+		.select()
+		.from(userNotifications)
+		.where(where)
+		.orderBy(desc(userNotifications.createdAt), desc(userNotifications.id))
+		.limit(options.limit)
+		.offset(options.offset);
+
+	return { nodes: rows, totalCount: countRow?.value ?? 0 };
+}
+
+/** The caller's unread item count — the number the header badge shows. */
+export async function countUnreadInboxItems(
+	ctx: ViewerContext,
+): Promise<number> {
+	const viewer = requireViewer(ctx);
+	const [row] = await ctx.db
+		.select({ value: count() })
+		.from(userNotifications)
+		.where(
+			and(
+				eq(userNotifications.userId, viewer.id),
+				isNull(userNotifications.readAt),
+			),
+		);
+	return row?.value ?? 0;
+}
+
+/**
+ * Mark one of the caller's items read.
+ *
+ * Idempotent: reading an already-read item keeps its original read time. An
+ * unknown id — or one belonging to another viewer — fails with the standard
+ * not-found error, so the response never reveals whether the item exists.
+ */
+export async function markInboxItemRead(ctx: ViewerContext, id: string) {
+	const viewer = requireViewer(ctx);
+
+	const [updated] = await ctx.db
+		.update(userNotifications)
+		.set({ readAt: new Date() })
+		.where(
+			and(
+				eq(userNotifications.id, id),
+				eq(userNotifications.userId, viewer.id),
+				isNull(userNotifications.readAt),
+			),
+		)
+		.returning();
+	if (updated) return updated;
+
+	const [existing] = await ctx.db
+		.select()
+		.from(userNotifications)
+		.where(
+			and(
+				eq(userNotifications.id, id),
+				eq(userNotifications.userId, viewer.id),
+			),
+		)
+		.limit(1);
+	if (!existing) {
+		throw new DomainError("NOT_FOUND", "The notification was not found.");
+	}
+	return existing;
+}
+
+/** Mark every unread item of the caller's read; returns how many changed. */
+export async function markAllInboxItemsRead(
+	ctx: ViewerContext,
+): Promise<number> {
+	const viewer = requireViewer(ctx);
+	const rows = await ctx.db
+		.update(userNotifications)
+		.set({ readAt: new Date() })
+		.where(
+			and(
+				eq(userNotifications.userId, viewer.id),
+				isNull(userNotifications.readAt),
+			),
+		)
+		.returning({ id: userNotifications.id });
+	return rows.length;
 }
 
 export const NOTIFICATION_TEMPLATES = {
@@ -91,6 +315,11 @@ export async function dispatchNotification(
 		relatedType: input.relatedType ?? null,
 		relatedId: input.relatedId ?? null,
 	});
+
+	// The in-app receipt is written before any delivery attempt, so a
+	// disabled or failing outbound path still leaves the recipients' inboxes
+	// holding the event.
+	await writeInboxItems(ctx, input, payloadText);
 
 	if (!ctx.config.allowOutboundNotifications) {
 		await ctx.db

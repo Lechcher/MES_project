@@ -70,7 +70,12 @@ import { DomainError } from "../graphql/errors";
 import { pagination, parseDate } from "../graphql/shapes";
 import { recordAuditEvent } from "./audit";
 import { recomputeMonthlySummary } from "./kpi";
-import { NOTIFICATION_TEMPLATES, notify } from "./notifications";
+import {
+	inboxRecipient,
+	inboxRecipients,
+	NOTIFICATION_TEMPLATES,
+	notify,
+} from "./notifications";
 
 const MODULE = "jobs" as const;
 const APPROVER_ROLES = ["SUPER_ADMIN", "TECH_LEAD", "HR_MANAGER", "DEPT_HEAD"];
@@ -935,6 +940,8 @@ export async function acceptTask(
 		template: NOTIFICATION_TEMPLATES.TASK_ACCEPTED,
 		relatedType: "Task",
 		relatedId: task.id,
+		// The assignee acted; the reviewing side hears about it.
+		recipientUserIds: inboxRecipient(task.createdBy, actor.id),
 		payload: { taskId: task.id, taskCode: task.taskCode, actorId: actor.id },
 	});
 
@@ -1056,6 +1063,7 @@ export async function submitTaskReport(
 		template: NOTIFICATION_TEMPLATES.TASK_SUBMITTED,
 		relatedType: "Task",
 		relatedId: task.id,
+		recipientUserIds: inboxRecipient(task.createdBy, actor.id),
 		payload: {
 			taskId: task.id,
 			taskCode: task.taskCode,
@@ -1149,6 +1157,8 @@ export async function approveTask(
 		template: NOTIFICATION_TEMPLATES.TASK_APPROVED,
 		relatedType: "Task",
 		relatedId: task.id,
+		// The reviewer acted; the assignee hears the outcome.
+		recipientUserIds: inboxRecipient(task.assignedTo, actor.id),
 		payload: { taskId: task.id, taskCode: task.taskCode, actorId: actor.id },
 	});
 
@@ -1223,6 +1233,7 @@ export async function returnTask(
 		template: NOTIFICATION_TEMPLATES.TASK_RETURNED,
 		relatedType: "Task",
 		relatedId: task.id,
+		recipientUserIds: inboxRecipient(task.assignedTo, actor.id),
 		payload: {
 			taskId: task.id,
 			taskCode: task.taskCode,
@@ -1286,6 +1297,7 @@ export async function cancelTask(
 		template: NOTIFICATION_TEMPLATES.TASK_CANCELLED,
 		relatedType: "Task",
 		relatedId: task.id,
+		recipientUserIds: inboxRecipient(task.assignedTo, actor.id),
 		payload: {
 			taskId: task.id,
 			taskCode: task.taskCode,
@@ -1398,6 +1410,8 @@ export async function requestExtension(
 		template: NOTIFICATION_TEMPLATES.EXTENSION_REQUESTED,
 		relatedType: "Task",
 		relatedId: task.id,
+		// The assignee asks for more time; the reviewing side decides.
+		recipientUserIds: inboxRecipient(task.createdBy, actor.id),
 		payload: {
 			taskId: task.id,
 			taskCode: task.taskCode,
@@ -1457,6 +1471,7 @@ export async function explainLateSubmission(
 		template: NOTIFICATION_TEMPLATES.LATE_SUBMISSION_EXPLAINED,
 		relatedType: "Task",
 		relatedId: task.id,
+		recipientUserIds: inboxRecipient(task.createdBy, actor.id),
 		payload: { taskId: task.id, taskCode: task.taskCode, reason },
 	});
 
@@ -1756,6 +1771,8 @@ export async function submitTaskCompletionRequest(
 		template: NOTIFICATION_TEMPLATES.TASK_COMPLETION_REQUESTED,
 		relatedType: "Task",
 		relatedId: task.id,
+		// The assignee asks to complete; the reviewing side decides.
+		recipientUserIds: inboxRecipient(task.createdBy, actor.id),
 		payload: {
 			taskId: task.id,
 			taskCode: task.taskCode,
@@ -1950,6 +1967,8 @@ export async function reviewTaskCompletionRequest(
 			: NOTIFICATION_TEMPLATES.TASK_COMPLETION_REJECTED,
 		relatedType: "Task",
 		relatedId: task.id,
+		// The reviewer decided; the assignee hears the outcome.
+		recipientUserIds: inboxRecipient(task.assignedTo, actor.id),
 		payload: {
 			taskId: task.id,
 			taskCode: task.taskCode,

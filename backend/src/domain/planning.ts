@@ -37,6 +37,7 @@ import {
 	type SQL,
 	sql,
 } from "drizzle-orm";
+import type { RoleCode } from "../db/enums";
 import {
 	BALANCE_TRACKED_LEAVE_CODES,
 	LEAVE_CODE_VALUES,
@@ -56,6 +57,8 @@ import {
 	overtimeRecords as overtimeTable,
 	tasks as taskTable,
 	user as userTable,
+	userRoles as userRolesTable,
+	roles as rolesTable,
 } from "../db/schema";
 import {
 	authorize,
@@ -68,7 +71,12 @@ import type { ViewerContext } from "../graphql/context";
 import { DomainError } from "../graphql/errors";
 import { parseDate, toDateOnly } from "../graphql/shapes";
 import { recordAuditEvent } from "./audit";
-import { NOTIFICATION_TEMPLATES, notify } from "./notifications";
+import {
+	inboxRecipient,
+	inboxRecipients,
+	NOTIFICATION_TEMPLATES,
+	notify,
+} from "./notifications";
 
 /* ------------------------------------------------------------------ */
 /* Documented constants                                                */
@@ -190,6 +198,66 @@ async function resolveScope(
 			),
 		);
 	return { userIds: rows.map((row) => row.id), departmentId };
+}
+
+/**
+ * The roles `reviewLeave` accepts (see the access table's approver list):
+ * the company-wide approver roles, plus the Department Head — whose authority
+ * covers only their own department.
+ */
+const LEAVE_APPROVER_ROLES: readonly RoleCode[] = [
+	"SUPER_ADMIN",
+	"TECH_LEAD",
+	"HR_MANAGER",
+	"DEPT_HEAD",
+];
+
+/**
+ * The users holding leave-approval authority over a subject: every holder of
+ * the company-wide approver roles, plus the Department Head of the subject's
+ * own department — the same authority `reviewLeave` requires of its caller.
+ * Inactive accounts are excluded, mirroring the directory queries.
+ */
+async function leaveApproverUserIds(
+	ctx: ViewerContext,
+	subjectUserId: string,
+): Promise<string[]> {
+	const [subject] = await ctx.db
+		.select({ departmentId: userTable.departmentId })
+		.from(userTable)
+		.where(eq(userTable.id, subjectUserId))
+		.limit(1);
+	if (!subject) return [];
+
+	const rows = await ctx.db
+		.select({
+			userId: userRolesTable.userId,
+			code: rolesTable.code,
+			departmentId: userTable.departmentId,
+		})
+		.from(userRolesTable)
+		.innerJoin(rolesTable, eq(userRolesTable.roleId, rolesTable.id))
+		.innerJoin(userTable, eq(userTable.id, userRolesTable.userId))
+		.where(
+			and(
+				inArray(rolesTable.code, LEAVE_APPROVER_ROLES),
+				isNull(userTable.deletedAt),
+			),
+		);
+
+	return [
+		...new Set(
+			rows
+				.filter((row) =>
+					// A Department Head's authority is their own department;
+					// the company-wide roles cover every subject.
+					row.code === "DEPT_HEAD"
+						? row.departmentId === subject.departmentId
+						: true,
+				)
+				.map((row) => row.userId),
+		),
+	];
 }
 
 /** Membership condition for the caller's permitted user ids. */
@@ -784,6 +852,11 @@ export async function registerLeave(
 		},
 		relatedType: "leave_request",
 		relatedId: row.id,
+		// The approvers the request now waits on, by the review authorization.
+		recipientUserIds: inboxRecipients(
+			await leaveApproverUserIds(ctx, row.userId),
+			viewer.id,
+		),
 	});
 
 	return row;
@@ -908,6 +981,8 @@ export async function reviewLeave(
 		},
 		relatedType: "leave_request",
 		relatedId: row.id,
+		// The requester hears the decision; the reviewer who made it does not.
+		recipientUserIds: inboxRecipient(row.userId, viewer.id),
 	});
 
 	return row;
@@ -1079,6 +1154,8 @@ export async function assignPenaltyLeave(
 		},
 		relatedType: "attendance_record",
 		relatedId: row.id,
+		// The employee the penalty day lands on hears about it.
+		recipientUserIds: inboxRecipient(row.userId, viewer.id),
 	});
 
 	return row;

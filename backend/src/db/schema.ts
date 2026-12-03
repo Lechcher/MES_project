@@ -941,6 +941,54 @@ export const notifications = pgTable(
 	],
 );
 
+/* ------------------------------------------------------------------ */
+/* In-app notification inbox                                           */
+/* (openspec/changes/add-in-app-notification-inbox)                   */
+/* ------------------------------------------------------------------ */
+
+/**
+ * One in-app inbox item per recipient per documented workflow event.
+ *
+ * The receiving half of the notification model: written beside the outbound
+ * `notifications` delivery record whenever a documented event fires (see
+ * `backend/src/domain/notifications.ts`), whether or not any delivery channel
+ * is enabled. An item is private to the account it names — visibility and
+ * read state are per user — so it carries no group-chat semantics.
+ *
+ * The template check mirrors `NOTIFICATION_TEMPLATES` literally: a new
+ * template added to the domain without a migration is refused loudly here
+ * rather than silently unaddressable.
+ */
+export const userNotifications = pgTable(
+	"user_notifications",
+	{
+		id: text("id").primaryKey(),
+		userId: text("user_id")
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		template: text("template").notNull(),
+		payload: text("payload"),
+		relatedType: text("related_type"),
+		relatedId: text("related_id"),
+		readAt: timestampMs("read_at"),
+		createdAt: createdAt(),
+	},
+	(table) => [
+		check(
+			"ck_user_notifications_template",
+			sql`template in ('TASK_ACCEPTED', 'TASK_SUBMITTED', 'TASK_APPROVED', 'TASK_RETURNED', 'TASK_CANCELLED', 'TASK_COMPLETION_REQUESTED', 'TASK_COMPLETION_APPROVED', 'TASK_COMPLETION_REJECTED', 'EXTENSION_REQUESTED', 'LATE_SUBMISSION_EXPLAINED', 'LEAVE_REGISTERED', 'LEAVE_APPROVED', 'LEAVE_REJECTED', 'PENALTY_LEAVE_ASSIGNED', 'VIOLATION_TICKET_SUBMITTED', 'VIOLATION_TICKET_CONFIRMED', 'VIOLATION_TICKET_REJECTED')`,
+		),
+		index("idx_user_notifications_recipient_created").on(
+			table.userId,
+			table.createdAt,
+		),
+		index("idx_user_notifications_recipient_read").on(
+			table.userId,
+			table.readAt,
+		),
+	],
+);
+
 export const exportArtifacts = pgTable(
 	"export_artifacts",
 	{
@@ -1525,6 +1573,7 @@ export type SystemAuditLogRow = typeof systemAuditLogs.$inferSelect;
 export type ProjectRow = typeof projects.$inferSelect;
 export type TaskRow = typeof tasks.$inferSelect;
 export type NewTaskRow = typeof tasks.$inferInsert;
+export type UserNotificationRow = typeof userNotifications.$inferSelect;
 export type TaskStateTransitionRow = typeof taskStateTransitions.$inferSelect;
 export type TaskProgressLogRow = typeof taskProgressLogs.$inferSelect;
 export type TaskRequestRow = typeof taskRequests.$inferSelect;

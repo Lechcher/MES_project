@@ -17,7 +17,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { asc, eq } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import { type AppConfig, loadConfig } from "../config";
 import type { DatabaseHandle } from "../db";
 import { ROLE_CODES, type RoleCode } from "../db/enums";
@@ -31,11 +31,13 @@ import {
 	roles,
 	taskCompletionRequests,
 	user,
+	userNotifications,
 	userRoles,
 } from "../db/schema";
 import { createTestDatabase, type TestDatabase } from "../db/test-db";
 import { createContext, type ViewerContext } from "../graphql/context";
 import { jobsMutation, jobsQuery } from "../graphql/resolvers/jobs";
+import { NOTIFICATION_TEMPLATES } from "./notifications";
 
 const PREFERRED_TMP = tmpdir();
 
@@ -1224,5 +1226,57 @@ describe("completion request review", () => {
 			id: task.id,
 		})) as TaskShape;
 		expect(stored.state).toBe("PEN");
+	});
+});
+
+describe("task notification recipients", () => {
+	/** The users an event notified, newest last. */
+	async function inboxRecipients(taskId: string): Promise<string[]> {
+		const rows = await db
+			.select({ userId: userNotifications.userId })
+			.from(userNotifications)
+			.where(eq(userNotifications.relatedId, taskId))
+			.orderBy(asc(userNotifications.createdAt));
+		return rows.map((row) => row.userId);
+	}
+
+	test("the assignee's actions notify the reviewer, and the reviewer's actions notify the assignee", async () => {
+		const created = await createTaskFor(techLead, { assignedToId: "u-e1" });
+
+		await run(jobsMutation.acceptTask, employeeOne, { taskId: created.id });
+		await run(jobsMutation.submitTaskReport, employeeOne, {
+			input: { taskId: created.id },
+		});
+		// Accepting and submitting are the assignee acting: the task's
+		// creator — the reviewing side — hears about both.
+		expect(await inboxRecipients(created.id)).toEqual(["u-tl", "u-tl"]);
+
+		await run(jobsMutation.approveTask, techLead, { taskId: created.id });
+		// Approving is the reviewer acting: the assignee hears the outcome.
+		expect(await inboxRecipients(created.id)).toEqual(["u-tl", "u-tl", "u-e1"]);
+	});
+
+	test("a returned task notifies its assignee", async () => {
+		const created = await createTaskFor(techLead, { assignedToId: "u-e1" });
+		await run(jobsMutation.acceptTask, employeeOne, { taskId: created.id });
+		await run(jobsMutation.submitTaskReport, employeeOne, {
+			input: { taskId: created.id },
+		});
+		await run(jobsMutation.returnTask, techLead, {
+			taskId: created.id,
+			reason: "Add the missing measurements.",
+		});
+
+		expect(await inboxRecipients(created.id)).toEqual(["u-tl", "u-tl", "u-e1"]);
+		const [returned] = await db
+			.select({ template: userNotifications.template })
+			.from(userNotifications)
+			.where(
+				and(
+					eq(userNotifications.relatedId, created.id),
+					eq(userNotifications.template, NOTIFICATION_TEMPLATES.TASK_RETURNED),
+				),
+			);
+		expect(returned?.template).toBe(NOTIFICATION_TEMPLATES.TASK_RETURNED);
 	});
 });

@@ -23,7 +23,7 @@
  *   reserved withdrawal state).
  */
 
-import { and, count, desc, eq, like, ne, or, type SQL } from "drizzle-orm";
+import { and, count, desc, eq, inArray, like, ne, or, type SQL } from "drizzle-orm";
 import type { RoleCode } from "../db/enums";
 import {
 	attachments as attachmentsTable,
@@ -45,7 +45,12 @@ import type { ViewerContext } from "../graphql/context";
 import { DomainError } from "../graphql/errors";
 import { recordAuditEvent } from "./audit";
 import { KPI_VIOLATION_TICKET, recordKpiEvent } from "./kpi";
-import { NOTIFICATION_TEMPLATES, notify } from "./notifications";
+import {
+	inboxRecipient,
+	inboxRecipients,
+	NOTIFICATION_TEMPLATES,
+	notify,
+} from "./notifications";
 
 /* ------------------------------------------------------------------ */
 /* Documented values                                                   */
@@ -160,6 +165,35 @@ async function roleCodesOf(
 		.innerJoin(rolesTable, eq(userRolesTable.roleId, rolesTable.id))
 		.where(eq(userRolesTable.userId, userId));
 	return rows.map((row) => row.code as RoleCode);
+}
+
+/** The filing roles whose privilege rank sits above `rank`. */
+function roleCodesAbove(rank: number): RoleCode[] {
+	return (Object.keys(ROLE_RANK) as RoleCode[]).filter(
+		(code) => (ROLE_RANK[code] ?? 0) > rank,
+	);
+}
+
+/**
+ * The accounts a submitted ticket waits for: every holder of a role strictly
+ * above the issuer's — the same approval order `assertApproverAboveIssuer`
+ * enforces on the confirming side. A `SUPER_ADMIN`'s ticket is confirmed at
+ * submission, so it waits for nobody and resolves no recipients.
+ */
+async function approverUserIdsAbove(
+	ctx: ViewerContext,
+	issuerId: string,
+): Promise<string[]> {
+	const issuerRank = highestRank(await roleCodesOf(ctx, issuerId));
+	const codes = roleCodesAbove(issuerRank);
+	if (codes.length === 0) return [];
+
+	const rows = await ctx.db
+		.select({ userId: userRolesTable.userId })
+		.from(userRolesTable)
+		.innerJoin(rolesTable, eq(userRolesTable.roleId, rolesTable.id))
+		.where(inArray(rolesTable.code, codes));
+	return [...new Set(rows.map((row) => row.userId))];
 }
 
 /** The month a confirmed ticket prices its deduction in. */
@@ -545,6 +579,11 @@ export async function submitViolationTicket(
 		},
 		relatedType: "violation_ticket",
 		relatedId: row.id,
+		// The higher roles the approval order waits on for this issuer.
+		recipientUserIds: inboxRecipients(
+			await approverUserIdsAbove(ctx, row.issuedBy),
+			issuer.id,
+		),
 	});
 
 	return violationTicketById(ctx, row.id);
@@ -611,6 +650,12 @@ export async function confirmViolationTicket(
 		},
 		relatedType: "violation_ticket",
 		relatedId: row.id,
+		// Both sides of the decision hear it: the penalized employee and the
+		// issuer who filed the ticket.
+		recipientUserIds: inboxRecipients(
+			[row.userId, row.issuedBy],
+			approver.id,
+		),
 	});
 
 	return violationTicketById(ctx, row.id);
@@ -680,6 +725,9 @@ export async function rejectViolationTicket(
 		},
 		relatedType: "violation_ticket",
 		relatedId: row.id,
+		// The issuer hears why their ticket came back; the penalized employee
+		// is not notified of a decision that changes nothing for them.
+		recipientUserIds: inboxRecipients([row.issuedBy], approver.id),
 	});
 
 	return violationTicketById(ctx, row.id);

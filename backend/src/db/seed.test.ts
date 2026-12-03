@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { and, count, eq, inArray } from "drizzle-orm";
+import { and, count, eq, inArray, isNotNull, isNull } from "drizzle-orm";
 import { loadConfig } from "../config";
 import { recomputeMonthlySummary } from "../domain/kpi";
 import { createContext, type Viewer } from "../graphql/context";
@@ -21,6 +21,7 @@ import {
 	tasks,
 	ticketStates,
 	user,
+	userNotifications,
 	userRoles,
 	violationTickets,
 } from "./schema";
@@ -118,6 +119,7 @@ describe("seedDatabase", () => {
 		expect(second.counts.kpiPointRules).toBe(9);
 		expect(second.counts.rolePermissions).toBe(101);
 		expect(second.counts.tasks).toBeGreaterThanOrEqual(55);
+		expect(second.counts.userNotifications).toBe(7);
 	});
 
 	test("the five demo accounts stay intact and staff supplement them", async () => {
@@ -500,6 +502,81 @@ describe("seedDatabase", () => {
 				),
 			);
 		expect(summary?.bonusForfeited).toBe(true);
+	});
+
+	test("the in-app inbox seeds read and unread items for the demo accounts", async () => {
+		const users = await db.select().from(user);
+		const employee = users.find((row) => row.email === "employee@mes.local");
+		const head = users.find((row) => row.email === "dept.head@mes.local");
+		const techLead = users.find(
+			(row) => row.email === "tech.lead@mes.local",
+		);
+		const adminRow = users.find(
+			(row) => row.email === "super.admin@mes.local",
+		);
+		const staff6 = users.find((row) => row.email === "hoa.do@mes.local");
+		expect(
+			employee && head && techLead && adminRow && staff6,
+		).toBeTruthy();
+
+		const items = await db.select().from(userNotifications);
+		expect(items).toHaveLength(7);
+
+		// Every item is either fully read or fully unread — no half state.
+		for (const row of items) {
+			if (row.readAt === null) {
+				expect(row.readAt).toBeNull();
+			} else {
+				expect(row.readAt).toBeInstanceOf(Date);
+			}
+		}
+		const unread = await db
+			.select()
+			.from(userNotifications)
+			.where(isNull(userNotifications.readAt));
+		const read = await db
+			.select()
+			.from(userNotifications)
+			.where(isNotNull(userNotifications.readAt));
+		expect(unread).toHaveLength(4);
+		expect(read).toHaveLength(3);
+
+		// The employee's only item is their approved leave, already read.
+		const employeeItems = items.filter((row) => row.userId === employee?.id);
+		expect(employeeItems).toHaveLength(1);
+		expect(employeeItems[0]?.template).toBe("LEAVE_APPROVED");
+		expect(employeeItems[0]?.relatedType).toBe("leave_request");
+		expect(employeeItems[0]?.readAt).not.toBeNull();
+
+		// Each unread event concerns exactly its recipient: the Super Admin's
+		// submitted ticket awaits their confirmation, and the confirmed
+		// ticket reached both the penalized employee and its issuer.
+		const submittedItems = items.filter(
+			(row) => row.template === "VIOLATION_TICKET_SUBMITTED",
+		);
+		expect(submittedItems).toHaveLength(1);
+		expect(submittedItems[0]?.userId).toBe(adminRow?.id ?? "");
+		expect(submittedItems[0]?.readAt).toBeNull();
+
+		const confirmedItems = items.filter(
+			(row) => row.template === "VIOLATION_TICKET_CONFIRMED",
+		);
+		expect(confirmedItems).toHaveLength(2);
+		expect(new Set(confirmedItems.map((row) => row.userId)).size).toBe(2);
+		expect(
+			confirmedItems.some((row) => row.userId === staff6?.id),
+		).toBe(true);
+		expect(
+			confirmedItems.some((row) => row.userId === adminRow?.id),
+		).toBe(true);
+
+		// The remaining seeded events reach their own single recipient.
+		expect(
+			items.filter((row) => row.userId === head?.id).map((row) => row.template),
+		).toEqual(["LEAVE_REGISTERED"]);
+		expect(
+			items.filter((row) => row.userId === techLead?.id)[0]?.template,
+		).toBe("TASK_SUBMITTED");
 	});
 
 	test("audit activity spans several modules", async () => {

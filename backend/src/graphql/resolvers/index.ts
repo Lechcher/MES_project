@@ -10,6 +10,10 @@ import { auditLogMutation, auditLogQuery } from "./audit-log";
 import { authMutation, authQuery } from "./auth";
 import { coreMutation, coreQuery } from "./core";
 import { jobsMutation, jobsQuery } from "./jobs";
+import {
+	notificationsMutation,
+	notificationsQuery,
+} from "./notifications";
 import { performanceMutation, performanceQuery } from "./performance";
 import { planningMutation, planningQuery } from "./planning";
 import { reportsMutation } from "./reports";
@@ -42,6 +46,7 @@ export const queryResolvers: Record<string, Resolver> = {
 	...jobsQuery,
 	...planningQuery,
 	...performanceQuery,
+	...notificationsQuery,
 	...settingsQuery,
 	...auditLogQuery,
 	...shoptifyQuery,
@@ -54,6 +59,7 @@ export const mutationResolvers: Record<string, Resolver> = {
 	...jobsMutation,
 	...planningMutation,
 	...performanceMutation,
+	...notificationsMutation,
 	...settingsMutation,
 	...auditLogMutation,
 	...reportsMutation,

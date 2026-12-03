@@ -83,6 +83,28 @@ describe("subscribeLiveQuery", () => {
     expect(refetches).toBe(1);
   });
 
+  test("the notifications area drives the inbox views like any other area", () => {
+    // The header badge and the open inbox page subscribe to it, so a new
+    // inbox item refreshes them without a manual reload.
+    const { controller, sources } = setup();
+    let refetches = 0;
+    subscribeLiveQuery({
+      controller,
+      area: "notifications",
+      onChange: () => {
+        refetches += 1;
+      },
+    });
+
+    controller.start();
+    sources[0]?.open();
+    sources[0]?.change("notifications");
+    expect(refetches).toBe(1);
+
+    sources[0]?.change("tickets");
+    expect(refetches).toBe(1);
+  });
+
   test("refetches exactly once on reconnect, not on the first connect", () => {
     const { controller, sources } = setup();
     let refetches = 0;

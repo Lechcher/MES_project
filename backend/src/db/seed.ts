@@ -64,6 +64,7 @@ import {
 	tasks,
 	ticketStates,
 	user,
+	userNotifications,
 	userRoles,
 	violationTickets,
 } from "./schema";
@@ -3774,6 +3775,148 @@ export async function seedDatabase(
 			.onConflictDoNothing();
 	}
 
+	/* ---- In-app notification inbox -------------------------------- */
+
+	/**
+	 * The in-app inbox — the receiving half of the notification model, seeded
+	 * beside the events it mirrors (the change's design.md documents the event
+	 * → recipient mapping these rows follow). One item per affected user per
+	 * documented event, carrying the payloads the domain writes, in both read
+	 * and unread states so the header badge, the unread filter and
+	 * mark-all-read all have data to act on. Ids are deterministic and the
+	 * insert is `ON CONFLICT DO NOTHING`, so reseeding never duplicates a row.
+	 */
+	const submittedViolation = VIOLATION_SEED[1];
+	const confirmedViolationSeed = VIOLATION_SEED[2];
+	const submittedViolationId = `violation-${submittedViolation.code.toLowerCase()}`;
+	const confirmedViolationId = `violation-${confirmedViolationSeed.code.toLowerCase()}`;
+	const INBOX_SEED: ReadonlyArray<{
+		id: string;
+		userKey: string;
+		template: string;
+		relatedType: string;
+		relatedId: string;
+		payload: Record<string, unknown>;
+		read: boolean;
+		offset: number;
+	}> = [
+		{
+			id: "un-leave-approved-employee",
+			userKey: "employee",
+			template: "LEAVE_APPROVED",
+			relatedType: "leave_request",
+			relatedId: "leave-toil-employee",
+			payload: {
+				leaveRequestId: "leave-toil-employee",
+				leaveCode: "TOIL",
+			},
+			read: true,
+			offset: -6,
+		},
+		{
+			id: "un-task-submitted-tech-lead",
+			userKey: "tech-lead",
+			template: "TASK_SUBMITTED",
+			relatedType: "task",
+			relatedId: "task-t-0103",
+			payload: {
+				taskId: "task-t-0103",
+				taskCode: "T-0103",
+				actorId: accountId("staff-2"),
+				isLate: false,
+			},
+			read: false,
+			offset: -2,
+		},
+		{
+			id: "un-task-approved-staff-1",
+			userKey: "staff-1",
+			template: "TASK_APPROVED",
+			relatedType: "task",
+			relatedId: "task-t-0104",
+			payload: {
+				taskId: "task-t-0104",
+				taskCode: "T-0104",
+				actorId: accountId("tech-lead"),
+			},
+			read: true,
+			offset: -3,
+		},
+		{
+			id: "un-leave-registered-head",
+			userKey: "head",
+			template: "LEAVE_REGISTERED",
+			relatedType: "leave_request",
+			relatedId: "leave-al-staff1",
+			payload: {
+				leaveRequestId: "leave-al-staff1",
+				leaveCode: "AL",
+			},
+			read: false,
+			offset: -5,
+		},
+		{
+			id: "un-violation-submitted-super-admin",
+			userKey: "super-admin",
+			template: "VIOLATION_TICKET_SUBMITTED",
+			relatedType: "violation_ticket",
+			relatedId: submittedViolationId,
+			payload: {
+				violationTicketId: submittedViolationId,
+				violationTicketCode: submittedViolation.code,
+				userId: accountId(submittedViolation.userKey),
+			},
+			read: false,
+			offset: submittedViolation.offset,
+		},
+		{
+			id: "un-violation-confirmed-staff-6",
+			userKey: confirmedViolationSeed.userKey,
+			template: "VIOLATION_TICKET_CONFIRMED",
+			relatedType: "violation_ticket",
+			relatedId: confirmedViolationId,
+			payload: {
+				violationTicketId: confirmedViolationId,
+				violationTicketCode: confirmedViolationSeed.code,
+				userId: accountId(confirmedViolationSeed.userKey),
+				issuedById: accountId(confirmedViolationSeed.issuerKey),
+			},
+			read: false,
+			offset: confirmedViolationSeed.offset,
+		},
+		{
+			id: "un-violation-confirmed-super-admin",
+			userKey: confirmedViolationSeed.issuerKey,
+			template: "VIOLATION_TICKET_CONFIRMED",
+			relatedType: "violation_ticket",
+			relatedId: confirmedViolationId,
+			payload: {
+				violationTicketId: confirmedViolationId,
+				violationTicketCode: confirmedViolationSeed.code,
+				userId: accountId(confirmedViolationSeed.userKey),
+				issuedById: accountId(confirmedViolationSeed.issuerKey),
+			},
+			read: true,
+			offset: confirmedViolationSeed.offset,
+		},
+	];
+
+	await db
+		.insert(userNotifications)
+		.values(
+			INBOX_SEED.map((spec) => ({
+				id: spec.id,
+				userId: accountId(spec.userKey),
+				template: spec.template,
+				payload: JSON.stringify(spec.payload),
+				relatedType: spec.relatedType,
+				relatedId: spec.relatedId,
+				readAt: spec.read ? at(now, spec.offset, 8, 30) : null,
+				createdAt: at(now, spec.offset, 9, 0),
+			})),
+		)
+		.onConflictDoNothing();
+
 	/* ---- Derived monthly KPI summaries ---------------------------- */
 
 	// The monthly summary is a derived snapshot, so the seed rebuilds it with
@@ -4189,6 +4332,7 @@ export async function seedDatabase(
 		kpiScoreEvents: await countRows(db, kpiScoreEvents),
 		kpiMonthlySummaries: await countRows(db, kpiMonthlySummaries),
 		violationTickets: await countRows(db, violationTickets),
+		userNotifications: await countRows(db, userNotifications),
 		systemAuditLogs: await countRows(db, systemAuditLogs),
 		attachments: await countRows(db, attachmentsTable),
 	};

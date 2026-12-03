@@ -1068,6 +1068,23 @@ export const typeDefs = /* GraphQL */ `
     pageInfo: OffsetPageInfo!
   }
 
+  # One in-app inbox item for one recipient. The reader-language summary is
+  # composed from the template and payload on the client.
+  type InboxItem {
+    id: ID!
+    template: String!
+    payload: JSON
+    relatedType: String
+    relatedId: ID
+    readAt: DateTime
+    createdAt: DateTime!
+  }
+
+  type InboxItemConnection {
+    nodes: [InboxItem!]!
+    pageInfo: OffsetPageInfo!
+  }
+
   input CreateUserInput {
     userCode: String!
     fullName: String!
@@ -1538,6 +1555,14 @@ export const typeDefs = /* GraphQL */ `
     ): ShoptifyCustomerConnection!
     shoptifyPayouts(storeId: ID, offset: Int = 0, limit: Int = 20): ShoptifyPayoutConnection!
     shoptifyAutomationRules(storeId: ID): [ShoptifyAutomationRule!]!
+
+    # In-app notification inbox — the calling viewer's own items only.
+    inboxItems(
+      unreadOnly: Boolean
+      offset: Int = 0
+      limit: Int = 20
+    ): InboxItemConnection!
+    unreadInboxCount: Int!
   }
 
   type Mutation {
@@ -1640,6 +1665,11 @@ export const typeDefs = /* GraphQL */ `
     printLeaveRequest(leaveRequestId: ID!): ExportResult!
     printAttendanceCalendar(input: MatrixCalendarInput!): ExportResult!
     printViolationTicket(id: ID!): ExportResult!
+
+    # In-app notification inbox — every operation acts on the calling
+    # viewer's own items.
+    markInboxItemRead(id: ID!): InboxItem!
+    markAllInboxItemsRead: Int!
     exportAttendance(
       filter: AttendanceFilter
       format: ExportFormat = XLSX

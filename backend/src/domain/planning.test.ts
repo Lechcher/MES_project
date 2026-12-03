@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { and, eq } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import { loadConfig } from "../config";
 import type { DatabaseHandle } from "../db";
 import {
@@ -11,6 +11,7 @@ import {
 	leaveRequests,
 	roles,
 	user,
+	userNotifications,
 	userRoles,
 } from "../db/schema";
 import { createTestDatabase, type TestDatabase } from "../db/test-db";
@@ -25,6 +26,7 @@ import {
 	registerLeave,
 	reviewLeave,
 } from "./planning";
+import { NOTIFICATION_TEMPLATES } from "./notifications";
 
 const testDbs: TestDatabase[] = [];
 
@@ -419,5 +421,70 @@ describe("planning domain service", () => {
 		// An untracked code is never reported even when it has ledger rows.
 		const codes = balances.map((balance) => balance.leaveCode);
 		expect(codes).not.toContain("SL");
+	});
+});
+
+describe("leave notification recipients", () => {
+	/** The users an event notified for one record, oldest first. */
+	async function recipientsOf(
+		db: DatabaseHandle,
+		relatedId: string,
+	): Promise<string[]> {
+		const rows = await db
+			.select({ userId: userNotifications.userId })
+			.from(userNotifications)
+			.where(eq(userNotifications.relatedId, relatedId))
+			.orderBy(asc(userNotifications.createdAt));
+		return rows.map((row) => row.userId);
+	}
+
+	test("a registered request notifies the approvers holding authority over its subject", async () => {
+		const fixture = await createFixture();
+		const row = await registerLeave(fixture.ctx(fixture.employee), {
+			leaveCode: "AL",
+			startDate: "2026-10-20",
+			endDate: "2026-10-21",
+			reason: "Family matter.",
+		});
+
+		// The employee's department holds no Department Head in this fixture,
+		// so the company-wide approver roles are the waiting reviewers — and
+		// the employee who filed the request is not among them.
+		expect(await recipientsOf(fixture.db, row.id)).toEqual(["u-hr", "u-tech"]);
+	});
+
+	test("a reviewed request notifies its requester", async () => {
+		const fixture = await createFixture();
+		const row = await registerLeave(fixture.ctx(fixture.employee), {
+			leaveCode: "AL",
+			startDate: "2026-10-20",
+			endDate: "2026-10-21",
+			reason: "Family matter.",
+		});
+		await reviewLeave(fixture.ctx(fixture.hr), {
+			leaveRequestId: row.id,
+			decision: "APPROVED",
+		});
+
+		// The approval reaches the requester; the reviewer who decided is not
+		// notified of their own decision.
+		expect(await recipientsOf(fixture.db, row.id)).toEqual([
+			"u-hr",
+			"u-tech",
+			"u-employee",
+		]);
+		const [approval] = await fixture.db
+			.select({ template: userNotifications.template })
+			.from(userNotifications)
+			.where(
+				and(
+					eq(userNotifications.relatedId, row.id),
+					eq(
+						userNotifications.template,
+						NOTIFICATION_TEMPLATES.LEAVE_APPROVED,
+					),
+				),
+			);
+		expect(approval?.template).toBe(NOTIFICATION_TEMPLATES.LEAVE_APPROVED);
 	});
 });

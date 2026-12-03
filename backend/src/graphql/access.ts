@@ -218,6 +218,14 @@ export const OPERATIONS = {
 		scope: APP_SCOPE,
 	},
 
+	// In-app notification inbox — every authenticated role, strictly the
+	// caller's own items: an inbox holds no other viewer's data to scope, and
+	// every operation below filters by the session's own user id.
+	inboxItems: { roles: ALL_ROLES, scope: PERSONAL_SCOPE },
+	unreadInboxCount: { roles: ALL_ROLES, scope: PERSONAL_SCOPE },
+	markInboxItemRead: { roles: ALL_ROLES, scope: PERSONAL_SCOPE },
+	markAllInboxItemsRead: { roles: ALL_ROLES, scope: PERSONAL_SCOPE },
+
 	// Audit Log
 	auditLogs: { roles: TECHNICAL, scope: TECHNICAL_SCOPE },
 	moduleActivity: { roles: TECHNICAL, scope: TECHNICAL_SCOPE },

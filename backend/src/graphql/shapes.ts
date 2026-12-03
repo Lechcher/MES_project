@@ -36,6 +36,7 @@ import type {
 	TaskRow,
 	TaskStateTransitionRow,
 	TicketStateRow,
+	UserNotificationRow,
 	UserRow,
 } from "../db/schema";
 import {
@@ -549,6 +550,24 @@ export function toSystemAuditLog(row: SystemAuditLogRow) {
 		userAgent: row.userAgent ?? null,
 		createdAt: row.createdAt,
 		userId: row.userId ?? null,
+	};
+}
+
+/**
+ * An in-app inbox item.
+ *
+ * The summary the screens render is composed from `template` and `payload` in
+ * the viewer's language — the row stores the event, not one language's prose.
+ */
+export function toInboxItem(row: UserNotificationRow) {
+	return {
+		id: row.id,
+		template: row.template,
+		payload: parseJsonText(row.payload),
+		relatedType: row.relatedType,
+		relatedId: row.relatedId,
+		readAt: row.readAt,
+		createdAt: row.createdAt,
 	};
 }
 

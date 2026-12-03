@@ -26,6 +26,7 @@ import { isActiveNavLink, visibleApps } from "@/lib/mes/navigation";
 import { useMesSession } from "@/lib/mes/session";
 import { LanguageSwitcher } from "./language-switcher";
 import { LiveStatusIndicator } from "./live-status";
+import { NotificationBell } from "./notification-bell";
 import { ThemeSwitcher } from "./theme-switcher";
 
 export function AppNav() {
@@ -102,6 +103,10 @@ export function AppNav() {
         </div>
         <div className="flex shrink-0 items-center gap-3">
           <LiveStatusIndicator />
+          {/* The inbox entry stays at every width: on a phone the two
+              preference selects move into the drawer, but the unread count is
+              the one header control no viewer should lose. */}
+          <NotificationBell />
           {/* The two preference selects stay in the header from the small
               breakpoint up; below it they live at the foot of the drawer, so
               the row fits a phone without dropping either control. */}
