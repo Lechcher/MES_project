@@ -13,6 +13,12 @@ const badgeVariants = cva(
           "bg-secondary text-secondary-foreground [a]:hover:bg-secondary/80",
         destructive:
           "bg-destructive/10 text-destructive focus-visible:ring-destructive/20 dark:bg-destructive/20 dark:focus-visible:ring-destructive/40 [a]:hover:bg-destructive/20",
+        // Warning Yellow (DESIGN.md → semantic-warning). Light keeps the
+        // Carbon pairing of dark ink on a yellow tint; dark carries yellow
+        // ink on the Gray-100 tint, because dark ink on a dark canvas is
+        // unreadable.
+        warning:
+          "border-[#f1c21b]/60 bg-[#f1c21b]/20 text-[#161616] focus-visible:ring-[#f1c21b]/20 dark:border-[#f1c21b]/40 dark:bg-[#f1c21b]/10 dark:text-[#f1c21b] dark:focus-visible:ring-[#f1c21b]/40",
         outline:
           "border-border text-foreground [a]:hover:bg-muted [a]:hover:text-muted-foreground",
         ghost:

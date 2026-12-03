@@ -21,15 +21,7 @@ export function SecondaryBadge({
   const labels = useDomainLabels();
   const label = labels.taskStateBadge(badge, progressPercentage);
   return (
-    <Badge
-      variant="outline"
-      className={className}
-      style={{
-        borderColor: "#f1c21b",
-        color: "#161616",
-        backgroundColor: "#f1c21b33",
-      }}
-    >
+    <Badge variant="warning" className={className}>
       {label}
     </Badge>
   );

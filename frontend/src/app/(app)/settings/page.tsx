@@ -4,6 +4,8 @@ import { SettingsView } from "@/components/settings/settings-view";
 // has no prerendered content. Declaring the segment as allowed to block stops the
 // framework from reporting it as an unrenderable segment during validation.
 
+export const instant = false;
+
 export default function SettingsPage() {
   return <SettingsView />;
 }
