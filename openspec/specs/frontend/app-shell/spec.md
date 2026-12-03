@@ -30,19 +30,23 @@ The system SHALL authenticate users with their email and password or their user 
 - **THEN** the sign-in fails with the same invalid-credentials error a wrong password produces
 
 ### Requirement: Home Page Dashboard app launcher
-The dashboard SHALL render Jobs, Planning, and Performance for every role; Settings for `SUPER_ADMIN` and `TECH_LEAD` with all menus and for `HR_MANAGER` with User Directory only; and Audit Log only for `SUPER_ADMIN` and `TECH_LEAD`.
+The dashboard SHALL render Jobs, Planning, and Performance for every role; Settings for `SUPER_ADMIN` and `TECH_LEAD` with all menus and for `HR_MANAGER` with User Directory only; Audit Log only for `SUPER_ADMIN` and `TECH_LEAD`; and the shoptify app for every role granted commerce access by the permission matrix.
 
 #### Scenario: Employee launcher
 - **WHEN** an `EMPLOYEE` views the dashboard
-- **THEN** entries for Jobs, Planning, and Performance are shown and no Settings or Audit Log entry appears
+- **THEN** entries for Jobs, Planning, and Performance are shown, and no Settings, Audit Log, or shoptify entry appears
 
 #### Scenario: HR launcher
 - **WHEN** an `HR_MANAGER` views the dashboard
-- **THEN** Jobs, Planning, Performance, and Settings entries appear, Settings leads only to the User Directory, and Audit Log is absent
+- **THEN** Jobs, Planning, Performance, and Settings entries appear, Settings leads only to the User Directory, and Audit Log and shoptify are absent
 
 #### Scenario: Admin launcher
 - **WHEN** a `SUPER_ADMIN` or `TECH_LEAD` views the dashboard
-- **THEN** all five apps appear, including Audit Log
+- **THEN** all five apps appear, including Audit Log, and the shoptify app appears for every role granted commerce access
+
+#### Scenario: Commerce-granted launcher
+- **WHEN** a viewer whose role is granted commerce access views the dashboard
+- **THEN** the shoptify entry appears with its name and description, and no shoptify entry appears for a viewer whose role is not granted commerce access
 
 ### Requirement: Global layout applies the DESIGN.md theme
 Every screen SHALL follow the IBM Carbon direction in `DESIGN.md`: light theme by default — white surfaces, charcoal ink, a single IBM Blue `#0f62fe` accent, flat-square corners, hairline borders, and IBM Plex Sans typography — and the IBM Carbon Gray 100 dark theme when the viewer's theme preference selects dark. Shared layout and semantic state colors SHALL remain consistent across apps in both themes, and where `AGENTS.md` still summarises the theme as dark, `DESIGN.md` is authoritative.
@@ -56,7 +60,7 @@ Every screen SHALL follow the IBM Carbon direction in `DESIGN.md`: light theme b
 - **THEN** it uses an inverse charcoal surface with inverse ink while remaining distinguishable from the page canvas of the active theme
 
 ### Requirement: Top navigation with app switcher and user menu
-The top navigation SHALL list the dashboard and only apps the viewer's role may access, show the viewer's name, role, and department, and offer sign-out.
+The top navigation SHALL list the dashboard and only apps the viewer's role may access — including the shoptify app for roles granted commerce access — show the viewer's name, role, and department, and offer sign-out. The same list SHALL be reachable at every viewport width — inline when the header row fits, and behind a trigger with an accessible name that opens a dismissible, keyboard-operable, scrollable panel when it does not.
 
 #### Scenario: Nav shows only permitted apps
 - **WHEN** an `EMPLOYEE` opens the top navigation
@@ -64,11 +68,19 @@ The top navigation SHALL list the dashboard and only apps the viewer's role may 
 
 #### Scenario: Technical role sees Audit Log
 - **WHEN** a `TECH_LEAD` opens the top navigation
-- **THEN** Audit Log is listed with the other permitted apps
+- **THEN** Audit Log is listed with the other permitted apps, and the shoptify app is listed only when that role is granted commerce access
 
 #### Scenario: Sign out
 - **WHEN** the viewer signs out from the user menu
 - **THEN** the viewer's session is ended and the sign-in page opens
+
+#### Scenario: Narrow viewport reaches every app
+- **WHEN** the authenticated shell renders on a viewport narrower than the medium breakpoint
+- **THEN** a navigation trigger with an accessible name opens a panel listing the same dashboard and permitted apps the wide layout shows inline
+
+#### Scenario: Collapsed panel dismisses
+- **WHEN** the viewer opens the collapsed navigation panel and then presses Esc or activates content outside it
+- **THEN** the panel closes and focus returns to the trigger that opened it
 
 ### Requirement: In-app header renders role-appropriate tabs and actions
 Each app SHALL render an app header with the app name and its tabs and action buttons, and SHALL hide any tab, column, or action the viewer's role must not see (Layer-2 rendering), rather than disabling it.
@@ -87,3 +99,39 @@ The navigation's user dropdown trigger SHALL show the viewer's user code beside 
 #### Scenario: Every role sees their own code
 - **WHEN** a viewer of any role signs in
 - **THEN** the trigger shows that viewer's own code
+
+### Requirement: Navigation indicates the current screen
+The top navigation SHALL mark the current screen's link with `aria-current="page"` and a visual treatment that is not conveyed by color alone and keeps at least 3:1 contrast with the navigation surface in both themes.
+
+#### Scenario: Current screen is indicated
+- **WHEN** the viewer opens any app screen
+- **THEN** that screen's link in the navigation carries `aria-current="page"` and a visual active treatment that remains distinguishable without color
+
+### Requirement: Compact header on phone widths
+The header SHALL not overflow on phone widths: the account-menu trigger SHALL collapse to an icon-only control with an accessible name below the small breakpoint, the viewer's name and role remaining available from its menu, and a skip link to the main content SHALL be the first focus stop of the authenticated tree.
+
+#### Scenario: Header fits a phone
+- **WHEN** the authenticated shell renders on a phone-width viewport
+- **THEN** the header shows no horizontal overflow and the account-menu trigger is an icon-only control with an accessible name
+
+#### Scenario: Skip link precedes navigation
+- **WHEN** a keyboard user tabs from the top of any authenticated screen
+- **THEN** the first focus stop is a skip link that moves focus to the main content
+
+### Requirement: Document declares the active locale
+The document element SHALL declare the viewer's active locale as its language before first paint — written from the locale cookie the way the theme class is — so that no frame declares the wrong language and hydration reports no mismatch.
+
+#### Scenario: Document language follows the viewer's locale
+- **WHEN** a viewer whose interface language is Vietnamese opens any screen
+- **THEN** the document element declares Vietnamese as its language before first paint, with no hydration mismatch and no frame declaring English
+
+### Requirement: Native controls follow the active theme
+The layout SHALL theme browser-generated controls — the declared color scheme, accent color, and text selection — to the active theme, and every screen SHALL remain complete and unclipped when the operating system's text scale is enlarged to 200% of its default size.
+
+#### Scenario: Native controls follow the active theme
+- **WHEN** any screen renders in either theme
+- **THEN** browser-generated controls on that screen — native form controls, scrollbars, and text selection — use the color scheme and accent of the active theme
+
+#### Scenario: Layout survives enlarged text
+- **WHEN** any screen renders with the operating system's text scale at 200%
+- **THEN** no content is clipped and no control is pushed out of the layout's containing regions

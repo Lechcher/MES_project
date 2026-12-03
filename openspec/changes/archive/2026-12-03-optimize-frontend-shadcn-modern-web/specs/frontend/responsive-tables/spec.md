@@ -1,3 +1,9 @@
+## Purpose
+
+The shared table primitive's behavior: semantic table markup, a focusable and
+named overflow region, a sticky column header, and a narrow-container stacked
+layout that keeps each cell labelled with its column header.
+
 ## ADDED Requirements
 
 ### Requirement: Shared table renders semantic markup
