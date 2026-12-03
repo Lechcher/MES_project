@@ -97,6 +97,9 @@ export const TELEGRAM_BOT_SETTINGS_QUERY = /* GraphQL */ `
       aiApiKeySet
       aiDefaultModel
       pushAlertsEnabled
+      aiBotToken
+      aiBotTokenSet
+      aiBotEnabled
     }
   }
 `;
@@ -232,6 +235,9 @@ export const SAVE_TELEGRAM_BOT_SETTINGS_MUTATION = /* GraphQL */ `
       aiApiKeySet
       aiDefaultModel
       pushAlertsEnabled
+      aiBotToken
+      aiBotTokenSet
+      aiBotEnabled
     }
   }
 `;

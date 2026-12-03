@@ -3,7 +3,8 @@
  *
  * Thin boundary: authorize the operation first, delegate the read to the
  * deterministic KPI domain, then map persisted rows onto the contract's shapes.
- * The KPI write path lives in the domain, so this module owns no mutations.
+ * The violation-ticket write path lives in its own domain service, so this
+ * module delegates there and keeps the mapping thin.
  */
 
 import type { Auth } from "../../auth";
@@ -17,6 +18,16 @@ import {
 	listKpiPointRules,
 	validateMonthSelection,
 } from "../../domain/kpi";
+import {
+	confirmViolationTicket,
+	createViolationTicket,
+	listViolationTickets,
+	rejectViolationTicket,
+	submitViolationTicket,
+	type ViolationTicketFilter,
+	violationTicketById,
+	type ViolationTicketView,
+} from "../../domain/violations";
 import { authorize } from "../access";
 import type { ViewerContext } from "../context";
 import {
@@ -210,7 +221,81 @@ const queryResolvers: Record<string, Resolver> = {
 
 		return { nodes, pageInfo: pagination(offset, limit, totalCount) };
 	},
+
+	violationTickets: async (_parent, args, { ctx }) => {
+		const rows = await listViolationTickets(ctx, violationFilter(args?.filter));
+		return Promise.all(rows.map((row) => toViolationTicket(row, ctx)));
+	},
+
+	violationTicket: async (_parent, args, { ctx }) => {
+		const view = await violationTicketById(ctx, String(args?.id ?? ""));
+		return toViolationTicket(view, ctx);
+	},
 };
+
+/** The filter an authorized violation-ticket read carries. */
+function violationFilter(filter: unknown): ViolationTicketFilter {
+	const source = (filter ?? {}) as {
+		state?: ViolationTicketFilter["state"];
+		userId?: string | null;
+	};
+	return {
+		state: source.state ?? null,
+		userId: source.userId ?? null,
+	};
+}
+
+/** Map the domain's ticket view onto the contract's shape. */
+async function toViolationTicket(
+	view: ViolationTicketView,
+	ctx: ViewerContext,
+): Promise<Record<string, unknown>> {
+	const userRow = await loadUser(ctx, view.userId);
+	const issuerRow = await loadUser(ctx, view.issuedById);
+	const confirmedRow = view.confirmedById
+		? await loadUser(ctx, view.confirmedById)
+		: null;
+	const rejectedRow = view.rejectedById
+		? await loadUser(ctx, view.rejectedById)
+		: null;
+	const departmentRow = await loadDepartment(ctx, view.departmentId);
+
+	const attachments = await Promise.all(
+		view.attachments.map(async (attachment) => {
+			const uploaderRow = attachment.uploadedById
+				? await loadUser(ctx, attachment.uploadedById)
+				: null;
+			return {
+				id: attachment.id,
+				ownerType: "VIOLATION_TICKET",
+				ownerId: view.id,
+				url: attachment.url,
+				fileName: attachment.fileName,
+				mimeType: attachment.mimeType,
+				sizeBytes: attachment.sizeBytes,
+				uploadedBy: uploaderRow ? toUser(uploaderRow) : null,
+				createdAt: attachment.createdAt,
+			};
+		}),
+	);
+
+	return {
+		id: view.id,
+		code: view.code,
+		state: view.state,
+		decisionReason: view.decisionReason,
+		user: userRow ? toUser(userRow) : null,
+		department: departmentRow ? toDepartment(departmentRow) : null,
+		issuedBy: issuerRow ? toUser(issuerRow) : null,
+		confirmedBy: confirmedRow ? toUser(confirmedRow) : null,
+		confirmedAt: view.confirmedAt,
+		rejectedBy: rejectedRow ? toUser(rejectedRow) : null,
+		rejectedAt: view.rejectedAt,
+		attachments,
+		createdAt: view.createdAt,
+		updatedAt: view.updatedAt,
+	};
+}
 
 /** The assembled schema declares the resolver context as `unknown`. */
 type AssembledResolver = (
@@ -225,8 +310,34 @@ export const performanceQuery = queryResolvers as Record<
 	AssembledResolver
 >;
 
-/** The Performance module contributes no mutations. */
-const mutationResolvers: Record<string, Resolver> = {};
+const mutationResolvers: Record<string, Resolver> = {
+	createViolationTicket: async (_parent, args, { ctx }) => {
+		const source = (args?.input ?? {}) as { userId?: string };
+		const view = await createViolationTicket(ctx, {
+			userId: String(source.userId ?? ""),
+		});
+		return toViolationTicket(view, ctx);
+	},
+
+	confirmViolationTicket: async (_parent, args, { ctx }) => {
+		const view = await confirmViolationTicket(ctx, String(args?.id ?? ""));
+		return toViolationTicket(view, ctx);
+	},
+
+	submitViolationTicket: async (_parent, args, { ctx }) => {
+		const view = await submitViolationTicket(ctx, String(args?.id ?? ""));
+		return toViolationTicket(view, ctx);
+	},
+
+	rejectViolationTicket: async (_parent, args, { ctx }) => {
+		const view = await rejectViolationTicket(
+			ctx,
+			String(args?.id ?? ""),
+			String(args?.reason ?? ""),
+		);
+		return toViolationTicket(view, ctx);
+	},
+};
 
 export const performanceMutation = mutationResolvers as Record<
 	string,

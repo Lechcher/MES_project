@@ -58,11 +58,17 @@ interface FakeBot {
 		onStart?: (info: { username: string }) => void;
 	}) => Promise<void>;
 	stop: () => Promise<void>;
-	api: { sendMessage: (chatId: string, text: string) => Promise<void> };
+	api: {
+		sendMessage: (chatId: string, text: string) => Promise<void>;
+		/** The API transformer seam the chat-history tracker installs. */
+		config: { use: () => void };
+	};
 	command: () => void;
 	use: () => void;
 	on: () => void;
 	catch: () => void;
+	/** The menu bot's inline-keyboard callbacks. */
+	callbackQuery: () => void;
 }
 
 /**
@@ -95,11 +101,12 @@ function fakeBots(scripts: Array<"poll" | Error>): {
 			stop: async () => {
 				bot.stopCalls += 1;
 			},
-			api: { sendMessage: async () => {} },
+			api: { sendMessage: async () => {}, config: { use: () => {} } },
 			command: () => {},
 			use: () => {},
 			on: () => {},
 			catch: () => {},
+			callbackQuery: () => {},
 		};
 		created.push(bot);
 		return bot as unknown as Bot<BotContext>;

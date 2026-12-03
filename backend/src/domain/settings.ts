@@ -1005,6 +1005,10 @@ export interface TelegramBotSettingsView {
 	aiApiKeySet: boolean;
 	aiDefaultModel: string | null;
 	pushAlertsEnabled: boolean;
+	/** The AI chat bot's own token (masked) and its enable switch. */
+	aiBotToken: string | null;
+	aiBotTokenSet: boolean;
+	aiBotEnabled: boolean;
 }
 
 async function botSettingsRow(ctx: ViewerContext) {
@@ -1034,6 +1038,9 @@ export async function getTelegramBotSettings(
 		aiApiKeySet: Boolean(row.aiApiKey),
 		aiDefaultModel: row.aiDefaultModel,
 		pushAlertsEnabled: row.pushAlertsEnabled,
+		aiBotToken: maskSecret(row.aiBotToken),
+		aiBotTokenSet: Boolean(row.aiBotToken),
+		aiBotEnabled: row.aiBotEnabled,
 	};
 }
 
@@ -1046,6 +1053,9 @@ export interface SaveTelegramBotSettingsInput {
 	clearAiApiKey?: boolean | null;
 	aiDefaultModel?: string | null;
 	pushAlertsEnabled?: boolean | null;
+	aiBotToken?: string | null;
+	clearAiBotToken?: boolean | null;
+	aiBotEnabled?: boolean | null;
 }
 
 /**
@@ -1086,6 +1096,16 @@ export async function saveTelegramBotSettings(
 	) {
 		patch.pushAlertsEnabled = input.pushAlertsEnabled;
 	}
+	// The AI chat bot's own token and switch: the same write-only-secret
+	// discipline as the menu bot's token — an omitted field changes nothing.
+	if (input.clearAiBotToken) patch.aiBotToken = null;
+	else if (input.aiBotToken !== undefined && input.aiBotToken !== null) {
+		patch.aiBotToken =
+			input.aiBotToken.trim() === "" ? null : input.aiBotToken.trim();
+	}
+	if (input.aiBotEnabled !== undefined && input.aiBotEnabled !== null) {
+		patch.aiBotEnabled = input.aiBotEnabled;
+	}
 
 	if (Object.keys(patch).length > 0) {
 		await ctx.db
@@ -1107,6 +1127,8 @@ export async function saveTelegramBotSettings(
 			aiApiKeySet: Boolean(before.aiApiKey),
 			aiDefaultModel: before.aiDefaultModel,
 			pushAlertsEnabled: before.pushAlertsEnabled,
+			aiBotTokenSet: Boolean(before.aiBotToken),
+			aiBotEnabled: before.aiBotEnabled,
 		},
 		newData: {
 			isEnabled: after.isEnabled,
@@ -1115,6 +1137,8 @@ export async function saveTelegramBotSettings(
 			aiApiKeySet: Boolean(after.aiApiKey),
 			aiDefaultModel: after.aiDefaultModel,
 			pushAlertsEnabled: after.pushAlertsEnabled,
+			aiBotTokenSet: Boolean(after.aiBotToken),
+			aiBotEnabled: after.aiBotEnabled,
 		},
 	});
 
@@ -1127,6 +1151,9 @@ export async function saveTelegramBotSettings(
 		aiApiKeySet: Boolean(after.aiApiKey),
 		aiDefaultModel: after.aiDefaultModel,
 		pushAlertsEnabled: after.pushAlertsEnabled,
+		aiBotToken: maskSecret(after.aiBotToken),
+		aiBotTokenSet: Boolean(after.aiBotToken),
+		aiBotEnabled: after.aiBotEnabled,
 	};
 }
 

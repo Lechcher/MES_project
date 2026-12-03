@@ -42,6 +42,8 @@ import {
 	type ViewerContext,
 } from "../graphql/context";
 import { toExportResult } from "../graphql/shapes";
+import { KPI_VIOLATION_TICKET, recordKpiEvent } from "../domain/kpi";
+import { createViolationTicket } from "../domain/violations";
 import {
 	exportAttendance,
 	exportAuditWorkbook,
@@ -50,6 +52,7 @@ import {
 	printKpiReport,
 	printLeaveRequest,
 	printTaskSlip,
+	printViolationTicket,
 } from "./exports";
 import {
 	exportSchedule,
@@ -979,5 +982,83 @@ describe("schedule export and import template", () => {
 		});
 		expect(preview.errorCount).toBe(0);
 		expect(preview.validCount).toBe(1);
+	});
+});
+
+describe("violation penalty document", () => {
+	test("prints every documented field of the penalty notice", async () => {
+		const head = makeContext(
+			makeViewer(USER_HEAD, DEPT_ALPHA, ["DEPT_HEAD"]),
+		);
+		const filed = await createViolationTicket(head, {
+			userId: USER_EMP,
+		});
+
+		const row = await printViolationTicket(head, { id: filed.id });
+
+		await assertArtifact(row, "PDF", "pdf", PDF_MIME);
+		const text = pdfText(row.storagePath);
+
+		// The state and its motto head the document.
+		expect(text).toContain("SOCIALIST REPUBLIC OF VIETNAM");
+		expect(text).toContain("Independence - Freedom - Happiness");
+		// The ticket's number and its creation date.
+		expect(text).toContain(`No. ${filed.code}`);
+		expect(text).toContain("Dated ");
+		// Both parties' names and codes.
+		expect(text).toContain("Erin Employee");
+		expect(text).toContain("EMP001");
+		expect(text).toContain("Helen Head");
+		expect(text).toContain("HEAD01");
+		// The violation's substance is written on the paper, so the document
+		// prints the labels and the lines rather than any value.
+		expect(text).toContain("Province / city:");
+		expect(text).toContain("Reason:");
+		expect(text).toContain("Consequences caused:");
+		expect(text).toContain("Commitment not to repeat:");
+		// The signature blocks both parties sign on paper.
+		expect(text).toContain("Penalized employee - name: Erin Employee");
+		expect(text).toContain("Issuer - name: Helen Head");
+		expect(text).toContain("Signature:");
+	});
+
+	test("the printed KPI report names the forfeited salary bonus", async () => {
+		const employee = makeContext(
+			makeViewer(USER_EMP, DEPT_ALPHA, ["EMPLOYEE"]),
+		);
+
+		// A confirmed violation ticket's score event in the printed month.
+		await recordKpiEvent(employee, {
+			userId: USER_EMP,
+			ruleCode: KPI_VIOLATION_TICKET,
+			periodYear: 2026,
+			periodMonth: 10,
+		});
+
+		const row = await printKpiReport(employee, { input: { months: OCTOBER_2026 } });
+
+		const text = pdfText(row.storagePath);
+		expect(text).toContain("Salary bonus");
+		expect(text).toContain("Forfeited");
+	});
+
+	test("a viewer outside the ticket's scope may not print it", async () => {
+		const head = makeContext(
+			makeViewer(USER_HEAD, DEPT_ALPHA, ["DEPT_HEAD"]),
+		);
+		const filed = await createViolationTicket(head, {
+			userId: USER_PEER,
+		});
+
+		const outsider = makeContext(
+			makeViewer(USER_EMP, DEPT_ALPHA, ["EMPLOYEE"]),
+		);
+		let code: string | undefined;
+		try {
+			await printViolationTicket(outsider, { id: filed.id });
+		} catch (error) {
+			code = (error as { extensions?: { code?: string } }).extensions?.code;
+		}
+		expect(code).toBe("FORBIDDEN");
 	});
 });

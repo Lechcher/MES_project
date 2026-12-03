@@ -6,6 +6,11 @@
  * `GET /api/v1/exports/:id`, both stream bytes through the backend, and the
  * browser never sees a storage credential.
  *
+ * The request names its owner with a `taskId` (a job ticket's attachments) or
+ * a `violationTicketId` (a violation ticket's signed penalty document); the
+ * caller is authorized against that owner's read scope before a byte is
+ * written, so a caller who cannot read the owner cannot attach to it.
+ *
  * Validation is per file and happens before the store is touched, so a single
  * rejected file (an executable, an oversized upload, a MIME type that
  * disagrees with the extension) never costs the valid files in the same batch.
@@ -16,7 +21,7 @@
 import { eq } from "drizzle-orm";
 import type { AppConfig } from "../config";
 import type { DatabaseHandle } from "../db";
-import { attachments } from "../db/schema";
+import { attachments, violationTickets } from "../db/schema";
 import { requireTaskRow } from "../domain/tasks";
 import { authorize } from "../graphql/access";
 import {
@@ -303,6 +308,56 @@ async function requireViewerAndTicket(
 	return ctx;
 }
 
+/**
+ * Resolve the caller's viewer and a violation ticket's read scope.
+ *
+ * A violation ticket's own read policy decides who may attach to it: the three
+ * manager roles, with a Department Head confined to the tickets they filed —
+ * the same scope `violationTicket` enforces on the read path.
+ */
+async function requireViewerAndViolationTicket(
+	deps: FileRouteDependencies,
+	request: Request,
+	violationTicketId: string,
+): Promise<ViewerContext> {
+	const ctx = await createFileContext(deps, request);
+	if (!ctx.viewer) throw new AuthFailure("Authentication is required.");
+	const scope = authorize(ctx, "violationTicket");
+	const viewer = ctx.viewer;
+
+	const [row] = await deps.db
+		.select({
+			departmentId: violationTickets.departmentId,
+			issuedBy: violationTickets.issuedBy,
+		})
+		.from(violationTickets)
+		.where(eq(violationTickets.id, violationTicketId))
+		.limit(1);
+	if (!row) {
+		throw new DomainError("NOT_FOUND", "Violation ticket not found.");
+	}
+	if (scope === "DEPARTMENT_ONLY" && row.issuedBy !== viewer.id) {
+		throw new DomainError(
+			"FORBIDDEN",
+			"You do not have access to this violation ticket's records.",
+		);
+	}
+	if (scope === "PERSONAL") {
+		throw new DomainError(
+			"FORBIDDEN",
+			"You do not have access to this violation ticket's records.",
+		);
+	}
+	return ctx;
+}
+
+/** The owner an upload request names: a task ticket or a violation ticket. */
+interface UploadOwner {
+	ownerType: "TASK" | "VIOLATION_TICKET";
+	ownerId: string;
+	keyPrefix: string;
+}
+
 /** A 401/403 answer that is not a domain failure. */
 class AuthFailure extends Error {}
 
@@ -343,11 +398,22 @@ export function errorCodeOf(cause: unknown): string | null {
 export async function uploadAttachments(
 	deps: FileRouteDependencies,
 	request: Request,
-	body: { taskId?: unknown; files?: unknown },
+	body: { taskId?: unknown; violationTicketId?: unknown; files?: unknown },
 ): Promise<{ status: number; body: UploadOutcome | { error: string } }> {
 	const taskId = typeof body.taskId === "string" ? body.taskId : "";
-	if (taskId === "") {
-		return { status: 400, body: { error: "taskId is required." } };
+	const violationTicketId =
+		typeof body.violationTicketId === "string" ? body.violationTicketId : "";
+	if (taskId === "" && violationTicketId === "") {
+		return {
+			status: 400,
+			body: { error: "taskId or violationTicketId is required." },
+		};
+	}
+	if (taskId !== "" && violationTicketId !== "") {
+		return {
+			status: 400,
+			body: { error: "Name exactly one owner: taskId or violationTicketId." },
+		};
 	}
 
 	const files = Array.isArray(body.files) ? (body.files as UploadedFile[]) : [];
@@ -356,12 +422,31 @@ export async function uploadAttachments(
 	}
 
 	let ctx: ViewerContext;
+	let owner: UploadOwner;
 	try {
-		ctx = await requireViewerAndTicket(deps, request, taskId);
+		if (violationTicketId !== "") {
+			ctx = await requireViewerAndViolationTicket(
+				deps,
+				request,
+				violationTicketId,
+			);
+			owner = {
+				ownerType: "VIOLATION_TICKET",
+				ownerId: violationTicketId,
+				keyPrefix: `violations/${violationTicketId}`,
+			};
+		} else {
+			ctx = await requireViewerAndTicket(deps, request, taskId);
+			owner = {
+				ownerType: "TASK",
+				ownerId: taskId,
+				keyPrefix: `tasks/${taskId}`,
+			};
+		}
 	} catch (cause) {
 		return {
 			status: failureStatus(cause),
-			body: { error: "The ticket is not available to this caller." },
+			body: { error: "The record is not available to this caller." },
 		};
 	}
 
@@ -385,7 +470,7 @@ export async function uploadAttachments(
 			continue;
 		}
 
-		const key = `tasks/${taskId}/${crypto.randomUUID()}-${sanitizeFileName(file.name)}`;
+		const key = `${owner.keyPrefix}/${crypto.randomUUID()}-${sanitizeFileName(file.name)}`;
 		try {
 			await store.write(key, await file.arrayBuffer());
 		} catch (cause) {
@@ -393,7 +478,7 @@ export async function uploadAttachments(
 			// error — the only evidence of *why* — through the scrubbed record,
 			// so a failing storage deployment no longer looks healthy.
 			deps.logStoreFailure?.({
-				taskId,
+				taskId: owner.ownerId,
 				key,
 				fileName: file.name,
 				errorName: cause instanceof Error ? cause.name : "Error",
@@ -412,8 +497,8 @@ export async function uploadAttachments(
 		const name = sanitizeFileName(file.name);
 		await deps.db.insert(attachments).values({
 			id,
-			ownerType: "TASK",
-			ownerId: taskId,
+			ownerType: owner.ownerType,
+			ownerId: owner.ownerId,
 			url: key,
 			fileName: name,
 			mimeType: contentType === "" ? null : contentType,

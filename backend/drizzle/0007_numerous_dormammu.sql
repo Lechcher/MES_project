@@ -1,0 +1,2 @@
+ALTER TABLE "violation_tickets" DROP CONSTRAINT "ck_violation_state";--> statement-breakpoint
+ALTER TABLE "violation_tickets" ADD CONSTRAINT "ck_violation_state" CHECK (state in ('DRAFT', 'REQ', 'APP', 'REJ', 'CAN'));

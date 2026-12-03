@@ -5,6 +5,7 @@ import { useMemo, useState } from "react";
 import { AuditChartAndTable } from "@/components/performance/audit-chart-and-table";
 import { PersonalDashboard } from "@/components/performance/personal-dashboard";
 import { useAuditPeriod } from "@/components/performance/use-audit-period";
+import { ViolationTicketsSection } from "@/components/performance/violation-tickets";
 import { AppPageHeader } from "@/components/shared/app-page-header";
 import { ExportButton } from "@/components/shared/export-action";
 import {
@@ -39,7 +40,12 @@ import {
 } from "@/lib/mes/audit-period";
 import { useMesFormat } from "@/lib/mes/i18n/format";
 import { useDomainLabels } from "@/lib/mes/i18n/labels";
-import { type AuditScopeCode, auditScopeFor } from "@/lib/mes/queries/access";
+import {
+  type AuditScopeCode,
+  auditScopeFor,
+  canFileViolation,
+  canReviewViolation,
+} from "@/lib/mes/queries/access";
 import { DEPARTMENTS_QUERY } from "@/lib/mes/queries/common";
 import {
   EXPORT_AUDIT_WORKBOOK_MUTATION,
@@ -114,6 +120,8 @@ export function PerformanceView() {
 
   // Every role reaches the audit surface; the contract decides which rows.
   const audit = auditScopeFor(role);
+  // The violation-ticket surface belongs to the three manager roles.
+  const maySeeViolations = canFileViolation(role) || canReviewViolation(role);
   // A scope with no authorized source has no selector, so fall back to the
   // first scope this role may actually read.
   const selectableScopes = audit.scopes;
@@ -318,6 +326,9 @@ export function PerformanceView() {
         <TabsList variant="line">
           <TabsTrigger value="personal">{t("tabPersonal")}</TabsTrigger>
           <TabsTrigger value="audit">{t("tabAudit")}</TabsTrigger>
+          {maySeeViolations ? (
+            <TabsTrigger value="violations">{t("tabViolations")}</TabsTrigger>
+          ) : null}
         </TabsList>
 
         <TabsContent value="personal" className="mt-4">
@@ -499,6 +510,11 @@ export function PerformanceView() {
             periodLabel={selectedPeriodLabel}
           />
         </TabsContent>
+        {maySeeViolations ? (
+          <TabsContent value="violations" className="mt-4">
+            <ViolationTicketsSection />
+          </TabsContent>
+        ) : null}
       </Tabs>
     </div>
   );

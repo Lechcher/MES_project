@@ -7,6 +7,7 @@
  */
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
 import { type AppConfig, loadConfig } from "../config";
 import type { DatabaseHandle } from "../db";
 import { ROLE_CODES } from "../db/enums";
@@ -46,27 +47,40 @@ function deps(
 	return {
 		db,
 		config,
+		store: STORE,
+		...overrides,
 		auth: {
 			resolveSession: async (_database, token) =>
 				token === "employee-token"
 					? { viewer: employeeCtx.viewer, session: employeeCtx.session }
-					: token === "other-token"
+					: token === "head-token"
 						? {
 								viewer: {
-									id: "u-other",
-									userCode: "OT",
-									fullName: "Outsider",
-									email: "other@example.com",
+									id: "u-head",
+									userCode: "H1",
+									fullName: "Helen Head",
+									email: "head@example.com",
 									departmentId: "dept-a",
 									isActive: true,
-									roleCodes: ["EMPLOYEE" as const],
+									roleCodes: ["DEPT_HEAD" as const],
 								},
 								session: null,
 							}
-						: null,
+						: token === "other-token"
+							? {
+									viewer: {
+										id: "u-other",
+										userCode: "OT",
+										fullName: "Outsider",
+										email: "other@example.com",
+										departmentId: "dept-a",
+										isActive: true,
+										roleCodes: ["EMPLOYEE" as const],
+									},
+									session: null,
+								}
+							: null,
 		},
-		store: STORE,
-		...overrides,
 	};
 }
 
@@ -106,6 +120,25 @@ beforeAll(async () => {
 		userId: "u-e1",
 		roleId: "role-EMPLOYEE",
 	});
+	await db.insert(user).values({
+		id: "u-head",
+		name: "Helen Head",
+		email: "head@example.com",
+		userCode: "H1",
+		departmentId: "dept-a",
+		isActive: true,
+	});
+	await db.insert(userRoles).values({
+		id: "ur-head",
+		userId: "u-head",
+		roleId: "role-DEPT_HEAD",
+	});
+	// A violation ticket the Department Head filed, so the route's
+	// violation-owner branch has a record to attach to.
+	await db.$client.query(
+		`INSERT INTO violation_tickets (id, code, user_id, department_id, issued_by, province, reason, consequences, commitment, state)
+		 VALUES ('viol-1', 'V202510-0001', 'u-e1', 'dept-a', 'u-head', 'Hanoi', 'Reason.', 'Consequences.', 'Commitment.', 'REQ')`,
+	);
 	await db.$client.query(
 		`INSERT INTO tasks (id, task_code, title, task_type, state, created_by, assigned_to, department_id, progress_percentage)
 		 VALUES ('task-1', 'T202510-0001', 'Wireframe the dashboard', 'MULTI_DAY', 'ACT', 'u-e1', 'u-e1', 'dept-a', 40)`,
@@ -421,5 +454,61 @@ describe("download route", () => {
 			new URLSearchParams(),
 		);
 		expect(outcome.status).toBe(404);
+	});
+});
+
+describe("violation ticket uploads", () => {
+	test("stores the signed penalty document under the violation owner", async () => {
+		const outcome = await uploadAttachments(
+			deps(),
+			request("head-token"),
+		{
+			violationTicketId: "viol-1",
+			files: [fakeFile("signed-notice.pdf", "application/pdf", 12)],
+		},
+	);
+
+		expect(outcome.status).toBe(200);
+		const [stored] = await db
+			.select()
+			.from(attachments)
+			.where(eq(attachments.ownerId, "viol-1"));
+		expect(stored?.ownerType).toBe("VIOLATION_TICKET");
+		expect(stored?.fileName).toBe("signed-notice.pdf");
+		expect(stored?.url.startsWith("violations/viol-1/")).toBe(true);
+		expect(stored?.sizeBytes).toBe(12);
+	});
+
+	test("a caller outside the ticket's scope is refused", async () => {
+		const outcome = await uploadAttachments(
+			deps(),
+			request("other-token"),
+			{
+				violationTicketId: "viol-1",
+				files: [fakeFile("signed-notice.pdf", "application/pdf", 12)],
+			},
+		);
+		expect(outcome.status).toBe(403);
+	});
+
+	test("naming both owners is refused", async () => {
+		const outcome = await uploadAttachments(
+			deps(),
+			request("head-token"),
+			{
+				taskId: "task-1",
+				violationTicketId: "viol-1",
+				files: [fakeFile("signed-notice.pdf", "application/pdf", 12)],
+			},
+		);
+		expect(outcome.status).toBe(400);
+	});
+
+	test("an upload without a file is refused", async () => {
+		const outcome = await uploadAttachments(deps(), request("head-token"), {
+			violationTicketId: "viol-1",
+			files: [],
+	});
+		expect(outcome.status).toBe(400);
 	});
 });

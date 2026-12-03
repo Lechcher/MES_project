@@ -101,6 +101,7 @@ interface SummaryOverrides {
 	perfectAttendanceBonus?: number;
 	unapprovedLeaveCount?: number;
 	lateEarlyCount?: number;
+	bonusForfeited?: boolean;
 }
 
 /** The months a fixture's summaries are recorded in. */
@@ -119,6 +120,7 @@ async function seedSummary(ctx: ViewerContext, overrides: SummaryOverrides) {
 		perfectAttendanceBonus: 0,
 		unapprovedLeaveCount: 0,
 		lateEarlyCount: 0,
+		bonusForfeited: false,
 		...overrides,
 	});
 }

@@ -70,6 +70,23 @@ const PERFORMANCE_EXPORT_MUTATIONS = [
 	"exportAuditWorkbook",
 ] as const;
 
+/** The violation-ticket operations documented in §6.3. */
+const VIOLATION_QUERIES = ["violationTickets", "violationTicket"] as const;
+
+const VIOLATION_MUTATIONS = [
+	"createViolationTicket",
+	"submitViolationTicket",
+	"confirmViolationTicket",
+	"rejectViolationTicket",
+] as const;
+
+const VIOLATION_TYPES = ["ViolationTicket"] as const;
+
+const VIOLATION_INPUTS = [
+	"CreateViolationTicketInput",
+	"ViolationTicketFilter",
+] as const;
+
 function sectionBody(text: string, header: string): string {
 	const start = text.indexOf(header);
 	if (start < 0) throw new Error(`Section ${header} is missing from the spec`);
@@ -136,6 +153,7 @@ function signatureOf(body: string, operation: string): string | null {
 const spec = readFileSync(SPEC, "utf8");
 const jobsSection = sectionBody(spec, "### 6.1 Jobs & Projects");
 const performanceSection = sectionBody(spec, "### 6.3 Performance & Audit");
+const violationSection = sectionBody(spec, "#### Violation tickets");
 const exportSection = sectionBody(spec, "### 7.2 Print / export operations");
 
 const failures: string[] = [];
@@ -218,6 +236,63 @@ for (const operation of PERFORMANCE_QUERIES) {
 		failures.push(
 			`${operation}: §6.3 documents ${documented} but the schema implements ${implemented}`,
 		);
+	}
+}
+
+/* ── Violation tickets (§6.3, "Violation tickets" subsection) ─────── */
+
+for (const [names, keyword] of [
+	[VIOLATION_TYPES, "type"],
+	[VIOLATION_INPUTS, "input"],
+] as const) {
+	for (const name of names) {
+		const documented = sdlOf(violationSection, name, keyword);
+		const implemented = sdlOf(typeDefs, name, keyword);
+		const missing = documented.filter((field) => !implemented.includes(field));
+		if (missing.length > 0) {
+			failures.push(
+				`${name}: implemented SDL is missing ${missing.join(", ")}`,
+			);
+		}
+		const extra = implemented.filter((field) => !documented.includes(field));
+		if (extra.length > 0) {
+			failures.push(
+				`${name}: §6.3 does not document ${extra.join(", ")}`,
+			);
+		}
+	}
+}
+
+for (const [documentedBlock, implementedBlock, operations, kind] of [
+	[
+		blockOf(violationSection, "type Query {"),
+		blockOf(typeDefs, "type Query {"),
+		VIOLATION_QUERIES,
+		"query",
+	],
+	[
+		blockOf(violationSection, "type Mutation {"),
+		blockOf(typeDefs, "type Mutation {"),
+		VIOLATION_MUTATIONS,
+		"mutation",
+	],
+] as const) {
+	for (const operation of operations) {
+		const documented = signatureOf(documentedBlock, operation);
+		const implemented = signatureOf(implementedBlock, operation);
+		if (!documented) {
+			failures.push(`§6.3 does not document the ${operation} ${kind}`);
+			continue;
+		}
+		if (!implemented) {
+			failures.push(`the schema does not implement the ${operation} ${kind}`);
+			continue;
+		}
+		if (documented !== implemented) {
+			failures.push(
+				`${operation}: §6.3 documents ${documented} but the schema implements ${implemented}`,
+			);
+		}
 	}
 }
 

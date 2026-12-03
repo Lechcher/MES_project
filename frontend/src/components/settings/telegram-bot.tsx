@@ -42,6 +42,7 @@ export function buildBotSaveInput(
   draft: TelegramBotSettings,
   botToken: string,
   aiApiKey: string,
+  aiBotToken = "",
 ): Record<string, unknown> {
   return {
     isEnabled: draft.isEnabled,
@@ -50,6 +51,10 @@ export function buildBotSaveInput(
     aiBaseUrl: draft.aiBaseUrl ?? "",
     aiDefaultModel: draft.aiDefaultModel ?? "",
     pushAlertsEnabled: draft.pushAlertsEnabled,
+    // The AI chat bot's own token follows the same write-only rule, and its
+    // switch is a plain setting like the menu bot's.
+    ...(aiBotToken.trim() !== "" ? { aiBotToken } : {}),
+    aiBotEnabled: draft.aiBotEnabled,
   };
 }
 
@@ -99,6 +104,7 @@ export function TelegramBotPanel() {
   // placeholder shows the mask. Empty means "leave unchanged".
   const [botToken, setBotToken] = useState("");
   const [aiApiKey, setAiApiKey] = useState("");
+  const [aiBotToken, setAiBotToken] = useState("");
   const [feedback, setFeedback] = useState<{
     tone: "error" | "success";
     message: string;
@@ -116,9 +122,12 @@ export function TelegramBotPanel() {
     if (!draft) return;
     setFeedback(null);
     try {
-      await save.run({ input: buildBotSaveInput(draft, botToken, aiApiKey) });
+      await save.run({
+        input: buildBotSaveInput(draft, botToken, aiApiKey, aiBotToken),
+      });
       setBotToken("");
       setAiApiKey("");
+      setAiBotToken("");
       setFeedback({ tone: "success", message: t("saved") });
       settingsQuery.refetch();
     } catch (cause) {
@@ -214,6 +223,35 @@ export function TelegramBotPanel() {
             onCheckedChange={(checked) => patch({ pushAlertsEnabled: checked })}
           />
           <Label htmlFor="telegram-bot-push">{t("pushAlerts")}</Label>
+        </div>
+      </div>
+
+      <div className="grid gap-3 border-t pt-4">
+        <div>
+          <h3 className="text-sm font-semibold">{t("aiBotTitle")}</h3>
+          <p className="text-xs text-muted-foreground">
+            {t("aiBotDescription")}
+          </p>
+        </div>
+        <div className="grid gap-1">
+          <Label htmlFor="telegram-ai-bot-token">{t("aiBotToken")}</Label>
+          <Input
+            id="telegram-ai-bot-token"
+            type="password"
+            autoComplete="off"
+            placeholder={draft.aiBotToken ?? t("notSet")}
+            value={aiBotToken}
+            onChange={(event) => setAiBotToken(event.target.value)}
+          />
+          <p className="text-xs text-muted-foreground">{t("botTokenHint")}</p>
+        </div>
+        <div className="flex items-center gap-3">
+          <Switch
+            id="telegram-ai-bot-enabled"
+            checked={draft.aiBotEnabled}
+            onCheckedChange={(checked) => patch({ aiBotEnabled: checked })}
+          />
+          <Label htmlFor="telegram-ai-bot-enabled">{t("aiBotEnabled")}</Label>
         </div>
       </div>
 

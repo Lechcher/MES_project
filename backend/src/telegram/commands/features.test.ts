@@ -23,6 +23,7 @@ import type { RoleCode } from "../../db/enums";
 import {
 	departments,
 	notifications,
+	projects,
 	roles,
 	systemAuditLogs,
 	tasks,
@@ -73,6 +74,7 @@ afterEach(async () => {
 	await db.delete(notifications);
 	await db.delete(systemAuditLogs);
 	await db.delete(tasks);
+	await db.delete(projects);
 });
 
 function fakeContext(viewer: Viewer): {
@@ -136,9 +138,10 @@ function eqRole(code: string) {
 	return eq(roles.code, code);
 }
 
-async function runCommand(name: string, who: Viewer, match = "") {
+async function runCommand(name: string, who: Viewer, match = "", lang = "en") {
 	const { ctx, replies } = fakeContext(who);
 	(ctx as unknown as { match: string }).match = match;
+	(ctx as unknown as { lang: string }).lang = lang;
 	await handlers.get(name)?.(ctx);
 	return replies;
 }
@@ -202,6 +205,45 @@ describe("feature command guards", () => {
 		const employee = await seedUser("emp-3", ["EMPLOYEE"]);
 		const replies = await runCommand("tickets", employee);
 		expect(replies.join(" ")).toContain("No tickets match");
+	});
+
+	test("/tickets renders one card per ticket with every field the table showed", async () => {
+		const employee = await seedUser("emp-5", ["EMPLOYEE"]);
+		await db.insert(tasks).values({
+			id: crypto.randomUUID(),
+			taskCode: "T-CARD",
+			title: "Card render check",
+			state: "REQ",
+			priority: "HIGH",
+			progressPercentage: 40,
+			departmentId,
+			assignedTo: employee.id,
+		});
+		const replies = await runCommand("tickets", employee);
+		const text = replies.join("\n");
+		// Bold identifier, the title after an em dash, then the field line.
+		expect(text).toContain("<b>T-CARD</b> — Card render check");
+		expect(text).toContain("REQ · HIGH · 40%");
+		expect(text).toContain("total");
+		// The monospace table is gone for good.
+		expect(text).not.toContain("<pre>");
+	});
+
+	test("/projects renders a Vietnamese card for a Vietnamese chat", async () => {
+		// The projects surface is an approver gate; an HR manager holds it.
+		const hr = await seedUser("hr-5", ["HR_MANAGER"]);
+		await db.insert(projects).values({
+			id: crypto.randomUUID(),
+			code: "PRJ-CARD",
+			name: "Vietnamese card check",
+			departmentId,
+			isActive: true,
+		});
+		const replies = await runCommand("projects", hr, "", "vi");
+		const text = replies.join("\n");
+		expect(text).toContain("<b>PRJ-CARD</b> — Vietnamese card check");
+		expect(text).toContain("đang hoạt động");
+		expect(text).not.toContain("<pre>");
 	});
 
 	test("/audit is refused for a non-technical role", async () => {

@@ -9,11 +9,15 @@
 import { describe, expect, test } from "bun:test";
 import {
   auditScopeFor,
+  canDecideViolation,
+  canFileViolation,
+  canReviewViolation,
   canViewSettingsApp,
   canWriteSchedule,
   isTechnicalViewer,
   ROLE_CODES,
   settingsMenusFor,
+  violationRankOf,
 } from "./access";
 
 describe("settingsMenusFor", () => {
@@ -153,5 +157,48 @@ describe("auditScopeFor", () => {
         expect(scope.employeeListSource).toBe("level3");
       }
     }
+  });
+});
+
+describe("violation ticket helpers", () => {
+  test("the three manager roles may file", () => {
+    expect(canFileViolation("DEPT_HEAD")).toBe(true);
+    expect(canFileViolation("HR_MANAGER")).toBe(true);
+    expect(canFileViolation("SUPER_ADMIN")).toBe(true);
+    expect(canFileViolation("TECH_LEAD")).toBe(false);
+    expect(canFileViolation("EMPLOYEE")).toBe(false);
+    expect(canFileViolation(null)).toBe(false);
+  });
+
+  test("only HR and Super Admin may decide", () => {
+    expect(canReviewViolation("HR_MANAGER")).toBe(true);
+    expect(canReviewViolation("SUPER_ADMIN")).toBe(true);
+    expect(canReviewViolation("DEPT_HEAD")).toBe(false);
+    expect(canReviewViolation("TECH_LEAD")).toBe(false);
+    expect(canReviewViolation("EMPLOYEE")).toBe(false);
+    expect(canReviewViolation(null)).toBe(false);
+  });
+
+  test("the decision needs a strictly higher role", () => {
+    // A Department Head's ticket: either higher role decides.
+    expect(canDecideViolation("HR_MANAGER", "DEPT_HEAD")).toBe(true);
+    expect(canDecideViolation("SUPER_ADMIN", "DEPT_HEAD")).toBe(true);
+    // An HR Manager's ticket: only Super Admin decides.
+    expect(canDecideViolation("SUPER_ADMIN", "HR_MANAGER")).toBe(true);
+    expect(canDecideViolation("HR_MANAGER", "HR_MANAGER")).toBe(false);
+    // Nobody decides their own ticket, and the lower roles never decide.
+    expect(canDecideViolation("DEPT_HEAD", "HR_MANAGER")).toBe(false);
+    expect(canDecideViolation("DEPT_HEAD", "DEPT_HEAD")).toBe(false);
+    expect(canDecideViolation("TECH_LEAD", "DEPT_HEAD")).toBe(false);
+    expect(canDecideViolation("EMPLOYEE", "DEPT_HEAD")).toBe(false);
+    expect(canDecideViolation(null, "DEPT_HEAD")).toBe(false);
+    expect(canDecideViolation("HR_MANAGER", null)).toBe(false);
+  });
+
+  test("violationRankOf takes the highest role held", () => {
+    expect(violationRankOf(["EMPLOYEE"])).toBe(0);
+    expect(violationRankOf(["EMPLOYEE", "DEPT_HEAD"])).toBe(1);
+    expect(violationRankOf(["DEPT_HEAD", "SUPER_ADMIN"])).toBe(3);
+    expect(violationRankOf([])).toBe(0);
   });
 });

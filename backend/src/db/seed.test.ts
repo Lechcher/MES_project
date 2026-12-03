@@ -5,6 +5,7 @@ import { recomputeMonthlySummary } from "../domain/kpi";
 import { createContext, type Viewer } from "../graphql/context";
 import type { DatabaseHandle } from "./index";
 import {
+	attachments as attachmentsTable,
 	attendanceRecords,
 	departments,
 	kpiMonthlySummaries,
@@ -21,6 +22,7 @@ import {
 	ticketStates,
 	user,
 	userRoles,
+	violationTickets,
 } from "./schema";
 import {
 	DEMO_USERS,
@@ -112,9 +114,9 @@ describe("seedDatabase", () => {
 		expect(second.counts.leaveCodes).toBe(11);
 		expect(second.counts.modules).toBe(6);
 		expect(second.counts.roles).toBe(5);
-		expect(second.counts.permissions).toBe(30);
-		expect(second.counts.kpiPointRules).toBe(8);
-		expect(second.counts.rolePermissions).toBe(96);
+		expect(second.counts.permissions).toBe(32);
+		expect(second.counts.kpiPointRules).toBe(9);
+		expect(second.counts.rolePermissions).toBe(101);
 		expect(second.counts.tasks).toBeGreaterThanOrEqual(55);
 	});
 
@@ -423,6 +425,81 @@ describe("seedDatabase", () => {
 		expect(stored?.totalTasksAssigned).toBe(recomputed.totalTasksAssigned);
 		expect(stored?.attendanceRate).toBe(recomputed.attendanceRate);
 		expect(stored?.unapprovedLeaveCount).toBe(recomputed.unapprovedLeaveCount);
+	});
+
+	test("violation tickets cover each filing role, draft to confirmation", async () => {
+		const users = await db.select().from(user);
+		const head = users.find((row) => row.email === "dept.head@mes.local");
+		const hr = users.find((row) => row.email === "hr.manager@mes.local");
+		const adminRow = users.find(
+			(row) => row.email === "super.admin@mes.local",
+		);
+		const employee = users.find((row) => row.email === "employee@mes.local");
+		const staff6 = users.find((row) => row.email === "hoa.do@mes.local");
+		expect(head && hr && adminRow && employee && staff6).toBeTruthy();
+
+		const tickets = await db.select().from(violationTickets);
+		expect(tickets).toHaveLength(3);
+
+		// The Department Head's ticket is still a draft awaiting its signed
+		// document, and names only an employee of their own department.
+		const headTicket = tickets.find((row) => row.issuedBy === head?.id);
+		expect(headTicket?.state).toBe("DRAFT");
+		expect(headTicket?.userId).toBe(employee?.id);
+		expect(headTicket?.departmentId).toBe(employee?.departmentId);
+
+		// HR Manager's ticket awaits the Super Admin's confirmation.
+		const hrTicket = tickets.find((row) => row.issuedBy === hr?.id);
+		expect(hrTicket?.state).toBe("REQ");
+
+		// The Super Admin's ticket is confirmed at submission and priced: its
+		// KPI event lands in the violation's month and forfeits that month's
+		// bonus.
+		const adminTicket = tickets.find((row) => row.issuedBy === adminRow?.id);
+		expect(adminTicket?.state).toBe("APP");
+		expect(adminTicket?.userId).toBe(staff6?.id);
+		expect(adminTicket?.confirmedBy).toBe(adminRow?.id);
+
+		// A submitted request carries its signed penalty document; the draft,
+		// whose request was never sent, has none.
+		const documents = await db
+			.select()
+			.from(attachmentsTable)
+			.where(eq(attachmentsTable.ownerType, "VIOLATION_TICKET"));
+		const documentedIds = new Set(documents.map((row) => row.ownerId));
+		expect(documentedIds.has(hrTicket?.id ?? "")).toBe(true);
+		expect(documentedIds.has(adminTicket?.id ?? "")).toBe(true);
+		expect(documentedIds.has(headTicket?.id ?? "")).toBe(false);
+		for (const row of documents) {
+			expect(row.fileName).toBe("penalty-document.jpg");
+			expect(row.mimeType).toBe("image/jpeg");
+		}
+
+		const [violationEvent] = await db
+			.select()
+			.from(kpiScoreEvents)
+			.where(
+				and(
+					eq(kpiScoreEvents.userId, staff6?.id ?? ""),
+					eq(kpiScoreEvents.ruleCode, "KPI_VIOLATION_TICKET"),
+				),
+			);
+		expect(violationEvent?.points).toBe(-10);
+
+		const [summary] = await db
+			.select()
+			.from(kpiMonthlySummaries)
+			.where(
+				and(
+					eq(kpiMonthlySummaries.userId, staff6?.id ?? ""),
+					eq(kpiMonthlySummaries.periodYear, violationEvent?.periodYear ?? 0),
+					eq(
+						kpiMonthlySummaries.periodMonth,
+						violationEvent?.periodMonth ?? 0,
+					),
+				),
+			);
+		expect(summary?.bonusForfeited).toBe(true);
 	});
 
 	test("audit activity spans several modules", async () => {

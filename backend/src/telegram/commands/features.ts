@@ -15,6 +15,10 @@
  * - `/audit` — recent audit entries under the existing Audit Log gate.
  * - `/status` — service health plus recent failures, secrets never included.
  *
+ * Every reply-producing body is an exported helper: the slash command and the
+ * menu bot's inline-keyboard callback call the same function, so a button tap
+ * can never drift from the command it mirrors.
+ *
  * Registered behind the guard: `ctx.viewerContext` is always present here.
  */
 
@@ -26,7 +30,8 @@ import { listNotifications as listNotificationRows } from "../../domain/settings
 import { createTask, listTasks } from "../../domain/tasks";
 import { authorize, hasRole } from "../../graphql/access";
 import type { BotContext } from "../bot-context";
-import { escapeHtml, renderTable } from "../render";
+import { t } from "../language";
+import { clipToLimit, escapeHtml, renderCards } from "../render";
 import { handleNewTicketText, hasDraft, startNewTicket } from "./newticket";
 
 export interface FeatureCommandDependencies {
@@ -35,205 +40,294 @@ export interface FeatureCommandDependencies {
 }
 
 /** Roles allowed to create tickets — the web surface's `createTask` policy. */
-const TICKET_CREATORS = [
+export const TICKET_CREATORS = [
 	"DEPT_HEAD",
 	"HR_MANAGER",
 	"SUPER_ADMIN",
 	"TECH_LEAD",
 ] as const;
 
-export function registerFeatureCommands(
-	composer: Composer<BotContext>,
-	// Handlers read the database off `ctx.viewerContext`, not from the
-	// registration dependencies.
-	{ config }: FeatureCommandDependencies,
-): void {
-	/* -------------------------------------------------------------- */
-	/* /notifications                                                 */
-	/* -------------------------------------------------------------- */
+/* ------------------------------------------------------------------ */
+/* /notifications                                                     */
+/* ------------------------------------------------------------------ */
 
-	composer.command("notifications", async (ctx) => {
-		const viewerCtx = ctx.viewerContext;
-		if (!viewerCtx) return;
-		// The same operation policy the GraphQL notification log uses:
-		// management roles. Others are refused before any row is read.
-		try {
-			authorize(viewerCtx, "notifications");
-		} catch {
-			await ctx.reply("⛔ You do not have access to the notification log.");
-			return;
-		}
+export async function replyNotifications(ctx: BotContext): Promise<void> {
+	const viewerCtx = ctx.viewerContext;
+	if (!viewerCtx) return;
+	const lang = ctx.lang;
+	// The same operation policy the GraphQL notification log uses:
+	// management roles. Others are refused before any row is read.
+	try {
+		authorize(viewerCtx, "notifications");
+	} catch {
+		await ctx.reply(t(lang, "notifications.denied"));
+		return;
+	}
 
-		const page = await listNotificationRows(viewerCtx, {
+	const page = await listNotificationRows(viewerCtx, {
+		offset: 0,
+		limit: 10,
+	});
+	if (page.nodes.length === 0) {
+		await ctx.reply(t(lang, "notifications.none"));
+		return;
+	}
+
+	const dash = t(lang, "value.dash");
+	const cards = page.nodes.map((row) => ({
+		primary: row.template ?? dash,
+		fields: [
+			row.channel,
+			row.status,
+			row.createdAt.toISOString().slice(0, 16).replace("T", " "),
+		],
+	}));
+	await ctx.reply(
+		clipToLimit(
+			lang,
+			`${t(lang, "notifications.title", {
+				total: page.totalCount,
+			})}\n${renderCards(lang, cards)}`,
+		),
+		{ parse_mode: "HTML" },
+	);
+}
+
+/* ------------------------------------------------------------------ */
+/* /lookup                                                            */
+/* ------------------------------------------------------------------ */
+
+export async function replyLookup(ctx: BotContext): Promise<void> {
+	await ctx.reply(
+		[
+			"<b>Lookup</b> — pick a view:",
+			"/tickets [search] — job tickets",
+			"/projects [search] — projects",
+			"",
+			"Planning &amp; Performance information is available through the AI chat bot —",
+			"its agent answers with the same data these views show.",
+		].join("\n"),
+		{ parse_mode: "HTML" },
+	);
+}
+
+export async function replyTickets(
+	ctx: BotContext,
+	search = "",
+): Promise<void> {
+	const viewerCtx = ctx.viewerContext;
+	if (!viewerCtx) return;
+	const lang = ctx.lang;
+	try {
+		const scope = authorize(viewerCtx, "tasks");
+		const page = await listTasks(viewerCtx, scope, {
+			filter: { search: search === "" ? null : search },
 			offset: 0,
 			limit: 10,
 		});
 		if (page.nodes.length === 0) {
-			await ctx.reply("No notifications recorded yet.");
+			await ctx.reply(t(lang, "tickets.none"));
 			return;
 		}
-
-		const rows = page.nodes.map((row) => [
-			row.template ?? "—",
-			row.channel,
-			row.status,
-			row.createdAt.toISOString().slice(0, 16).replace("T", " "),
-		]);
-		await ctx.reply(
-			`<b>Recent notifications</b> (${page.totalCount} total)\n${renderTable(
-				["template", "channel", "status", "when"],
-				rows,
-			)}`,
-			{ parse_mode: "HTML" },
-		);
-	});
-
-	/* -------------------------------------------------------------- */
-	/* /lookup                                                        */
-	/* -------------------------------------------------------------- */
-
-	composer.command("lookup", async (ctx) => {
-		await ctx.reply(
-			[
-				"<b>Lookup</b> — pick a view:",
-				"/tickets [search] — job tickets",
-				"/projects [search] — projects",
-				"",
-				"Planning &amp; Performance information is available through /ask —",
-				"the agent answers with the same data these views show.",
-			].join("\n"),
-			{ parse_mode: "HTML" },
-		);
-	});
-
-	composer.command("tickets", async (ctx) => {
-		const viewerCtx = ctx.viewerContext;
-		if (!viewerCtx) return;
-		const search = (ctx.match ?? "").toString().trim();
-		try {
-			const scope = authorize(viewerCtx, "tasks");
-			const page = await listTasks(viewerCtx, scope, {
-				filter: { search: search === "" ? null : search },
-				offset: 0,
-				limit: 10,
-			});
-			if (page.nodes.length === 0) {
-				await ctx.reply("No tickets match.");
-				return;
-			}
-			const rows = page.nodes.map((task) => [
-				task.taskCode,
-				task.title,
+		const dash = t(lang, "value.dash");
+		const cards = page.nodes.map((task) => ({
+			primary: task.taskCode,
+			secondary: task.title,
+			fields: [
 				task.state,
 				task.priority,
-				task.progressPercentage > 0 ? `${task.progressPercentage}%` : "—",
-			]);
-			await ctx.reply(
-				`<b>Tickets</b> (${page.pageInfo.totalCount} total)\n${renderTable(
-					["code", "title", "state", "priority", "progress"],
-					rows,
-				)}`,
-				{ parse_mode: "HTML" },
-			);
-		} catch {
-			await ctx.reply("⛔ You do not have access to tickets.");
-		}
-	});
-
-	composer.command("projects", async (ctx) => {
-		const viewerCtx = ctx.viewerContext;
-		if (!viewerCtx) return;
-		const search = (ctx.match ?? "").toString().trim();
-		try {
-			const scope = authorize(viewerCtx, "projects");
-			const { listProjects } = await import("../../domain/tasks");
-			const page = await listProjects(viewerCtx, scope, {
-				filter: { search: search === "" ? null : search },
-				offset: 0,
-				limit: 10,
-			});
-			if (page.nodes.length === 0) {
-				await ctx.reply("No projects match.");
-				return;
-			}
-			const rows = page.nodes.map((project) => [
-				project.code,
-				project.name,
-				project.isActive ? "active" : "inactive",
-			]);
-			await ctx.reply(
-				`<b>Projects</b> (${page.pageInfo.totalCount} total)\n${renderTable(
-					["code", "name", "status"],
-					rows,
-				)}`,
-				{ parse_mode: "HTML" },
-			);
-		} catch {
-			await ctx.reply("⛔ You do not have access to projects.");
-		}
-	});
-
-	/* -------------------------------------------------------------- */
-	/* /newticket                                                     */
-	/* -------------------------------------------------------------- */
-
-	composer.command("newticket", async (ctx) => {
-		const viewerCtx = ctx.viewerContext;
-		const viewer = ctx.viewer;
-		if (!viewerCtx || !viewer) return;
-
-		// Authorize *before* the first prompt: an unauthorized user is never
-		// asked for details they could not submit anyway.
-		if (!hasRole(viewerCtx, ...TICKET_CREATORS)) {
-			await ctx.reply(
-				"⛔ Creating job tickets is limited to Department Heads, HR Managers, Super Admins, and Tech Leads.",
-			);
-			return;
-		}
-
-		startNewTicket(String(ctx.chat?.id ?? ""), {
-			title: "",
-			taskType: null,
-			priority: null,
-			assigneeIds: [],
-			description: null,
-			step: "title",
-		});
-		await ctx.reply("New ticket. Send the title (or /cancel to stop).");
-	});
-
-	/* -------------------------------------------------------------- */
-	/* /audit + /status                                               */
-	/* -------------------------------------------------------------- */
-
-	composer.command("audit", async (ctx) => {
-		const viewerCtx = ctx.viewerContext;
-		if (!viewerCtx) return;
-		try {
-			authorize(viewerCtx, "auditLogs");
-		} catch {
-			await ctx.reply("⛔ You do not have access to the audit log.");
-			return;
-		}
-
-		const page = await listAuditLogs(viewerCtx, { offset: 0, limit: 10 });
-		if (page.nodes.length === 0) {
-			await ctx.reply("No audit entries recorded yet.");
-			return;
-		}
-		const rows = page.nodes.map((event) => [
-			event.action,
-			event.moduleCode ?? "—",
-			event.createdAt.toISOString().slice(0, 16).replace("T", " "),
-		]);
+				task.progressPercentage > 0 ? `${task.progressPercentage}%` : dash,
+			],
+		}));
 		await ctx.reply(
-			`<b>Audit log</b> (${page.totalCount} total)\n${renderTable(
-				["action", "module", "when"],
-				rows,
-			)}`,
+			clipToLimit(
+				lang,
+				`${t(lang, "tickets.title", {
+					total: page.pageInfo.totalCount,
+				})}\n${renderCards(lang, cards)}`,
+			),
 			{ parse_mode: "HTML" },
 		);
+	} catch {
+		await ctx.reply(t(lang, "tickets.denied"));
+	}
+}
+
+export async function replyProjects(
+	ctx: BotContext,
+	search = "",
+): Promise<void> {
+	const viewerCtx = ctx.viewerContext;
+	if (!viewerCtx) return;
+	const lang = ctx.lang;
+	try {
+		const scope = authorize(viewerCtx, "projects");
+		const { listProjects } = await import("../../domain/tasks");
+		const page = await listProjects(viewerCtx, scope, {
+			filter: { search: search === "" ? null : search },
+			offset: 0,
+			limit: 10,
+		});
+		if (page.nodes.length === 0) {
+			await ctx.reply(t(lang, "projects.none"));
+			return;
+		}
+		const cards = page.nodes.map((project) => ({
+			primary: project.code,
+			secondary: project.name,
+			fields: [
+				t(lang, project.isActive ? "value.active" : "value.inactive"),
+			],
+		}));
+		await ctx.reply(
+			clipToLimit(
+				lang,
+				`${t(lang, "projects.title", {
+					total: page.pageInfo.totalCount,
+				})}\n${renderCards(lang, cards)}`,
+			),
+			{ parse_mode: "HTML" },
+		);
+	} catch {
+		await ctx.reply(t(lang, "projects.denied"));
+	}
+}
+
+/* ------------------------------------------------------------------ */
+/* /newticket                                                         */
+/* ------------------------------------------------------------------ */
+
+export async function beginNewTicket(ctx: BotContext): Promise<void> {
+	const viewerCtx = ctx.viewerContext;
+	const viewer = ctx.viewer;
+	if (!viewerCtx || !viewer) return;
+	const lang = ctx.lang;
+
+	// Authorize *before* the first prompt: an unauthorized user is never
+	// asked for details they could not submit anyway.
+	if (!hasRole(viewerCtx, ...TICKET_CREATORS)) {
+		await ctx.reply(t(lang, "newticket.denied"));
+		return;
+	}
+
+	startNewTicket(String(ctx.chat?.id ?? ""), {
+		title: "",
+		taskType: null,
+		priority: null,
+		assigneeIds: [],
+		description: null,
+		step: "title",
 	});
+	await ctx.reply(t(lang, "newticket.start"));
+}
+
+/* ------------------------------------------------------------------ */
+/* /audit + /status                                                   */
+/* ------------------------------------------------------------------ */
+
+export async function replyAudit(ctx: BotContext): Promise<void> {
+	const viewerCtx = ctx.viewerContext;
+	if (!viewerCtx) return;
+	const lang = ctx.lang;
+	try {
+		authorize(viewerCtx, "auditLogs");
+	} catch {
+		await ctx.reply(t(lang, "audit.denied"));
+		return;
+	}
+
+	const page = await listAuditLogs(viewerCtx, { offset: 0, limit: 10 });
+	if (page.nodes.length === 0) {
+		await ctx.reply(t(lang, "audit.none"));
+		return;
+	}
+	const dash = t(lang, "value.dash");
+	const cards = page.nodes.map((event) => ({
+		primary: event.action,
+		fields: [
+			event.moduleCode ?? dash,
+			event.createdAt.toISOString().slice(0, 16).replace("T", " "),
+		],
+	}));
+	await ctx.reply(
+		clipToLimit(
+			lang,
+			`${t(lang, "audit.title", { total: page.totalCount })}\n${renderCards(
+				lang,
+				cards,
+			)}`,
+		),
+		{ parse_mode: "HTML" },
+	);
+}
+
+export async function replyStatus(
+	ctx: BotContext,
+	config: AppConfig,
+): Promise<void> {
+	const viewerCtx = ctx.viewerContext;
+	if (!viewerCtx) return;
+	const lang = ctx.lang;
+	try {
+		authorize(viewerCtx, "appSettings");
+	} catch {
+		await ctx.reply(t(lang, "status.denied"));
+		return;
+	}
+
+	// Health comes from the service's own liveness contract; failures come
+	// from the notification log, which records every delivery failure.
+	// Never secrets, tokens, or credential material.
+	const failed = await listNotificationRows(viewerCtx, {
+		filter: { status: "FAILED" },
+		offset: 0,
+		limit: 5,
+	});
+
+	const dash = t(lang, "value.dash");
+	const lines = [
+		t(lang, "status.title"),
+		t(lang, "status.env", { value: escapeHtml(config.env) }),
+		t(lang, "status.uptime", { minutes: Math.floor(process.uptime() / 60) }),
+		t(lang, "status.failedDeliveries", {
+			recent: failed.nodes.length,
+			total: failed.totalCount,
+		}),
+	];
+	if (failed.nodes.length === 0) {
+		lines.push(t(lang, "status.none"));
+	} else {
+		for (const row of failed.nodes) {
+			lines.push(
+				`  ${row.template ?? dash} — ${escapeHtml(
+					row.errorMessage ?? t(lang, "status.unknownError"),
+				)}`,
+			);
+		}
+	}
+	await ctx.reply(lines.join("\n"), { parse_mode: "HTML" });
+}
+
+/* ------------------------------------------------------------------ */
+/* Registration                                                       */
+/* ------------------------------------------------------------------ */
+
+export function registerFeatureCommands(
+	composer: Composer<BotContext>,
+	// Handlers read the database and configuration off `ctx.viewerContext`,
+	// not from the registration dependencies.
+	{ config }: FeatureCommandDependencies,
+): void {
+	composer.command("notifications", replyNotifications);
+	composer.command("lookup", replyLookup);
+	composer.command("tickets", async (ctx) => {
+		await replyTickets(ctx, (ctx.match ?? "").toString().trim());
+	});
+	composer.command("projects", async (ctx) => {
+		await replyProjects(ctx, (ctx.match ?? "").toString().trim());
+	});
+	composer.command("newticket", beginNewTicket);
+	composer.command("audit", replyAudit);
 
 	// Draft continuation: a chat mid-flow sends plain text that belongs to
 	// the flow, not to a command. Registered after the commands (so commands
@@ -252,39 +346,6 @@ export function registerFeatureCommands(
 	});
 
 	composer.command("status", async (ctx) => {
-		const viewerCtx = ctx.viewerContext;
-		if (!viewerCtx) return;
-		try {
-			authorize(viewerCtx, "appSettings");
-		} catch {
-			await ctx.reply("⛔ Server status is limited to technical roles.");
-			return;
-		}
-
-		// Health comes from the service's own liveness contract; failures come
-		// from the notification log, which records every delivery failure.
-		// Never secrets, tokens, or credential material.
-		const failed = await listNotificationRows(viewerCtx, {
-			filter: { status: "FAILED" },
-			offset: 0,
-			limit: 5,
-		});
-
-		const lines = [
-			"<b>Server status</b>",
-			`env: ${escapeHtml(config.env)}`,
-			`uptime: ${Math.floor(process.uptime() / 60)} min`,
-			`failed deliveries (recent ${failed.nodes.length}/${failed.totalCount}):`,
-		];
-		if (failed.nodes.length === 0) {
-			lines.push("  none — all deliveries succeeded");
-		} else {
-			for (const row of failed.nodes) {
-				lines.push(
-					`  ${row.template ?? "—"} — ${escapeHtml(row.errorMessage ?? "unknown")}`,
-				);
-			}
-		}
-		await ctx.reply(lines.join("\n"), { parse_mode: "HTML" });
+		await replyStatus(ctx, config);
 	});
 }

@@ -389,13 +389,27 @@ cd frontend && bun test   # includes the label coverage and catalogue parity tes
 
 Domain enum labels resolve through `useDomainLabels()` (`frontend/src/lib/mes/i18n/labels.ts`): the active locale's `enums.*` message first, the registry's canonical English name as fallback, and the code unchanged only for values neither knows. Data, queries, mutations, and filters always carry the documented code tokens verbatim — the locale affects rendered text only.
 
-## 13. Telegram bot
+## 13. Telegram bots
 
-The backend carries an inbound Telegram bot (architecture:
-[`TELEGRAM_BOT_ARCHITECTURE.md`](../TELEGRAM_BOT_ARCHITECTURE.md), design:
-`openspec/changes/add-telegram-bot/design.md`). It runs **inside the backend
-process** and receives updates by **long polling**, so it needs no public URL
-and no tunnel — a `@BotFather` token is the whole infrastructure cost.
+The backend carries **two specialized inbound Telegram bots** (architecture:
+[`TELEGRAM_BOT_ARCHITECTURE.md`](../TELEGRAM_BOT_ARCHITECTURE.md), designs:
+`openspec/changes/add-telegram-bot/design.md` and
+`openspec/changes/split-telegram-bot-ai-and-menu/design.md`). Both run
+**inside the backend process** and receive updates by **long polling**, so
+they need no public URL and no tunnel — two `@BotFather` tokens are the whole
+infrastructure cost.
+
+| Bot | What it does | Token / switch |
+| --- | --- | --- |
+| **Menu bot** | The role-gated feature surface (`/notifications`, `/lookup`, `/tickets`, `/projects`, `/newticket`, `/audit`, `/status`), `/dashboard`, `/profile`, a **two-level inline-keyboard menu** whose submenu entries follow the viewer's roles, and notification pushes. | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_ENABLED` |
+| **AI chat bot** | Only answers questions through the read-only agent: `/ask`, `/model`, and **free-text messages** (a plain message *is* the question). No feature commands, no writes, no free-text SQL. | `TELEGRAM_AI_BOT_TOKEN`, `TELEGRAM_AI_BOT_ENABLED` |
+
+Each bot has its **own token and enable flag** and its own polling supervisor,
+so one bot's failure never takes the other (or the API) down. The AI bot is
+**disabled by default**: an enabled menu bot never starts it for you. The two
+bots need **two distinct tokens** — polling one token from both would produce
+permanent `getUpdates` conflicts. On the menu bot, `/ask` and `/model` now just
+point at the AI chat bot.
 
 ### Configuration
 
@@ -405,8 +419,10 @@ default** (resolved in `backend/src/telegram/settings.ts`):
 
 | Setting | Environment variable | Website (Settings → Telegram) |
 | --- | --- | --- |
-| Bot enable flag | `TELEGRAM_BOT_ENABLED` | enable toggle |
-| Bot token | `TELEGRAM_BOT_TOKEN` | token field (masked when read back) |
+| Menu bot enable flag | `TELEGRAM_BOT_ENABLED` | enable toggle |
+| Menu bot token | `TELEGRAM_BOT_TOKEN` | token field (masked when read back) |
+| AI bot enable flag | `TELEGRAM_AI_BOT_ENABLED` | AI chat bot toggle |
+| AI bot token | `TELEGRAM_AI_BOT_TOKEN` | AI bot token field (masked when read back) |
 | AI endpoint | `TELEGRAM_AI_BASE_URL` | base URL field |
 | AI API key | `TELEGRAM_AI_API_KEY` | API key field |
 | Default model | `TELEGRAM_AI_MODEL` | default model field |
@@ -416,31 +432,132 @@ default** (resolved in `backend/src/telegram/settings.ts`):
 
 A fresh deployment boots from `.env.example` values alone; anything saved on
 the website overrides them without a restart. Clearing a website value
-re-applies the environment one. The model catalog is fetched from
-`<TELEGRAM_AI_BASE_URL>/models` (OpenAI-compatible) and cached, so `/model`
-works even while the endpoint is briefly unreachable.
+re-applies the environment one. The AI endpoint, key and model are **shared**
+by both bots — only the token and the enable flag are per-bot. The model
+catalog is fetched from `<TELEGRAM_AI_BASE_URL>/models` (OpenAI-compatible)
+and cached, so `/model` works even while the endpoint is briefly unreachable.
 
 ### Logging in
 
-Nothing works before the Telegram identity is linked to a MES account:
+Nothing works before the Telegram identity is linked to a MES account, and the
+link is **shared by both bots** — link once, use either:
 
 1. Sign in to the web app, open **Settings → Telegram**, and generate a link
    code.
-2. Send `/link <CODE>` to the bot — the code is single-use and expires after
-   `TELEGRAM_LINK_CODE_TTL_MINUTES`.
+2. Send `/link <CODE>` to either bot — the code is single-use and expires
+   after `TELEGRAM_LINK_CODE_TTL_MINUTES`.
 3. Or fall back to `/login <email|userCode> <password>` (the bot deletes the
    credential message where Telegram allows; prefer the link code).
 
-Revoke a link from the website's linked-accounts list, or with `/logout` in
-the chat. Roles, department scoping, and audit rules are exactly the web
-app's — the bot reuses the same domain functions and `authorize()`.
+Revoke a link from the website's linked-accounts list, or with `/logout` — or
+the menu bot's confirmed **Sign out** action — in the chat. Signing out on one
+bot signs the identity out of both. Roles, department scoping, and audit rules
+are exactly the web app's — the bots reuse the same domain functions and
+`authorize()`.
 
-### Running it
+### Menu navigation
 
-`TELEGRAM_BOT_ENABLED=true` with a token starts polling on backend boot;
-`/ask` additionally needs `TELEGRAM_AI_BASE_URL`. With the flag off (the
-default) the bot stays completely inert — no token is read, no request is
-made. Guard tests and unit suites always run with the bot disabled.
+The menu bot keyboard is **two-level**: main-menu entries such as `Tickets`,
+`Audit log`, or `Sign out` open a command submenu instead of running the
+feature immediately; leaf actions inside each submenu call the same helpers the
+slash commands call. Search stays in the existing command syntax (`/tickets
+[search]`, `/projects [search]`), shown as guidance inside the submenu.
+
+Two main-menu buttons do not open a panel — they run their command's own body
+on tap, exactly like the slash command:
+
+- **Clear chat** — the shared `/clear` cleanup (the signed-in chat's variant of
+  the pre-login command)
+- **Language** — the `/language` picker
+
+Every other main-menu entry opens a panel, and **Sign out** stays a panel so a
+destructive action never runs on one tap.
+
+Callback data is static and bounded by Telegram's 64-byte callback limit:
+
+- `menu:open:<command>` — open a submenu
+- `menu:run:<action>` — run a role-checked leaf action
+- `menu:main` — return to the main menu
+
+Authorization is recomputed for every tap from the current linked viewer, so a
+forged callback, an old keyboard, or a role change cannot expose a hidden
+feature. Keyboards sent by the older flat menu keep working: their callbacks
+resolve to the matching submenu instead of executing directly.
+
+Keyboards are laid out **two buttons per row** (main menu and submenus alike),
+so a fully authorized viewer's twelve main-menu entries fit in six rows and a
+submenu keeps its actions on one short row above `Main menu`.
+
+Keyboard **Sign out** asks before revoking the shared link: `Main menu`
+cancels, and `Confirm sign out` is the only keyboard value that revokes.
+`/logout` remains immediate. If a rollback restores the older flat-menu code,
+slash commands keep working and sending `/help` renders a fresh keyboard the
+old code understands.
+
+### How the bot shows lists
+
+Telegram has no table support, so the four list replies — `/tickets`,
+`/projects`, `/notifications`, `/audit` — render **one card per record**
+instead of a monospace table:
+
+```
+<b>T202612-0006</b> — Telegram submenu live smoke ticket
+REQ · MEDIUM · 50%
+```
+
+Each card is the record's identifier in bold, its title after an em dash, and
+one line of the remaining fields separated by ` · `; a blank line separates
+records. The title line above the cards still carries the total count, and the
+"no records" replies are unchanged. A field with no value shows the shared dash
+placeholder, and every value is HTML-escaped, so a title containing `<` or `&`
+cannot break the message.
+
+### Clearing the bot chat
+
+Both bots provide `/clear`. It is a shared cleanup command, not a sign-out:
+the Telegram link and the MES session stay intact, and it never calls the AI
+agent or reads/writes domain data. It works before login too, so an unlinked
+chat can remove the login prompts from its own private chat.
+
+`/clear` is **private-chat only**: in a group, channel, or forum topic it
+explains that limitation and deletes nothing. Telegram's Bot API can delete
+messages only by ID, so the bot tracks the IDs of private-chat messages it saw
+or sent while that process is running, bounded per chat. `/clear` deletes those
+tracked messages in batches of at most 100 and falls back to per-message
+deletion when one batch is refused.
+
+The reply says how many messages were removed. Messages older than Telegram
+allows a bot to delete, and messages from before the current backend process
+tracked them, can remain. A process restart starts the memory fresh, so this
+is a cleanup of the recent bot chat, not a guarantee that every historical
+message disappears.
+
+### Choosing the bot language
+
+Both bots speak **English** and **Tiếng Việt**, and every reply — the login
+prompt, the menus and keyboard labels, command results, and push wrappers —
+is rendered in the language resolved for the chat.
+
+Send `/language` to see a picker (`English` / `Tiếng Việt`), or pick directly
+with `/language en` or `/language vi`. The choice is stored per Telegram
+identity, so it works **before login** and survives sign-out, relink, and
+bot restarts. `/language` only chooses the language — it never links the chat
+or grants any access.
+
+Until a chat picks, the language follows the Telegram client's own setting:
+`vi` and its regional codes (`vi-VN`, …) get Vietnamese, everything else gets
+English. A string that has no Vietnamese entry yet falls back to its English
+text, so a reply is never a raw placeholder or a half-translated sentence.
+Record values (names, codes) are shown exactly as stored, in any language.
+
+### Running them
+
+`TELEGRAM_BOT_ENABLED=true` with a token starts the menu bot on backend boot;
+`TELEGRAM_AI_BOT_ENABLED=true` with `TELEGRAM_AI_BOT_TOKEN` starts the AI chat
+bot, which additionally needs `TELEGRAM_AI_BASE_URL` to answer questions. With
+a flag off (the default) that bot stays completely inert — no token is read,
+no request is made. Guard tests and unit suites always run with the bots
+disabled.
 
 ## 14. Run the whole stack with Docker
 

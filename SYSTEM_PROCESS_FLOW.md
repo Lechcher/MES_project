@@ -89,6 +89,8 @@ The system manages access rights through **2 Layers of Control**:
 | • *View Audit Table Level 3 (Employees in Department)* | ✅ | ✅ | ✅ | ✅ | ❌ |
 | • *View Audit Table Level 1 & 2 (Company-wide & Department)* | ✅ | ✅ | ✅ | ❌ | ❌ |
 | • *Print / Export Multi-sheets Audit Excel Workbook* | ✅ | ✅ | ✅ | ✅ (Department only) | ✅ (Personal report only) |
+| • *File a Violation Ticket (violation)* | ✅ | ❌ | ✅ | ✅ (Own department only) | ❌ |
+| • *Confirm / Reject a Violation Ticket* | ✅ | ❌ | ✅ (Department Head's tickets) | ❌ | ❌ |
 | **App Settings & IAM (`Settings`)**<br> | ✅ (Hidden from Employees) | ✅ (Hidden from Employees) | 🟡 (View Users only) | ❌ (Fully hidden) | ❌ (Fully hidden) |
 | • *Manage Accounts (Create/Edit/Reset/Lock)* | ✅ | ❌ | ✅ | ❌ | ❌ |
 | • *Manage RBAC Authorization & Webhook* | ✅ | ✅ | ❌ | ❌ | ❌ |
@@ -245,6 +247,13 @@ $$\text{Total Performance Score} = \text{Total Bonus Points (+)} - \text{Total P
 
 * **[🖨️ Print]:** Print the Personal KPI Evaluation Report in standard A4.
 * **[📥 Export]:** Export an Excel file (`.xlsx`) containing all 3 Sheets of the Audit tables (General, Department, Employee) and export the performance ranking column chart.
+
+#### 5. Violation Tickets (Disciplinary Violations):
+
+* **Who may file:** `Department Head` (own department's employees only), `HR Manager` and `Super Admin` (company-wide). The permissions `performance.violation.create` / `performance.violation.approve` are adjustable in the RBAC matrix.
+* **Confirmation order:** a ticket filed by a `Department Head` is confirmed by an `HR Manager` or a `Super Admin`; one filed by an `HR Manager` only by a `Super Admin`; one filed by a `Super Admin` is confirmed at creation. A rejected ticket (reason mandatory) applies no penalty.
+* **Penalty document:** filing names only the penalized employee; the system generates an A4 notice in English headed by the Socialist Republic of Vietnam and its national motto, naming the ticket number and creation date, the penalized employee (name + code) and the issuer (name + code), with the province/city, the reason, the consequences and the commitment left blank, and a signature line per party. The manager downloads and prints it, the penalized employee fills it in by hand, and **the request may only be submitted with an image of the completed document attached** (previewable in the app).
+* **Performance effect:** a confirmed ticket records one `KPI_VIOLATION_TICKET` (`-10`) event in the violation's month and forfeits that month's salary bonus (shown on the Personal KPI Dashboard and in the printed KPI report).
 
 ---
 

@@ -37,6 +37,7 @@ import {
 	KPI_RETURNED_TICKET,
 	KPI_RULES,
 	KPI_UNAPPROVED_LEAVE,
+	KPI_VIOLATION_TICKET,
 	recomputeMonthlySummary,
 	recordKpiEvent,
 } from "./kpi";
@@ -108,7 +109,8 @@ describe("documented KPI point rules", () => {
 		expect(KPI_POINTS[KPI_RETURNED_TICKET]).toBe(-5);
 		expect(KPI_POINTS[KPI_EXTENSION_REQUEST]).toBe(-2);
 		expect(KPI_POINTS[KPI_UNAPPROVED_LEAVE]).toBe(-10);
-		expect(KPI_RULES).toHaveLength(8);
+		expect(KPI_POINTS[KPI_VIOLATION_TICKET]).toBe(-10);
+		expect(KPI_RULES).toHaveLength(9);
 	});
 
 	test("every trigger records its documented point value", async () => {
@@ -314,6 +316,34 @@ describe("monthly summary reproducibility", () => {
 		expect(summary.attendanceRate).toBe(100);
 		expect(summary.perfectAttendanceBonus).toBe(50);
 		expect(summary.totalKpiScore).toBe(50);
+	});
+
+	test("a confirmed violation ticket deducts and forfeits the month's bonus", async () => {
+		const db = await freshDatabase("violation");
+		await seedDepartment(db, "d1", "PROD");
+		await seedUser(db, "u3", "d1");
+		const ctx = context(db, viewer("u3", ["EMPLOYEE"], "d1"));
+
+		const clean = await recomputeMonthlySummary(ctx, "u3", 2026, 5);
+		expect(clean.bonusForfeited).toBe(false);
+
+		await recordKpiEvent(ctx, {
+			userId: "u3",
+			ruleCode: KPI_VIOLATION_TICKET,
+			periodYear: 2026,
+			periodMonth: 5,
+		});
+
+		const withViolation = await recomputeMonthlySummary(ctx, "u3", 2026, 5);
+
+		expect(withViolation.totalKpiScore).toBe(
+			clean.totalKpiScore + KPI_POINTS[KPI_VIOLATION_TICKET],
+		);
+		expect(withViolation.bonusForfeited).toBe(true);
+
+		// A neighbouring month stays clean.
+		const june = await recomputeMonthlySummary(ctx, "u3", 2026, 6);
+		expect(june.bonusForfeited).toBe(false);
 	});
 });
 

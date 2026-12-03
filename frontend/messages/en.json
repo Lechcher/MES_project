@@ -592,7 +592,8 @@
       "print": "Print (PDF A4)",
       "exportWorkbook": "Export workbook (.xlsx)",
       "tabPersonal": "Personal KPI Dashboard",
-      "tabAudit": "Audit chart and table"
+      "tabAudit": "Audit chart and table",
+      "tabViolations": "Violation tickets"
     },
     "personal": {
       "loading": "Loading KPI dashboard…",
@@ -633,7 +634,9 @@
       "rulesTitle": "KPI point rules",
       "rulesDesc": "Fixed rule set used to compute every score.",
       "colEvent": "Event",
-      "colDescription": "Description"
+      "colDescription": "Description",
+      "bonusForfeited": "Bonus forfeited",
+      "bonusForfeitedDesc": "A confirmed violation ticket in this period forfeits its month's salary bonus."
     },
     "audit": {
       "scopeLabel": "Ranking scope",
@@ -680,6 +683,44 @@
       "departmentLabel": "Department/Division",
       "departmentEmptyTitle": "Choose a department to list its employees",
       "departmentEmptyDesc": "Pick a department above to rank its employees and see their KPI detail for the selected period."
+    },
+    "violation": {
+      "title": "Violation tickets",
+      "description": "File a violation against an employee; a higher role confirms it before the performance deduction and the bonus-forfeited month apply.",
+      "loading": "Loading violation tickets…",
+      "empty": "No violation tickets are available to you.",
+      "employeeLabel": "Penalized employee",
+      "selectEmployee": "Select an employee",
+      "decisionLabel": "Decision",
+      "rejectReasonLabel": "Rejection reason",
+      "file": "File violation ticket",
+      "submitting": "Filing…",
+      "filed": "Violation ticket filed.",
+      "approve": "Approve",
+      "reject": "Reject",
+      "confirmed": "Violation ticket {code} confirmed.",
+      "rejected": "Violation ticket {code} rejected.",
+      "uploading": "Uploading…",
+      "issuedAt": "Created {date}",
+      "employee": "Employee: {name} ({code})",
+      "province": "Province / city: {province}",
+      "sectionCreate": "Create penalty document & submit request",
+      "sectionReview": "Review penalty requests",
+      "sectionHistory": "Penalty history",
+      "draftsEmpty": "No draft penalty tickets. File one above to start.",
+      "pendingEmpty": "No penalty request is awaiting review.",
+      "historyEmpty": "No penalty ticket has been decided yet.",
+      "drafted": "Draft created. Download the document, print it, have the penalized employee fill it in, then upload its image.",
+      "submitRequest": "Submit penalty request",
+      "submitted": "Penalty request {code} submitted.",
+      "submitNeedsDocument": "Attach an image of the completed document to submit this request.",
+      "downloadDocument": "Download document to print",
+      "documentImageLabel": "Image of the completed penalty document",
+      "documentMissing": "No image of the completed document yet.",
+      "upload": "Upload the document image",
+      "uploaded": "Document image uploaded.",
+      "uploadFailed": "The document image could not be uploaded.",
+      "employeeEmpty": "No employee matches your search."
     }
   },
   "settings": {
@@ -885,7 +926,11 @@
       "linkActive": "active",
       "linkInactive": "revoked",
       "revoke": "Revoke",
-      "linkRevoked": "Link revoked; that Telegram identity is signed out of the bot."
+      "linkRevoked": "Link revoked; that Telegram identity is signed out of the bot.",
+      "aiBotTitle": "AI chat bot",
+      "aiBotDescription": "A separate bot that only answers questions through the read-only agent. Create it with @BotFather — the two bots need two distinct tokens.",
+      "aiBotToken": "AI bot token",
+      "aiBotEnabled": "AI chat bot enabled"
     }
   },
   "auditLog": {

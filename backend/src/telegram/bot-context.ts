@@ -10,10 +10,16 @@
 
 import type { Context as GrammyContext } from "grammy";
 import type { Viewer, ViewerContext } from "../graphql/context";
+import type { BotLanguage } from "./language";
 
 export interface BotContext extends GrammyContext {
 	/** The linked viewer, or null when the Telegram identity is not linked. */
 	viewer: Viewer | null;
 	/** The `ViewerContext` to hand to domain functions (null when unlinked). */
 	viewerContext: ViewerContext | null;
+	/**
+	 * The language this chat's replies are rendered in, resolved by the
+	 * language middleware before every surface (pre-login included).
+	 */
+	lang: BotLanguage;
 }

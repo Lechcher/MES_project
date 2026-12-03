@@ -343,6 +343,50 @@ export class SchedulePage extends BasePage {
     );
   }
 
+  /**
+   * The TIME fieldset's control rows as rendered boxes.
+   *
+   * Reads each row's grid cells and the buttons and inputs inside them, so a
+   * layout regression — a control wider than the column that owns it, or one
+   * column's control landing on its neighbour's — shows up as a box
+   * comparison instead of a screenshot diff. Every category's rows come back
+   * in render order: a day picker with its day-shift button for `DAILY` and
+   * `MULTI_DAY`, and a day picker, two hour inputs and their shift buttons
+   * for `HOURLY`.
+   */
+  async timeControlRows() {
+    return this.dialog.evaluate((dialog) => {
+      const fieldset = [...dialog.querySelectorAll("fieldset")].find((node) =>
+        /^time$/i.test(
+          (node.querySelector("legend")?.textContent ?? "").trim(),
+        ),
+      );
+      if (!fieldset) return [];
+      const box = (node: Element) => {
+        const rect = node.getBoundingClientRect();
+        return {
+          left: rect.left,
+          right: rect.right,
+          top: rect.top,
+          bottom: rect.bottom,
+        };
+      };
+      return [...fieldset.querySelectorAll(":scope > div")].map((row) => ({
+        cells: [...row.children].map((cell) => ({
+          box: box(cell),
+          controls: [...cell.querySelectorAll("button, input")].map(
+            (control) => ({
+              label:
+                control.getAttribute("aria-label") ??
+                (control.textContent ?? "").trim(),
+              box: box(control),
+            }),
+          ),
+        })),
+      }));
+    });
+  }
+
   /** The row's lane count and height, from its inline grid template. */
   async rowGeometry(index = 0) {
     return this.allRows()

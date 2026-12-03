@@ -12,6 +12,9 @@
 import { and, eq } from "drizzle-orm";
 import type { DatabaseHandle } from "../db";
 import { telegramLinks } from "../db/schema";
+import { t } from "./language";
+import type { BotLanguage } from "./language";
+import { getStoredLanguage } from "./language/prefs";
 
 /** The one function the running bot provides: send text to a chat id. */
 export type TelegramSender = (
@@ -32,12 +35,33 @@ export function telegramSenderReady(): boolean {
 }
 
 /**
+ * The language one recipient's push wrapper is written in.
+ *
+ * The stored `/language` preference of that Telegram identity; an unread or
+ * absent preference falls back to English, exactly like every other surface.
+ */
+async function pushWrapperLanguage(
+	db: DatabaseHandle,
+	telegramUserId: string,
+): Promise<BotLanguage | undefined> {
+	try {
+		const stored = await getStoredLanguage(db, telegramUserId);
+		return stored ?? undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/**
  * Deliver one message to every linked, push-enabled chat.
  *
  * The bot's global push-alert toggle decides whether this channel is
- * attempted at all; each active link gets the message. Failures are reported
- * per chat and never propagate — the caller records the outcome on the
- * notification row, exactly like the webhook path.
+ * attempted at all; each active link gets the message. The wrapper around the
+ * notification content is rendered in each recipient's own chosen language, so
+ * one shared dispatch reaches a Vietnamese reader and an English reader in the
+ * language each picked. Failures are reported per chat and never propagate —
+ * the caller records the outcome on the notification row, exactly like the
+ * webhook path.
  */
 export async function deliverTelegramPush(
 	db: DatabaseHandle,
@@ -59,7 +83,11 @@ export async function deliverTelegramPush(
 	let delivered = false;
 	for (const link of links) {
 		try {
-			await sender(link.telegramChatId, text);
+			const language = await pushWrapperLanguage(db, link.telegramUserId);
+			await sender(
+				link.telegramChatId,
+				`${t(language, "push.header")}\n${text}`,
+			);
 			delivered = true;
 		} catch (error) {
 			reasons.push(

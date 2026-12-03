@@ -13,6 +13,7 @@ import type { AppConfig } from "../config";
 import type { DatabaseHandle } from "../db";
 import { createContext } from "../graphql/context";
 import type { BotContext } from "./bot-context";
+import { t } from "./language";
 import { renderLoginPrompt } from "./render";
 import { resolveLinkedViewer } from "./settings";
 
@@ -51,9 +52,19 @@ export function authMiddleware({ db, config }: GuardDependencies) {
 
 		ctx.viewer = null;
 		ctx.viewerContext = null;
+		// A keyboard tap is not a text message: the menu's callback handlers
+		// never run for an unlinked chat, and the refusal is the callback's own
+		// acknowledgement — an alert, not a silent spinner.
+		if (ctx.callbackQuery) {
+			await ctx.answerCallbackQuery({
+				text: t(ctx.lang, "guard.callbackSignIn"),
+				show_alert: true,
+			});
+			return;
+		}
 		const chatId = String(ctx.chat?.id ?? "");
 		if (chatId !== "") {
-			await ctx.reply(renderLoginPrompt(), { parse_mode: "HTML" });
+			await ctx.reply(renderLoginPrompt(ctx.lang), { parse_mode: "HTML" });
 		}
 		// Deliberately no next(): the unauthenticated chat reaches nothing.
 	};

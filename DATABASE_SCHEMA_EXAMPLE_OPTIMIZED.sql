@@ -487,11 +487,41 @@ CREATE TABLE IF NOT EXISTS kpi_monthly_summaries (
 
     -- Deterministic output
     total_kpi_score          INT NOT NULL DEFAULT 0,
+    bonus_forfeited          BOOLEAN NOT NULL DEFAULT FALSE,  -- a confirmed violation ticket forfeits this month's bonus
 
     created_at               TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at               TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT uq_kpi_summary_user_period UNIQUE (user_id, period_year, period_month)
 );
+
+-- A disciplinary violation filed against an employee. States are the shared
+-- ticket codes (REQ, APP, REJ, CAN): a Department Head files REQ and a
+-- strictly-higher role confirms it, recording the violation's KPI deduction
+-- against the month the ticket was created in.
+CREATE TABLE IF NOT EXISTS violation_tickets (
+    id             UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    code           VARCHAR(40) NOT NULL UNIQUE,
+    user_id        UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    department_id  UUID REFERENCES departments(id) ON DELETE SET NULL,
+    issued_by      UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    province       VARCHAR(80) NOT NULL,
+    reason         TEXT NOT NULL,
+    consequences   TEXT NOT NULL,
+    commitment     TEXT NOT NULL,
+    state          VARCHAR(10) NOT NULL DEFAULT 'REQ' CHECK (state IN ('REQ', 'APP', 'REJ', 'CAN')),
+    confirmed_by   UUID REFERENCES users(id) ON DELETE SET NULL,
+    confirmed_at   TIMESTAMPTZ,
+    rejected_by    UUID REFERENCES users(id) ON DELETE SET NULL,
+    rejected_at    TIMESTAMPTZ,
+    decision_reason TEXT,
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at     TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_violation_user ON violation_tickets(user_id);
+CREATE INDEX IF NOT EXISTS idx_violation_department ON violation_tickets(department_id);
+CREATE INDEX IF NOT EXISTS idx_violation_issued_by ON violation_tickets(issued_by);
+CREATE INDEX IF NOT EXISTS idx_violation_state ON violation_tickets(state);
 
 -- -----------------------------------------------------------------------------
 -- 10. PLATFORM SETTINGS & NOTIFICATIONS
@@ -756,6 +786,8 @@ INSERT INTO permissions (code, module_code, description) VALUES
     ('performance.audit.level3_view', 'performance', 'View Audit Level 3 (employees in a department).'),
     ('performance.audit.level1_2_view','performance','View Audit Levels 1 & 2 (company / department).'),
     ('performance.print_export',      'performance', 'Print / export KPI and audit reports.'),
+    ('performance.violation.create',  'performance', 'File a violation ticket against an employee.'),
+    ('performance.violation.approve', 'performance', 'Confirm or reject a violation ticket.'),
     ('settings.users.manage',         'settings',    'Manage accounts (create/edit/reset/lock).'),
     ('settings.rbac.manage',          'settings',    'Manage RBAC authorization.'),
     ('settings.webhook.manage',       'settings',    'Manage the Telegram webhook configuration.'),
@@ -773,7 +805,8 @@ INSERT INTO kpi_point_rules (code, event, points, description, sort_order) VALUE
     ('KPI_OVERDUE_TICKET',      'overdue_ticket',       -15, '-15 per overdue ticket (OVERDUE).',                     5),
     ('KPI_RETURNED_TICKET',     'returned_ticket',      -5,  '-5 per instance returned (REJ).',                       6),
     ('KPI_EXTENSION_REQUEST',   'extension_request',    -2,  '-2 per extension request.',                             7),
-    ('KPI_UNAPPROVED_LEAVE',    'unapproved_leave',     -10, '-10 per late/early instance or unapproved leave (UAL/USL).', 8)
+    ('KPI_UNAPPROVED_LEAVE',    'unapproved_leave',     -10, '-10 per late/early instance or unapproved leave (UAL/USL).', 8),
+    ('KPI_VIOLATION_TICKET',    'violation_ticket',     -10, '-10 per confirmed violation ticket against the employee.',   9)
 ON CONFLICT (code) DO NOTHING;
 
 -- Role -> permission grants derived from the documented permission matrix
@@ -784,8 +817,12 @@ JOIN permissions p ON TRUE
 WHERE
     -- Super Admin: everything
     (r.code = 'SUPER_ADMIN')
-    -- Manager / Tech Lead: everything except account management
-    OR (r.code = 'TECH_LEAD' AND p.code <> 'settings.users.manage')
+    -- Manager / Tech Lead: everything except account management and the
+    -- violation-ticket powers, which belong to the three manager roles
+    OR (r.code = 'TECH_LEAD' AND p.code NOT IN (
+        'settings.users.manage',
+        'performance.violation.create',
+        'performance.violation.approve'))
     -- HR Manager: all app functions; user directory only in Settings
     OR (r.code = 'HR_MANAGER'
         AND p.code NOT IN ('settings.rbac.manage', 'settings.webhook.manage')
@@ -797,7 +834,8 @@ WHERE
         'planning.calendar.view', 'planning.leave.register', 'planning.leave.approve',
         'planning.print_export',
         'performance.kpi.view_personal', 'performance.audit.level3_view',
-        'performance.print_export'))
+        'performance.print_export',
+        'performance.violation.create'))
     -- Employee: personal workspace only
     OR (r.code = 'EMPLOYEE' AND p.code IN (
         'jobs.ticket.accept_report', 'jobs.ticket.request_extension', 'jobs.ticket.print_export',

@@ -25,6 +25,9 @@ function settings(
     aiApiKeySet: false,
     aiDefaultModel: null,
     pushAlertsEnabled: false,
+    aiBotToken: null,
+    aiBotTokenSet: false,
+    aiBotEnabled: false,
     ...overrides,
   };
 }
@@ -73,5 +76,19 @@ describe("buildBotSaveInput", () => {
     );
     expect(payload.aiBaseUrl).toBe("");
     expect(payload.aiDefaultModel).toBe("");
+  });
+
+  test("the AI bot token is write-only too, and its switch is a full-save setting", () => {
+    const untouched = buildBotSaveInput(
+      settings({ aiBotTokenSet: true, aiBotEnabled: true }),
+      "",
+      "",
+      "",
+    );
+    expect(untouched).not.toHaveProperty("aiBotToken");
+    expect(untouched.aiBotEnabled).toBe(true);
+
+    const typed = buildBotSaveInput(settings(), "", "", "999:ai-token");
+    expect(typed.aiBotToken).toBe("999:ai-token");
   });
 });

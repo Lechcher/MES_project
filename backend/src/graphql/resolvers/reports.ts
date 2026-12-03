@@ -21,6 +21,7 @@ import {
 	printLeaveRequest,
 	printTaskSlip,
 	type TaskExportFilter,
+	printViolationTicket,
 } from "../../reports/exports";
 import { exportSchedule, taskImportTemplate } from "../../reports/schedule";
 import { authorize } from "../access";
@@ -99,6 +100,15 @@ export const reportsMutation: Record<string, Resolver> = {
 		authorize(ctx, "printKpiReport");
 		const row = await printKpiReport(ctx, {
 			input: args.input as KpiPeriodArgs["input"],
+		});
+		return toExportResult(row);
+	},
+
+	printViolationTicket: async (_parent, args, contextValue) => {
+		const { ctx } = contextValue;
+		authorize(ctx, "printViolationTicket");
+		const row = await printViolationTicket(ctx, {
+			id: args.id as string,
 		});
 		return toExportResult(row);
 	},

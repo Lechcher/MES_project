@@ -41,6 +41,21 @@ const TECHNICAL: readonly RoleCode[] = ["SUPER_ADMIN", "TECH_LEAD"];
 const ACCOUNT_MANAGERS: readonly RoleCode[] = ["SUPER_ADMIN", "HR_MANAGER"];
 
 /**
+ * Roles that may file a violation ticket, and the higher roles that must
+ * confirm one before it passes. A `DEPT_HEAD`'s ticket is confirmed by either
+ * higher role, an `HR_MANAGER`'s only by `SUPER_ADMIN`.
+ */
+const VIOLATION_FILING_ROLES: readonly RoleCode[] = [
+	"DEPT_HEAD",
+	"HR_MANAGER",
+	"SUPER_ADMIN",
+];
+const VIOLATION_APPROVING_ROLES: readonly RoleCode[] = [
+	"HR_MANAGER",
+	"SUPER_ADMIN",
+];
+
+/**
  * Per-operation policy.
  *
  * `scope` maps each permitted role to its effective data scope. Roles absent
@@ -118,6 +133,37 @@ export const OPERATIONS = {
 	personalKpiDashboard: { roles: ALL_ROLES, scope: PERSONAL_SCOPE },
 	kpiScoreEvents: { roles: ALL_ROLES, scope: APP_SCOPE },
 	kpiPointRules: { roles: ALL_ROLES, scope: APP_SCOPE },
+	// Violation tickets: the three manager roles file them; only HR and Super
+	// Admin may confirm or reject; a Department Head stays confined to their
+	// own department (APP_SCOPE), the company-wide roles to everything.
+	violationTickets: {
+		roles: VIOLATION_FILING_ROLES,
+		scope: APP_SCOPE,
+	},
+	violationTicket: {
+		roles: VIOLATION_FILING_ROLES,
+		scope: APP_SCOPE,
+	},
+	createViolationTicket: {
+		roles: VIOLATION_FILING_ROLES,
+		scope: APP_SCOPE,
+	},
+	submitViolationTicket: {
+		roles: VIOLATION_FILING_ROLES,
+		scope: APP_SCOPE,
+	},
+	confirmViolationTicket: {
+		roles: VIOLATION_APPROVING_ROLES,
+		scope: APP_SCOPE,
+	},
+	rejectViolationTicket: {
+		roles: VIOLATION_APPROVING_ROLES,
+		scope: APP_SCOPE,
+	},
+	printViolationTicket: {
+		roles: VIOLATION_FILING_ROLES,
+		scope: APP_SCOPE,
+	},
 	kpiAuditLevel1Company: {
 		roles: ["SUPER_ADMIN", "TECH_LEAD", "HR_MANAGER"],
 		scope: APP_SCOPE,

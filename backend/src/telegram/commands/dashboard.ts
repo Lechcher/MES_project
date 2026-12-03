@@ -22,6 +22,7 @@ import { listTasks } from "../../domain/tasks";
 import { authorize } from "../../graphql/access";
 import type { Viewer, ViewerContext } from "../../graphql/context";
 import type { BotContext } from "../bot-context";
+import type { BotLanguage } from "../language";
 import { renderDashboard } from "../render";
 
 export interface DashboardCommandDependencies {
@@ -46,6 +47,8 @@ export interface ShowDashboardInput {
 	reply: (text: string, options?: { parse_mode: "HTML" }) => Promise<unknown>;
 	viewer: Viewer;
 	viewerCtx: ViewerContext;
+	/** The language the dashboard is rendered in (the chat's resolved one). */
+	lang: BotLanguage;
 }
 
 /**
@@ -92,7 +95,7 @@ export async function showDashboard(input: ShowDashboardInput): Promise<void> {
 	};
 
 	await input.reply(
-		renderDashboard({
+		renderDashboard(input.lang, {
 			fullName: viewer.fullName,
 			userCode: viewer.userCode,
 			department,
@@ -116,6 +119,7 @@ export function registerDashboardCommands(
 			reply: (text, options) => ctx.reply(text, options),
 			viewer: ctx.viewer,
 			viewerCtx: ctx.viewerContext,
+			lang: ctx.lang,
 		});
 	});
 }

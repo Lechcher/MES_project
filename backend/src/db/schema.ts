@@ -793,6 +793,12 @@ export const kpiMonthlySummaries = pgTable(
 			.notNull(),
 		lateEarlyCount: integer("late_early_count").default(0).notNull(),
 		totalKpiScore: integer("total_kpi_score").default(0).notNull(),
+		/**
+		 * A confirmed violation ticket in this month forfeits the month's
+		 * salary bonus. Recomputed from the recorded score events, like every
+		 * other column of this summary.
+		 */
+		bonusForfeited: boolean("bonus_forfeited").default(false).notNull(),
 		createdAt: createdAt(),
 		updatedAt: updatedAt(),
 	},
@@ -804,6 +810,70 @@ export const kpiMonthlySummaries = pgTable(
 			table.periodMonth,
 		),
 		index("idx_kpi_summary_period").on(table.periodYear, table.periodMonth),
+	],
+);
+
+/* ------------------------------------------------------------------ */
+/* Violation tickets                                                   */
+/* ------------------------------------------------------------------ */
+
+/**
+ * A disciplinary violation filed against an employee.
+ *
+ * The lifecycle starts at `DRAFT` — the state in which the penalty document
+ * is printed, filled in by hand, photographed and attached — then walks the
+ * shared ticket codes: `REQ` (submitted, awaiting a higher role's
+ * confirmation), `APP` (confirmed — the performance effect is applied),
+ * `REJ` (rejected, reason mandatory) and `CAN` (withdrawn by the issuer
+ * while still pending). The violation's month is the ticket's creation
+ * month: the penalty document it prints is dated at creation, and the KPI
+ * deduction lands on that month.
+ *
+ * The province/city, the reason, the consequences and the commitment are not
+ * columns: the penalized employee writes them on the paper, and the image of
+ * the completed document is what the request carries.
+ */
+export const violationTickets = pgTable(
+	"violation_tickets",
+	{
+		id: text("id").primaryKey(),
+		/** Human-facing record code, unique across the directory. */
+		code: text("code").notNull().unique(),
+		/** The penalized employee. */
+		userId: text("user_id")
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		/** The employee's department at filing time. */
+		departmentId: text("department_id").references(() => departments.id, {
+			onDelete: "set null",
+		}),
+		/** The manager who filed the ticket. */
+		issuedBy: text("issued_by")
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		state: text("state").default("DRAFT").notNull(),
+		confirmedBy: text("confirmed_by").references(() => user.id, {
+			onDelete: "set null",
+		}),
+		confirmedAt: timestampMs("confirmed_at"),
+		rejectedBy: text("rejected_by").references(() => user.id, {
+			onDelete: "set null",
+		}),
+		rejectedAt: timestampMs("rejected_at"),
+		/** Mandatory on `REJ`. */
+		decisionReason: text("decision_reason"),
+		createdAt: createdAt(),
+		updatedAt: updatedAt(),
+	},
+	(table) => [
+		check(
+			"ck_violation_state",
+			sql`state in ('DRAFT', 'REQ', 'APP', 'REJ', 'CAN')`,
+		),
+		index("idx_violation_user").on(table.userId),
+		index("idx_violation_department").on(table.departmentId),
+		index("idx_violation_issuer").on(table.issuedBy),
+		index("idx_violation_state").on(table.state),
 	],
 );
 
@@ -909,6 +979,11 @@ export const telegramBotSettings = pgTable("telegram_bot_settings", {
 	aiApiKey: text("ai_api_key"),
 	aiDefaultModel: text("ai_default_model"),
 	pushAlertsEnabled: boolean("push_alerts_enabled").default(false).notNull(),
+	// The AI chat bot's own token and switch. Separate from the menu bot's
+	// pair above: two bots need two tokens, and an enabled menu bot must not
+	// implicitly start polling an AI token the operator never chose.
+	aiBotToken: text("ai_bot_token"),
+	aiBotEnabled: boolean("ai_bot_enabled").default(false).notNull(),
 	createdAt: createdAt(),
 	updatedAt: updatedAt(),
 });
@@ -1008,6 +1083,31 @@ export const telegramUserPrefs = pgTable("telegram_user_prefs", {
 	selectedModel: text("selected_model"),
 	updatedAt: updatedAt(),
 });
+
+/**
+ * One Telegram identity's bot language preference.
+ *
+ * Keyed by the Telegram user id, not the MES user id, so the choice belongs to
+ * the chat itself: an unlinked private chat can pick a language before signing
+ * in (the `/language` command lives on the pre-login surface), and the choice
+ * survives link, logout, and relink. The language is constrained to the
+ * catalogs the bots ship (`backend/src/telegram/language`); English is the
+ * fallback when no row exists.
+ */
+export const telegramLanguagePrefs = pgTable(
+	"telegram_language_prefs",
+	{
+		telegramUserId: text("telegram_user_id").primaryKey(),
+		language: text("language").notNull(),
+		updatedAt: updatedAt(),
+	},
+	(table) => [
+		check(
+			"ck_telegram_language_prefs_language",
+			sql`${table.language} in ('en', 'vi')`,
+		),
+	],
+);
 
 /**
  * One of a viewer's own Telegram accounts, linked through the browser MTProto
@@ -1448,6 +1548,8 @@ export type TelegramLinkRow = typeof telegramLinks.$inferSelect;
 export type TelegramLinkCodeRow = typeof telegramLinkCodes.$inferSelect;
 export type TelegramAiModelRow = typeof telegramAiModels.$inferSelect;
 export type TelegramUserPrefRow = typeof telegramUserPrefs.$inferSelect;
+export type TelegramLanguagePrefRow =
+	typeof telegramLanguagePrefs.$inferSelect;
 export type TelegramAiUsageRow = typeof telegramAiUsage.$inferSelect;
 export type TelegramAccountRow = typeof telegramAccounts.$inferSelect;
 export type NewTelegramAccountRow = typeof telegramAccounts.$inferInsert;

@@ -4,6 +4,50 @@
 
 ---
 
+## 0. Update — two specialized bots
+
+The single all-in-one bot described below is now **two bots sharing one
+pre-login surface, one auth guard and one link**
+(`openspec/changes/split-telegram-bot-ai-and-menu`):
+
+| | **Menu bot** | **AI chat bot** |
+| --- | --- | --- |
+| Composition | `configureMenuBot` | `configureAiBot` |
+| Token / switch | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_ENABLED` | `TELEGRAM_AI_BOT_TOKEN`, `TELEGRAM_AI_BOT_ENABLED` (off by default) |
+| Surface | Pre-login + identity + feature groups below, plus a **two-level inline-keyboard menu** (`menu.ts`): main entries open command submenus, and role-checked leaf actions run the same helpers as the slash commands | `/ask`, `/model`, and **free-text questions** (`ai-chat.ts`) |
+| Push delivery | Yes — its instance registers the notification sender | No |
+| `/ask`, `/model` | Redirect to the AI chat bot | Served here |
+
+Both are started by `startTelegramBots` from `backend/src/index.ts`, each
+through the generalized `startPollingBot` supervisor (same 409-retry
+semantics, labelled per bot), so one bot's failure never stops the other. The
+AI endpoint, key and model stay shared; only the token and the enable flag are
+per-bot. Sections 1–13 below describe the **menu bot's** structure except
+where the AI agent itself is concerned (§7, which now belongs to the AI chat
+bot, with free text adapted through the same `answerAgentQuestion` path).
+
+---
+
+## 0.1 Update — both bots answer in the chat's language
+
+Every user-facing string the bots generate is rendered in the language
+resolved for the chat — **English** or **Tiếng Việt** — through one language
+module (§6.8). The resolution ladder, applied once per update by
+`languageMiddleware` before every other surface, is:
+
+1. the **stored preference** for that Telegram identity
+   (`telegram_language_prefs`, set by `/language`),
+2. else the **Telegram client's language code** (`vi`, `vi-VN`, … → Vietnamese;
+   anything else → English),
+3. else **English**, which is also the fallback for any string a catalog has
+   not translated yet — a reply is never a raw key or a partial sentence.
+
+The preference belongs to the Telegram identity, not the MES account, so it
+works before login and survives sign-out and relink. Stored record values
+(names, codes) are never translated; only bot-generated text is.
+
+---
+
 ## 1. Purpose & Scope
 
 This document is the architecture reference for the bot module. It serves contributors, reviewers, and coding agents who need to understand how the bot is put together — how an update travels from Telegram to a domain function and back — without reading every source file.
@@ -24,14 +68,15 @@ The bot is an **inbound channel of the existing MES backend**, not a separate se
 
 The bot is **inert unless enabled**: with no enable flag and no resolvable token it logs one line and never polls, leaving the API service untouched.
 
-Its surface divides into four command groups:
+Its surface divides into four command groups (see §0 for how the AI group now
+lives on the separate AI chat bot):
 
 | Group | Commands | Reached when |
 | --- | --- | --- |
-| **Pre-login** | `/start`, `/help`, `/link`, `/login`, `/logout` | Always — declared before the auth guard so an unlinked chat can reach exactly these. |
+| **Pre-login** | `/start`, `/help`, `/link`, `/login`, `/logout`, `/clear`, `/language` | Always — declared before the auth guard so an unlinked chat can reach exactly these. Shared by both bots. `/clear` is private-chat cleanup only and never signs a user out; `/language` only chooses the language (§6.8) and grants no access. |
 | **Identity** | `/dashboard`, `/profile` | Linked. The dashboard is also the reply to a successful login. |
-| **Feature** | `/notifications`, `/lookup` (+ `/tickets`, `/projects`), `/newticket`, `/audit`, `/status` | Linked, then per-command role gates. |
-| **AI** | `/ask`, `/model` | Linked; `/ask` additionally requires a reachable AI endpoint and remaining budget. |
+| **Feature** | `/notifications`, `/lookup` (+ `/tickets`, `/projects`), `/newticket`, `/audit`, `/status` | Linked, then per-command role gates. Also reachable through the keyboard: a main entry opens its submenu and a leaf action runs the same helper (`menu.ts`). The main keyboard also carries two direct-run buttons — **Clear chat** (`/clear`) and **Language** (`/language`) — which run the pre-login cleanup and picker bodies rather than opening a panel, and lays its entries out two buttons per row. The four list replies render their records as **cards** (`render.ts`). |
+| **AI** | `/ask`, `/model`, free-text questions | Linked, on the AI chat bot; `/ask` additionally requires a reachable AI endpoint and remaining budget. On the menu bot these commands only redirect. |
 
 It serves the same five roles as the system — Employee, Department Head, HR Manager, Manager/Tech Lead, Super Admin — resolving each to the identical viewer record the GraphQL context builds, so role and department scope mean the same thing on this channel as on the web.
 
@@ -143,9 +188,9 @@ Dependencies point inward: the command surface depends on middleware, rendering,
 ### 6.2 Authentication Surface — `commands/login.ts`, `guard.ts`
 
 - **Purpose.** Turn an anonymous Telegram chat into a resolved MES session, and end it again.
-- **Responsibilities.** `/start` and `/help` (context-aware); `/link` with a one-time code; `/login` credentials fallback; `/logout` revoke-and-confirm; the guard middleware every later surface sits behind.
+- **Responsibilities.** `/start` and `/help` (context-aware); `/link` with a one-time code; `/login` credentials fallback; `/logout` revoke-and-confirm; the guard middleware every later surface sits behind. `/clear` is declared here too, but it is cleanup-only and is documented in §6.7 rather than an authentication step.
 - **Key capabilities.** Link codes are hashed (SHA-256), single-use, and expiry-enforced at lookup — unknown, expired, and consumed codes fail identically so a code cannot be probed. The credentials fallback verifies the same password the web login verifies and deletes the credential message where Telegram allows.
-- **Who can reach it.** Every chat. This is the only surface an unlinked identity can touch.
+- **Who can reach it.** Every chat. This is the only pre-guard surface an unlinked identity can touch, beside the shared private-chat cleanup in §6.7.
 
 ### 6.3 Identity Surface — `commands/dashboard.ts`, `commands/profile.ts`
 
@@ -158,7 +203,7 @@ Dependencies point inward: the command surface depends on middleware, rendering,
 
 - **Purpose.** The day-to-day operational reads and the one write.
 - **Responsibilities.** `/notifications`, `/lookup` with `/tickets` and `/projects` views, `/newticket`, `/audit`, `/status`, plus the in-flow draft continuation for `/newticket`.
-- **Key capabilities.** Guided ticket creation through the existing `createTask` domain path — same initial state, same audit record, refused for every role outside the creators list, with `/cancel` and `/skip` inside the flow; `/status` reports health and recent failed deliveries without ever including credential material.
+- **Key capabilities.** Guided ticket creation through the existing `createTask` domain path — same initial state, same audit record, refused for every role outside the creators list, with `/cancel` and `/skip` inside the flow; `/status` reports health and recent failed deliveries without ever including credential material. `menu.ts` presents these commands as role-checked submenus: a main-menu tap navigates, a leaf action calls this same reply-producing helper, and every callback is acknowledged exactly once.
 - **Who can reach it.** Linked viewers, then per-command gates (§8).
 
 ### 6.5 AI Surface — `commands/ask.ts`, `ai/agent.ts`, `ai/tools.ts`, `ai/budget.ts`, `ai/catalog.ts`
@@ -173,6 +218,20 @@ Dependencies point inward: the command surface depends on middleware, rendering,
 - **Purpose.** Let the existing notification engine deliver to Telegram.
 - **Responsibilities.** Hold the live sender registered by the lifecycle; `deliverTelegramPush` sends to a linked chat through the same best-effort, failure-isolated path as the existing webhook delivery — a failure never rolls back the domain change that triggered it.
 - **Who can reach it.** The notification engine, not a user.
+
+### 6.7 Chat Hygiene — `commands/clear.ts`, `chat-history.ts`
+
+- **Purpose.** Let a user clean the private chat with either bot without touching the MES session.
+- **Responsibilities.** `/clear` on the menu bot and AI chat bot; private-chat-only acceptance; drain tracked message IDs; batched deletion with failure isolation; one honest result reply.
+- **Key capabilities.** Telegram's Bot API deletes messages only by ID, so the tracker remembers the private-chat IDs this process saw or sent, bounded per chat and never storing content. Deletion uses `deleteMessages` in at-most-100 batches and falls back to `deleteMessage` per ID when a batch fails. `/clear` never revokes the Telegram link, logs the user out, calls the AI agent, or reads/writes MES domain data.
+- **Who can reach it.** Any private chat, linked or not: as the `/clear` command, or as the menu keyboard's **Clear chat** button for a linked chat. Non-private chats receive an explanatory reply and no deletion call.
+
+### 6.8 Bot language — `language/`, `commands/language.ts`
+
+- **Purpose.** Let each chat speak the language it reads — English or Tiếng Việt — on both bots, before or after login.
+- **Responsibilities.** `languageMiddleware` (mounted first, before `/clear`) resolves one language per update; `language/en.ts` + `language/vi.ts` hold every user-facing string the bots generate, typed so a missing translation is a compile error; `t()` renders a string with `{placeholder}` substitution and HTML-escaped values; `language/prefs.ts` stores the choice per Telegram identity in `telegram_language_prefs`; `commands/language.ts` serves the `/language` picker.
+- **Key capabilities.** Resolution is **stored preference → Telegram client language code (`vi*` → Vietnamese, else English) → English**. The preference is keyed by Telegram user id, not MES user id, so an unlinked chat can choose before signing in and the choice survives link, logout, and relink. Any unknown language or missing catalog entry renders English — never a key, never an empty line. Stored record values (names, codes) are never translated.
+- **Who can reach it.** Every chat: the `/language` command (pre-login, beside `/clear`), the picker's own buttons, or the menu keyboard's **Language** button. It decides language only and grants no access, so the guard still refuses everything else.
 
 ---
 
@@ -258,7 +317,7 @@ Registers the live bot as one more delivery channel for the existing notificatio
 
 ### 9.7 Rendering (`render.ts`)
 
-Pure assembly of Telegram's small HTML subset: escaped values, monospace tables, the role-aware command menu, the dashboard/profile/welcome/logout blocks, and clipping to Telegram's per-message limit. No I/O and no state, which is what makes message content unit-testable without a bot.
+Pure assembly of Telegram's small HTML subset: escaped values, **record cards** for the list surfaces (one short block per record — bold identifier, title after an em dash, one field line — because Telegram has no table primitive and monospace alignment does not survive a narrow client), the role-aware command menu, the dashboard/profile/welcome/logout blocks, and clipping to Telegram's per-message limit. No I/O and no state, which is what makes message content unit-testable without a bot.
 
 ---
 

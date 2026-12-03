@@ -78,7 +78,7 @@ export async function loadBotSettingsRow(db: DatabaseHandle) {
  * enable flag is the OR of the two switches — either side can turn the bot
  * on, and only the side that enabled it can turn it off again.
  */
-export async function resolveBotSettings(
+export async function resolveMenuBotSettings(
 	db: DatabaseHandle,
 	config: AppConfig,
 ): Promise<ResolvedBotSettings> {
@@ -104,6 +104,41 @@ export async function resolveBotSettings(
 			row.aiDefaultModel?.trim() || config.telegramAiDefaultModel || null,
 	};
 }
+
+/**
+ * The AI chat bot's own token and switch.
+ *
+ * Deliberately independent of the menu bot's pair: two bots need two tokens,
+ * and an enabled menu bot must never start polling an AI token the operator
+ * did not choose. The AI endpoint, key and model stay shared between the two
+ * bots — only the token and the enable flag are per-bot.
+ */
+export async function resolveAiBotSettings(
+	db: DatabaseHandle,
+	config: AppConfig,
+): Promise<ResolvedBotSettings> {
+	const row = await loadBotSettingsRow(db);
+
+	return {
+		enabled: row.aiBotEnabled || config.telegramAiBotEnabled,
+		botToken: row.aiBotToken?.trim() || config.telegramAiBotToken || null,
+		settingsRowId: row.id,
+		pushAlertsEnabled: row.pushAlertsEnabled,
+		aiBaseUrl: row.aiBaseUrl?.trim() || config.telegramAiBaseUrl || null,
+		aiApiKey: row.aiApiKey?.trim() || config.telegramAiApiKey || null,
+		aiDefaultModel:
+			row.aiDefaultModel?.trim() || config.telegramAiDefaultModel || null,
+	};
+}
+
+/**
+ * The shared AI configuration surface (`/ask`, `/model`, the model catalog).
+ *
+ * Historically this resolved the single all-in-one bot's settings; the AI
+ * surface only reads the endpoint, key and model, which both bots share, so
+ * the menu bot's resolution remains the canonical one for it.
+ */
+export const resolveBotSettings = resolveMenuBotSettings;
 
 /**
  * Per-user model preference overrides the global default.

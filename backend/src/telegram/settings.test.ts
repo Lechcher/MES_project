@@ -22,9 +22,11 @@ import {
 	linkCodeExpiry,
 	listLinks,
 	maskSecret,
+	resolveAiBotSettings,
 	resolveAiModel,
 	resolveBotSettings,
 	resolveLinkedViewer,
+	resolveMenuBotSettings,
 	revokeLink,
 	setUserModel,
 	upsertLink,
@@ -174,6 +176,93 @@ describe("resolveBotSettings", () => {
 		const settings = await resolveBotSettings(db, envConfig);
 		expect(settings.botToken).toBe("env-token");
 		expect(settings.aiBaseUrl).toBe("https://env.example.com/v1");
+	});
+});
+
+/**
+ * The AI chat bot resolves its own token and switch. Two bots need two
+ * tokens, and the menu bot being enabled must never start the AI bot — an
+ * upgrade cannot start polling a token the operator did not choose.
+ */
+describe("resolveAiBotSettings", () => {
+	test("stays disabled and tokenless even when the menu bot is enabled", async () => {
+		const db = await freshDatabase("ai-default-off");
+		const config = loadConfig({
+			NODE_ENV: "test",
+			TELEGRAM_BOT_ENABLED: "true",
+			TELEGRAM_BOT_TOKEN: "111:menu-token",
+		});
+		const menu = await resolveMenuBotSettings(db, config);
+		const ai = await resolveAiBotSettings(db, config);
+		expect(menu.enabled).toBe(true);
+		expect(menu.botToken).toBe("111:menu-token");
+		expect(ai.enabled).toBe(false);
+		expect(ai.botToken).toBeNull();
+	});
+
+	test("bootstraps from its own environment variables", async () => {
+		const db = await freshDatabase("ai-env");
+		const ai = await resolveAiBotSettings(
+			db,
+			loadConfig({
+				NODE_ENV: "test",
+				TELEGRAM_AI_BOT_ENABLED: "true",
+				TELEGRAM_AI_BOT_TOKEN: "444:ai-token",
+			}),
+		);
+		expect(ai.enabled).toBe(true);
+		expect(ai.botToken).toBe("444:ai-token");
+	});
+
+	test("an enabled AI bot leaves the menu bot inert", async () => {
+		const db = await freshDatabase("ai-only");
+		const config = loadConfig({
+			NODE_ENV: "test",
+			TELEGRAM_AI_BOT_ENABLED: "true",
+			TELEGRAM_AI_BOT_TOKEN: "444:ai-token",
+		});
+		const menu = await resolveMenuBotSettings(db, config);
+		const ai = await resolveAiBotSettings(db, config);
+		expect(menu.enabled).toBe(false);
+		expect(menu.botToken).toBeNull();
+		expect(ai.enabled).toBe(true);
+	});
+
+	test("the website AI bot token overrides the environment", async () => {
+		const db = await freshDatabase("ai-website");
+		const first = await resolveAiBotSettings(
+			db,
+			loadConfig({ NODE_ENV: "test" }),
+		);
+		const { telegramBotSettings } = await import("../db/schema");
+		await db
+			.update(telegramBotSettings)
+			.set({ aiBotToken: "555:website-ai-token", aiBotEnabled: true })
+			.where(eq(telegramBotSettings.id, first.settingsRowId));
+		const ai = await resolveAiBotSettings(
+			db,
+			loadConfig({
+				NODE_ENV: "test",
+				TELEGRAM_AI_BOT_TOKEN: "444:env-ai-token",
+			}),
+		);
+		expect(ai.enabled).toBe(true);
+		expect(ai.botToken).toBe("555:website-ai-token");
+	});
+
+	test("both bots share the AI endpoint, key and model", async () => {
+		const db = await freshDatabase("ai-shared");
+		const config = loadConfig({
+			NODE_ENV: "test",
+			TELEGRAM_AI_BASE_URL: "https://env.example.com/v1",
+			TELEGRAM_AI_API_KEY: "sk-env",
+			TELEGRAM_AI_MODEL: "env-model",
+		});
+		const menu = await resolveMenuBotSettings(db, config);
+		const ai = await resolveAiBotSettings(db, config);
+		expect(ai.aiBaseUrl).toBe(menu.aiBaseUrl);
+		expect(ai.aiApiKey).toBe(menu.aiApiKey);
+		expect(ai.aiDefaultModel).toBe(menu.aiDefaultModel);
 	});
 });
 

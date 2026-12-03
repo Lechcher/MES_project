@@ -1088,6 +1088,13 @@ Deterministic KPI scoring and the multi-level audit tables. Scoring is reproduci
 | `KPI_RETURNED_TICKET` | instance returned (`REJ`) | `-5` |
 | `KPI_EXTENSION_REQUEST` | extension request | `-2` |
 | `KPI_UNAPPROVED_LEAVE` | late/early or unapproved leave (`UAL`/`USL`) | `-10` |
+| `KPI_VIOLATION_TICKET` | confirmed violation ticket | `-10` |
+
+A confirmed violation ticket also **forfeits its month's salary bonus**:
+`kpi_monthly_summaries.bonus_forfeited` is recomputed from the recorded score
+events, so the month a confirmed ticket belongs to is reported as
+bonus-forfeited on the Personal KPI Dashboard (`summary.bonusForfeited`) and
+in the printed KPI report.
 
 #### Types
 
@@ -1129,6 +1136,7 @@ type KpiMonthlySummary {
   unapprovedLeaveCount: Int!
   lateEarlyCount: Int!
   totalKpiScore: Int!
+  bonusForfeited: Boolean!
   createdAt: DateTime!
   updatedAt: DateTime!
 }
@@ -1157,6 +1165,7 @@ type KpiPeriodSummary {
   unapprovedLeaveCount: Int!
   lateEarlyCount: Int!
   totalKpiScore: Int!
+  bonusForfeited: Boolean!
 }
 
 type PersonalKpiDashboard {
@@ -1289,6 +1298,82 @@ counters sum across the months that recorded a summary, the attendance rate is
 their mean, `monthlyTotals` reports one entry per selected month (a month with
 no recorded score reports `0`), and `recentEvents` lists the score events of
 every selected month newest-first.
+
+#### Violation tickets
+
+A manager files a violation ticket against an employee, a strictly-higher role
+confirms it, and the confirmation prices the `KPI_VIOLATION_TICKET` deduction
+and forfeits that month's bonus. The surface has three parts: create the
+penalty document and submit the penalty request, review the requests, and read
+the history. Filing names only the penalized employee and creates a `DRAFT` —
+private to its issuer — whose penalty document is downloaded, printed, filled
+in by hand and photographed; **the request may only be submitted once an image
+of the completed document is attached** (`RULE_VIOLATION` otherwise). The
+province/city, the reason, the consequences and the commitment are written on
+the paper, so the API does not collect them. A `DEPT_HEAD` files only for their
+own department's employees; a `DEPT_HEAD`'s request is confirmed by an
+`HR_MANAGER` or a `SUPER_ADMIN`, an `HR_MANAGER`'s only by a `SUPER_ADMIN`,
+and a `SUPER_ADMIN`'s is confirmed at submission. States: `DRAFT`, then the
+shared ticket codes `REQ`, `APP`, `REJ`, `CAN`. The penalty document is a
+generated A4 PDF in English (head of state, motto, both parties' names and
+codes, the ticket number and its creation date, blank lines for the written
+fields, and the two signature lines); its image is attached to the ticket
+(`ownerType: "VIOLATION_TICKET"`, posted to `POST /api/v1/files` with
+`violationTicketId`) and previewed in the client.
+
+```graphql
+type ViolationTicket {
+  id: ID!
+  code: String!
+  # DRAFT, REQ, APP, REJ or CAN
+  state: String!
+  decisionReason: String
+  user: User!
+  department: Department
+  issuedBy: User!
+  confirmedBy: User
+  confirmedAt: DateTime
+  rejectedBy: User
+  rejectedAt: DateTime
+  attachments: [Attachment!]!
+  createdAt: DateTime!
+  updatedAt: DateTime!
+}
+
+input CreateViolationTicketInput {
+  userId: ID!
+}
+
+input ViolationTicketFilter {
+  state: String
+  userId: ID
+}
+```
+
+| Operation | Type | Signature | Roles | Scope |
+| --- | --- | --- | --- | --- |
+| `violationTickets` | query | `(filter: ViolationTicketFilter): [ViolationTicket!]!` | SA, HR, DH | DH sees their own filings; HR sees the queue and their own; SA sees all |
+| `violationTicket` | query | `(id: ID!): ViolationTicket` | SA, HR, DH | same scoping as the list |
+| `createViolationTicket` | mutation | `(input: CreateViolationTicketInput!): ViolationTicket!` | SA, HR, DH | DH names own-department employees only; creates a `DRAFT` |
+| `submitViolationTicket` | mutation | `(id: ID!): ViolationTicket!` | SA, HR, DH | the issuer only, from `DRAFT`, with the signed document attached; SA's submission confirms at once |
+| `confirmViolationTicket` | mutation | `(id: ID!): ViolationTicket!` | HR, SA | only a role strictly above the issuer's; records the KPI deduction and the bonus-forfeited month |
+| `rejectViolationTicket` | mutation | `(id: ID!, reason: String!): ViolationTicket!` | HR, SA | same order; `reason` is required; no KPI effect |
+| `printViolationTicket` | mutation | `(id: ID!): ExportResult!` | SA, HR, DH | generates the A4 penalty document (PDF) |
+
+```graphql
+extend type Query {
+  violationTickets(filter: ViolationTicketFilter): [ViolationTicket!]!
+  violationTicket(id: ID!): ViolationTicket
+}
+
+extend type Mutation {
+  createViolationTicket(input: CreateViolationTicketInput!): ViolationTicket!
+  submitViolationTicket(id: ID!): ViolationTicket!
+  confirmViolationTicket(id: ID!): ViolationTicket!
+  rejectViolationTicket(id: ID!, reason: String!): ViolationTicket!
+  printViolationTicket(id: ID!): ExportResult!
+}
+```
 
 ### 6.4 Settings & IAM
 

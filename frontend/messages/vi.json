@@ -592,7 +592,8 @@
       "print": "In (PDF A4)",
       "exportWorkbook": "Xuất sổ tính (.xlsx)",
       "tabPersonal": "Bảng KPI cá nhân",
-      "tabAudit": "Biểu đồ và bảng kiểm toán"
+      "tabAudit": "Biểu đồ và bảng kiểm toán",
+      "tabViolations": "Phiếu vi phạm"
     },
     "personal": {
       "loading": "Đang tải bảng KPI…",
@@ -633,7 +634,9 @@
       "rulesTitle": "Quy tắc điểm KPI",
       "rulesDesc": "Bộ quy tắc cố định dùng để tính mọi điểm số.",
       "colEvent": "Sự kiện",
-      "colDescription": "Mô tả"
+      "colDescription": "Mô tả",
+      "bonusForfeited": "Không có lương thưởng",
+      "bonusForfeitedDesc": "Phiếu vi phạm đã được thông qua trong kỳ này khiến tháng đó không có lương thưởng."
     },
     "audit": {
       "scopeLabel": "Phạm vi xếp hạng",
@@ -680,6 +683,44 @@
       "departmentLabel": "Phòng ban/Bộ phận",
       "departmentEmptyTitle": "Hãy chọn một phòng ban để liệt kê nhân viên",
       "departmentEmptyDesc": "Hãy chọn một phòng ban ở trên để xếp hạng nhân viên và xem chi tiết KPI của họ trong kỳ đã chọn."
+    },
+    "violation": {
+      "title": "Phiếu vi phạm",
+      "description": "Lập phiếu vi phạm cho nhân viên; vai trò cấp cao hơn xác nhận trước khi trừ điểm hiệu suất và đánh dấu tháng không có lương thưởng.",
+      "loading": "Đang tải phiếu vi phạm…",
+      "empty": "Không có phiếu vi phạm nào trong phạm vi của bạn.",
+      "employeeLabel": "Người bị phạt",
+      "selectEmployee": "Chọn nhân viên",
+      "decisionLabel": "Quyết định",
+      "rejectReasonLabel": "Lý do từ chối",
+      "file": "Lập phiếu vi phạm",
+      "submitting": "Đang lập…",
+      "filed": "Đã lập phiếu vi phạm.",
+      "approve": "Thông qua",
+      "reject": "Từ chối",
+      "confirmed": "Đã thông qua phiếu vi phạm {code}.",
+      "rejected": "Đã từ chối phiếu vi phạm {code}.",
+      "uploading": "Đang tải…",
+      "issuedAt": "Lập ngày {date}",
+      "employee": "Người bị phạt: {name} ({code})",
+      "province": "Tỉnh / Thành phố: {province}",
+      "sectionCreate": "Tạo phiếu phạt & gửi yêu cầu phạt",
+      "sectionReview": "Xét duyệt yêu cầu phạt",
+      "sectionHistory": "Xem lịch sử phạt",
+      "draftsEmpty": "Chưa có phiếu phạt nháp. Lập phiếu ở trên để bắt đầu.",
+      "pendingEmpty": "Không có yêu cầu phạt nào đang chờ xét duyệt.",
+      "historyEmpty": "Chưa có phiếu phạt nào được quyết định.",
+      "drafted": "Đã tạo phiếu nháp. Tải giấy tờ, in ra, để người bị phạt viết, rồi tải ảnh lên.",
+      "submitRequest": "Gửi yêu cầu phạt",
+      "submitted": "Đã gửi yêu cầu phạt {code}.",
+      "submitNeedsDocument": "Cần đính kèm ảnh giấy tờ đã viết mới gửi được yêu cầu.",
+      "downloadDocument": "Tải giấy tờ để in",
+      "documentImageLabel": "Ảnh giấy tờ xử phạt đã viết",
+      "documentMissing": "Chưa có ảnh giấy tờ đã viết.",
+      "upload": "Tải ảnh giấy tờ",
+      "uploaded": "Đã tải ảnh giấy tờ.",
+      "uploadFailed": "Không thể tải ảnh giấy tờ.",
+      "employeeEmpty": "Không có nhân viên nào khớp với tìm kiếm."
     }
   },
   "settings": {
@@ -885,7 +926,11 @@
       "linkActive": "hoạt động",
       "linkInactive": "đã thu hồi",
       "revoke": "Thu hồi",
-      "linkRevoked": "Đã thu hồi liên kết; danh tính Telegram đó đã đăng xuất khỏi bot."
+      "linkRevoked": "Đã thu hồi liên kết; danh tính Telegram đó đã đăng xuất khỏi bot.",
+      "aiBotTitle": "Bot chat AI",
+      "aiBotDescription": "Bot riêng chỉ trả lời câu hỏi qua agent chỉ đọc. Tạo bằng @BotFather — hai bot cần hai token khác nhau.",
+      "aiBotToken": "Token bot AI",
+      "aiBotEnabled": "Bật bot chat AI"
     }
   },
   "auditLog": {

@@ -14,9 +14,19 @@ import { eq } from "drizzle-orm";
 import type { AppConfig } from "../../config";
 import { loadConfig } from "../../config";
 import type { DatabaseHandle } from "../../db";
-import { telegramLinks, user as userTable } from "../../db/schema";
+import {
+	telegramLinkCodes,
+	telegramLinks,
+	user as userTable,
+} from "../../db/schema";
 import { createTestDatabase, type TestDatabase } from "../../db/test-db";
+import { createAuth } from "../../auth";
 import type { BotContext } from "../bot-context";
+import {
+	generateLinkCode,
+	hashLinkCode,
+	linkCodeExpiry,
+} from "../settings";
 import { registerAskCommands } from "./ask";
 import { registerLoginCommands } from "./login";
 
@@ -25,14 +35,27 @@ let testDb: TestDatabase;
 let db: DatabaseHandle;
 let config: AppConfig;
 let handlers: Map<string, (ctx: BotContext) => Promise<void>>;
+/** The `message:text` handlers, in registration order (the `/login` fallback). */
+let textHandlers: Array<
+	(ctx: BotContext, next: () => Promise<void>) => Promise<void>
+>;
 
 function composer() {
 	handlers = new Map();
+	textHandlers = [];
 	return {
 		command: (name: string, handler: (ctx: BotContext) => Promise<void>) => {
 			handlers.set(name, handler);
 		},
-		on: () => {},
+		on: (
+			_filter: string,
+			handler: (
+				ctx: BotContext,
+				next: () => Promise<void>,
+			) => Promise<void>,
+		) => {
+			textHandlers.push(handler);
+		},
 	};
 }
 
@@ -79,6 +102,27 @@ async function runCommand(
 	const { ctx, replies } = fakeContext(who);
 	await handlers.get(name)?.(ctx);
 	return replies;
+}
+
+/**
+ * Drive the text fallback chain the way grammY does: each handler either
+ * replies or calls `next()`. The `next` a handler receives must lead to the
+ * next handler, so a handler that swallows the chain is visible here.
+ */
+async function runText(
+	text: string,
+	who: { id: number; username?: string },
+): Promise<{ replies: string[]; reached: number }> {
+	const { ctx, replies } = fakeContext(who);
+	(ctx as unknown as { message: { text: string } }).message.text = text;
+	let reached = 0;
+	const next = async () => {
+		reached += 1;
+		const handler = textHandlers[reached];
+		if (handler) await handler(ctx, next);
+	};
+	await textHandlers[0]?.(ctx, next);
+	return { replies, reached };
 }
 
 describe("/help", () => {
@@ -141,6 +185,74 @@ describe("/logout", () => {
 	test("an unlinked chat is told it is not signed in", async () => {
 		const replies = await runCommand("logout", { id: 9004 });
 		expect(replies.join("\n")).toContain("not signed in");
+	});
+});
+
+/**
+ * The post-login confirmation is the dashboard, not a bare line: the spec's
+ * "Dashboard after login" scenario. A chat that just linked must meet its own
+ * summary — identity, the commands its roles unlock, its counts.
+ */
+describe("post-login dashboard", () => {
+	test("a successful link code confirms with the dashboard", async () => {
+		await db.insert(userTable).values({
+			id: "dash-user",
+			name: "Dash User",
+			email: "dash@mes.local",
+			emailVerified: true,
+			userCode: "U-DASH",
+		});
+		const code = generateLinkCode();
+		await db.insert(telegramLinkCodes).values({
+			userId: "dash-user",
+			codeHash: await hashLinkCode(code),
+			expiresAt: linkCodeExpiry(config),
+		});
+
+		const { ctx, replies } = fakeContext({ id: 9101 });
+		(ctx as unknown as { match: string }).match = code;
+		await handlers.get("link")?.(ctx);
+
+		const text = replies.join("\n");
+		expect(text).toContain("Dash User");
+		expect(text).toContain("U-DASH");
+		expect(text).not.toContain("✅ Linked. Welcome");
+	});
+
+	test("a successful credentials sign-in confirms with the dashboard", async () => {
+		const auth = createAuth(db, config);
+		await auth.api.signUpEmail({
+			body: {
+				email: "creds@mes.local",
+				password: "dev-password-2026!",
+				name: "Creds User",
+			},
+		});
+		const { replies } = await runText(
+			"/login creds@mes.local dev-password-2026!",
+			{ id: 9102 },
+		);
+		const text = replies.join("\n");
+		expect(text).toContain("Creds User");
+		expect(text).not.toContain("✅ Signed in as");
+	});
+});
+
+/**
+ * The regression this change exists for: the `/login` text handler is
+ * registered before the guard and the command surface, so a return without
+ * `next()` silently drops every other text message. The handler must yield.
+ */
+describe("the login text handler yields the chain", () => {
+	test("a message that is not /login reaches the next handler", async () => {
+		const { replies, reached } = await runText("just chatting", { id: 9103 });
+		expect(reached).toBeGreaterThan(0);
+		expect(replies).toHaveLength(0);
+	});
+
+	test("a /login message is handled and does not need the chain", async () => {
+		const { replies } = await runText("/login", { id: 9104 });
+		expect(replies.join("\n")).toContain("Usage");
 	});
 });
 

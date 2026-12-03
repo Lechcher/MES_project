@@ -161,6 +161,56 @@ test("the editor offers only the controls each category allows", async ({
   await expect(schedule.endHourInput).toBeVisible();
 });
 
+test("the editor's time controls stay inside their own column", async ({
+  page,
+}) => {
+  const schedule = new SchedulePage(page);
+  await schedule.goto();
+  await schedule.openEditorFromNew();
+
+  for (const category of ["DAILY", "MULTI_DAY", "HOURLY"] as const) {
+    await schedule.selectCategory(category);
+    await expect(schedule.dialog).toBeVisible();
+
+    const rows = await schedule.timeControlRows();
+    expect(rows.length, `${category} renders its time controls`).toBeGreaterThan(
+      0,
+    );
+
+    for (const row of rows) {
+      for (const cell of row.cells) {
+        for (const control of cell.controls) {
+          // The day picker and its shift button share one column: the picker
+          // is `shrink-0` at its base, so without a shrink allowance it holds
+          // its basis and pushes the shift button into the next column, over
+          // whatever text sits there.
+          expect(
+            control.box.right,
+            `${category}: ${control.label} stays inside its column`,
+          ).toBeLessThanOrEqual(cell.box.right + 0.5);
+        }
+        // No control of one column may land on another column's control.
+        for (const other of row.cells) {
+          if (other === cell) continue;
+          for (const control of cell.controls) {
+            for (const otherControl of other.controls) {
+              const overlaps =
+                control.box.left < otherControl.box.right &&
+                otherControl.box.left < control.box.right &&
+                control.box.top < otherControl.box.bottom &&
+                otherControl.box.top < control.box.bottom;
+              expect(
+                overlaps,
+                `${category}: ${control.label} clears ${otherControl.label}`,
+              ).toBe(false);
+            }
+          }
+        }
+      }
+    }
+  }
+});
+
 test("the editor scrolls horizontally inside the dialog", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
   const schedule = new SchedulePage(page);

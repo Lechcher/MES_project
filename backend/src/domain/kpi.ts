@@ -60,6 +60,7 @@ export const KPI_OVERDUE_TICKET = "KPI_OVERDUE_TICKET" as const;
 export const KPI_RETURNED_TICKET = "KPI_RETURNED_TICKET" as const;
 export const KPI_EXTENSION_REQUEST = "KPI_EXTENSION_REQUEST" as const;
 export const KPI_UNAPPROVED_LEAVE = "KPI_UNAPPROVED_LEAVE" as const;
+export const KPI_VIOLATION_TICKET = "KPI_VIOLATION_TICKET" as const;
 
 export interface KpiRuleDefinition {
 	readonly code: KpiRuleCode;
@@ -126,6 +127,13 @@ export const KPI_RULES: readonly KpiRuleDefinition[] = [
 		points: -10,
 		description: "Deducted per late/early occurrence or UAL/USL instance.",
 		sortOrder: 80,
+	},
+	{
+		code: KPI_VIOLATION_TICKET,
+		event: "Confirmed violation ticket",
+		points: -10,
+		description: "Deducted per confirmed violation ticket against the employee.",
+		sortOrder: 90,
 	},
 ] as const;
 
@@ -466,6 +474,8 @@ export interface MonthlySummaryValues {
 	unapprovedLeaveCount: number;
 	lateEarlyCount: number;
 	totalKpiScore: number;
+	/** A confirmed violation ticket in the month forfeits its salary bonus. */
+	bonusForfeited: boolean;
 }
 
 /** Upsert one monthly summary keyed by `(user, year, month)`. */
@@ -488,6 +498,7 @@ export async function upsertMonthlySummary(
 		unapprovedLeaveCount: values.unapprovedLeaveCount,
 		lateEarlyCount: values.lateEarlyCount,
 		totalKpiScore: values.totalKpiScore,
+		bonusForfeited: values.bonusForfeited,
 	};
 
 	await ctx.db
@@ -657,6 +668,10 @@ export async function recomputeMonthlySummary(
 		? rulePoints[KPI_PERFECT_ATTENDANCE]
 		: 0;
 
+	// A confirmed violation ticket: it deducts its rule's points and forfeits
+	// the month's salary bonus (the flag is derived, like every other column).
+	const violationCount = eventCount(KPI_VIOLATION_TICKET);
+
 	// Total Performance Score = Total Bonus Points (+) − Total Penalty Points (−).
 	const totalKpiScore =
 		completedOnTime * rulePoints[KPI_ON_TIME_TICKET] +
@@ -666,7 +681,8 @@ export async function recomputeMonthlySummary(
 		overdueTasks * rulePoints[KPI_OVERDUE_TICKET] +
 		rejectedTasks * rulePoints[KPI_RETURNED_TICKET] +
 		extensionRequestsCount * rulePoints[KPI_EXTENSION_REQUEST] +
-		(unapprovedLeaveCount + lateEarlyCount) * rulePoints[KPI_UNAPPROVED_LEAVE];
+		(unapprovedLeaveCount + lateEarlyCount) * rulePoints[KPI_UNAPPROVED_LEAVE] +
+		violationCount * rulePoints[KPI_VIOLATION_TICKET];
 
 	return upsertMonthlySummary(ctx, {
 		userId,
@@ -684,6 +700,7 @@ export async function recomputeMonthlySummary(
 		unapprovedLeaveCount,
 		lateEarlyCount,
 		totalKpiScore,
+		bonusForfeited: violationCount > 0,
 	});
 }
 
@@ -736,6 +753,8 @@ export interface KpiPeriodSummaryValue {
 	unapprovedLeaveCount: number;
 	lateEarlyCount: number;
 	totalKpiScore: number;
+	/** True when any selected month forfeited its bonus. */
+	bonusForfeited: boolean;
 }
 
 /** The event points recorded for the selected months, keyed by month. */
@@ -793,6 +812,9 @@ function aggregateSummaries(
 		unapprovedLeaveCount: sum((row) => row.unapprovedLeaveCount),
 		lateEarlyCount: sum((row) => row.lateEarlyCount),
 		totalKpiScore: sum((row) => row.totalKpiScore),
+		// A forfeited month stays forfeited in the aggregate: no sum applies to
+		// a flag, so the period reports it when any of its months carried one.
+		bonusForfeited: rows.some((row) => row.bonusForfeited),
 	};
 }
 

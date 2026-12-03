@@ -16,6 +16,11 @@ import { parseIsoDateValue, toIsoDateValue } from "./date-values";
  * Date picker over the shadcn Calendar, keeping the app's `YYYY-MM-DD`
  * string value at its seams — a drop-in replacement for `<input type="date">`
  * with the design system's look.
+ *
+ * Like the `<input>` it replaces, the trigger shrinks next to a sibling: the
+ * button base is `shrink-0`, so without `flex-1` a picker sharing a row with
+ * a fixed-width control (the schedule editor's day-shift button) keeps its
+ * basis and pushes that control out of the grid column, over its neighbours.
  */
 export function DatePicker({
   id,
@@ -49,7 +54,7 @@ export function DatePicker({
             variant="outline"
             disabled={disabled}
             aria-invalid={invalid || undefined}
-            className={`w-full justify-start gap-2 font-normal text-muted-foreground ${className ?? ""}`}
+            className={`w-full min-w-0 flex-1 justify-start gap-2 font-normal text-muted-foreground ${className ?? ""}`}
             {...props}
           />
         }

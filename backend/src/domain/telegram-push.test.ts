@@ -199,4 +199,32 @@ describe("Telegram push channel", () => {
 			"disabled in this environment",
 		);
 	});
+
+	test("each recipient's push wrapper is in their chosen language", async () => {
+		const sent: Array<{ chatId: string; text: string }> = [];
+		setTelegramSender(async (chatId, text) => {
+			sent.push({ chatId, text });
+		});
+		await pushEnabled(true);
+		await link("chat-en", "user-en");
+		await link("chat-vi", "user-vi");
+		// One recipient picked Vietnamese through /language; the other never
+		// did, so its wrapper stays English.
+		const { setStoredLanguage } = await import("../telegram/language/prefs");
+		await setStoredLanguage(db, "tg-chat-vi", "vi");
+
+		const { status } = await dispatchNotification(outboundCtx, {
+			template: "TASK_APPROVED",
+			payload: { taskCode: "T-9001" },
+		});
+		expect(status).toBe("SENT");
+
+		const english = sent.find((entry) => entry.chatId === "chat-en");
+		const vietnamese = sent.find((entry) => entry.chatId === "chat-vi");
+		expect(english?.text.startsWith("🔔 MES notification\n")).toBe(true);
+		expect(vietnamese?.text.startsWith("🔔 Thông báo từ MES\n")).toBe(true);
+		// The notification content itself is untouched in both.
+		expect(english?.text).toContain("T-9001");
+		expect(vietnamese?.text).toContain("T-9001");
+	});
 });

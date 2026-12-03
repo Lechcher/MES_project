@@ -62,6 +62,7 @@ import {
 	selectedMonthsCondition,
 	validateMonthSelection,
 } from "../domain/kpi";
+import { violationTicketById } from "../domain/violations";
 import {
 	authorize,
 	type DataScope,
@@ -1448,6 +1449,12 @@ export async function printKpiReport(
 		);
 		report.field("Unapproved leave", String(summary.unapprovedLeaveCount));
 		report.field("Late / early occurrences", String(summary.lateEarlyCount));
+		if (summary.bonusForfeited) {
+			report.field(
+				"Salary bonus",
+				"Forfeited - a confirmed violation ticket falls in this period",
+			);
+		}
 	}
 
 	report.spacer(6);
@@ -1480,6 +1487,73 @@ export async function printKpiReport(
 	const bytes = await report.finish();
 	return persistArtifact(ctx, {
 		baseName: periodBaseName("kpi-report", months),
+		format: "PDF",
+		data: bytes,
+	});
+}
+
+/**
+ * The penalty document a violation ticket prints.
+ *
+ * An A4 notice in English, headed by the state's full name and its national
+ * motto and dated at the moment the ticket was created — the same moment the
+ * KPI deduction is priced against. The province/city, the reason, the
+ * consequences and the commitment are left blank: the penalized employee
+ * writes them on the paper, and the image of the completed document is what
+ * the request carries. The signature lines are printed for both parties.
+ */
+export async function printViolationTicket(
+	ctx: ViewerContext,
+	args: { id: string },
+): Promise<ExportArtifactRow> {
+	const ticket = await violationTicketById(ctx, args.id);
+
+	const report = await createPdf(A4_PORTRAIT);
+	report.heading("SOCIALIST REPUBLIC OF VIETNAM");
+	report.muted("Independence - Freedom - Happiness");
+	report.spacer(8);
+
+	report.subheading("VIOLATION PENALTY NOTICE");
+	report.muted(
+		`No. ${ticket.code} · Dated ${formatDateTime(ticket.createdAt)}`,
+	);
+	report.spacer(6);
+
+	report.subheading("Penalized employee");
+	report.field("Name", ticket.userName);
+	report.field("Employee code", ticket.userCode);
+	if (ticket.departmentName) {
+		report.field("Department", ticket.departmentName);
+	}
+	report.spacer(6);
+
+	report.subheading("Issuer of the penalty");
+	report.field("Name", ticket.issuedByName);
+	report.field("Employee code", ticket.issuedByCode);
+	report.spacer(10);
+
+	// Written on the paper by the penalized employee.
+	report.subheading("Violation");
+	report.line("Province / city: ______________________________");
+	report.spacer(4);
+	report.muted("Reason:");
+	report.spacer(14);
+	report.muted("Consequences caused:");
+	report.spacer(14);
+	report.muted("Commitment not to repeat:");
+	report.spacer(14);
+	report.spacer(10);
+
+	report.subheading("Signatures");
+	report.line(`Penalized employee — name: ${ticket.userName}`);
+	report.muted("Signature: ______________________________");
+	report.spacer(4);
+	report.line(`Issuer — name: ${ticket.issuedByName}`);
+	report.muted("Signature: ______________________________");
+
+	const bytes = await report.finish();
+	return persistArtifact(ctx, {
+		baseName: `violation-ticket-${ticket.code}`,
 		format: "PDF",
 		data: bytes,
 	});

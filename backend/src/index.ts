@@ -68,7 +68,7 @@ import {
 } from "./logging";
 import { createCredentialScrubber } from "./mail";
 import { type AttachmentStore, createS3Store } from "./storage/s3";
-import { startTelegramBot } from "./telegram/bot";
+import { startTelegramBots } from "./telegram/bot";
 
 export interface ServiceDependencies {
 	db: DatabaseHandle;
@@ -284,6 +284,7 @@ export function createService(deps: ServiceDependencies) {
 
 					const form = (body ?? {}) as {
 						taskId?: unknown;
+						violationTicketId?: unknown;
 						files?: unknown;
 					};
 					const outcome = await sentrySpan("files.upload", async () => {
@@ -294,10 +295,12 @@ export function createService(deps: ServiceDependencies) {
 					return JSON.stringify(outcome.body);
 				},
 				{
-					// A typed multipart body so Elysia parses the form: many files in
-					// one request beside the ticket they belong to.
+					// A typed multipart body so Elysia parses the form: many files
+					// in one request beside the record they belong to — a job
+					// ticket's attachments or a violation ticket's signed document.
 					body: t.Object({
-						taskId: t.String(),
+						taskId: t.Optional(t.String()),
+						violationTicketId: t.Optional(t.String()),
 						files: t.Files(),
 					}),
 				},
@@ -561,14 +564,16 @@ if (import.meta.main) {
 		port: deps.config.port,
 		idleTimeout: SERVER_IDLE_TIMEOUT_SECONDS,
 	});
-	// Inert unless enabled (environment or website) with a resolvable token:
-	// the API serves identically either way, and a polling failure is logged
-	// here instead of taking the service down.
-	const bot = await startTelegramBot(deps);
+	// Each bot is inert unless enabled (environment or website) with a
+	// resolvable token: the API serves identically either way, and one bot's
+	// polling failure is logged instead of taking the service or the other
+	// bot down.
+	const bots = await startTelegramBots(deps);
 	process.once("beforeExit", () => {
 		// Drain the pool before the process exits so the container stops
 		// cleanly and the database releases the connections immediately.
 		void closeDatabase(deps.db);
-		if (bot) void bot.stop();
+		if (bots.menu) void bots.menu.stop();
+		if (bots.ai) void bots.ai.stop();
 	});
 }

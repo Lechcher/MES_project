@@ -11,56 +11,80 @@ import type { Composer } from "grammy";
 import { verifyCredentials } from "../../auth";
 import type { AppConfig } from "../../config";
 import type { DatabaseHandle } from "../../db";
+import { createContext } from "../../graphql/context";
 import type { BotContext } from "../bot-context";
-import { escapeHtml, renderHelp, renderLoginPrompt } from "../render";
+import { BOT_USER_AGENT } from "../guard";
+import { t } from "../language";
+import type { BotLanguage } from "../language";
+import { renderHelp, renderLoginPrompt } from "../render";
 import {
 	consumeLinkCode,
 	resolveLinkedViewer,
-	revokeLink,
 	upsertLink,
 } from "../settings";
+import { showDashboard } from "./dashboard";
+import { signOut } from "./logout";
 
 export interface LoginCommandDependencies {
 	db: DatabaseHandle;
 	config: AppConfig;
 }
 
+/**
+ * What a signed-in chat sees on `/start` and `/help`.
+ *
+ * Injected per bot: the menu bot answers with its inline-keyboard menu, the
+ * AI chat bot with its question usage. The pre-login surface is otherwise one
+ * definition shared by both bots.
+ */
+export interface LoginSurfaceOptions {
+	signedInMenu?: (ctx: BotContext) => Promise<void>;
+}
+
 /** The generic credential failure — identical for unknown or wrong. */
-const INVALID_CREDENTIALS =
-	"❌ Sign-in failed. Check your email/user code and password, and try again.";
+function invalidCredentials(lang: BotLanguage): string {
+	return t(lang, "login.invalidCredentials");
+}
 
 export function registerLoginCommands(
 	composer: Composer<BotContext>,
-	{ db }: LoginCommandDependencies,
+	{ db, config }: LoginCommandDependencies,
+	options: LoginSurfaceOptions = {},
 ): void {
+	/** The signed-in reply, defaulting to the plain text menu. */
+	const signedInMenu =
+		options.signedInMenu ??
+		(async (ctx: BotContext) => {
+			const linked = await resolveLinkedViewer(db, String(ctx.from?.id ?? ""));
+			if (!linked) return;
+			await ctx.reply(renderHelp(ctx.lang, linked.viewer.roleCodes), {
+				parse_mode: "HTML",
+			});
+		});
+
 	composer.command("start", async (ctx) => {
 		const linked = await resolveLinkedViewer(db, String(ctx.from?.id ?? ""));
 		if (linked) {
-			await ctx.reply(
-				`👋 Welcome back, ${escapeHtml(linked.viewer.fullName)}. Send /help to see what you can do.`,
-				{ parse_mode: "HTML" },
-			);
+			await signedInMenu(ctx);
 			return;
 		}
-		await ctx.reply(renderLoginPrompt(), { parse_mode: "HTML" });
+		await ctx.reply(renderLoginPrompt(ctx.lang), { parse_mode: "HTML" });
 	});
 
 	composer.command("help", async (ctx) => {
 		const linked = await resolveLinkedViewer(db, String(ctx.from?.id ?? ""));
 		if (linked) {
-			await ctx.reply(renderHelp(linked.viewer.roleCodes), {
-				parse_mode: "HTML",
-			});
+			await signedInMenu(ctx);
 			return;
 		}
-		await ctx.reply(renderLoginPrompt(), { parse_mode: "HTML" });
+		await ctx.reply(renderLoginPrompt(ctx.lang), { parse_mode: "HTML" });
 	});
 
 	composer.command("link", async (ctx) => {
 		const code = (ctx.match ?? "").toString().trim().toUpperCase();
 		if (code === "") {
 			await ctx.reply(
-				"Usage: <code>/link LINK-XXXX</code> — generate the code in Settings → Telegram on the website.",
+t(ctx.lang, "link.usage"),
 				{ parse_mode: "HTML" },
 			);
 			return;
@@ -78,30 +102,49 @@ export function registerLoginCommands(
 
 		if (!consumed) {
 			await ctx.reply(
-				"❌ That link code is invalid, expired, or already used. Generate a new one in Settings → Telegram.",
+t(ctx.lang, "link.invalid"),
 			);
 			return;
 		}
 
 		const { loadViewer } = await import("../../auth");
 		const viewer = await loadViewer(db, consumed.userId);
-		await ctx.reply(
-			viewer
-				? `✅ Linked. Welcome, ${escapeHtml(viewer.fullName)}! Send /help to see what you can do.`
-				: "✅ Linked, but this account is no longer active. Contact an administrator.",
-			{ parse_mode: "HTML" },
-		);
+		if (!viewer) {
+			await ctx.reply(
+t(ctx.lang, "link.inactive"),
+				{ parse_mode: "HTML" },
+			);
+			return;
+		}
+		// The link confirmation is the dashboard: identity, the commands the
+		// viewer's roles unlock, and their own counts — the same summary
+		// `/dashboard` re-renders, built before the guard's context exists.
+		await showDashboard({
+			reply: (text, options) => ctx.reply(text, options),
+			viewer,
+			lang: ctx.lang,
+			viewerCtx: createContext({
+				db,
+				config,
+				request: { ipAddress: null, userAgent: BOT_USER_AGENT },
+				viewer,
+			}),
+		});
 	});
 
-	composer.on("message:text", async (ctx) => {
+	// Every other message must continue down the chain: this handler is
+	// registered before the guard and the command surface, so returning
+	// without `next()` would silently drop every text message that is not
+	// `/login` — no reply, no login prompt, no command.
+	composer.on("message:text", async (ctx, next) => {
 		const text = ctx.message?.text ?? "";
-		if (!text.startsWith("/login")) return;
+		if (!text.startsWith("/login")) return next();
 		if (
 			String(ctx.from?.id ?? "") &&
 			(await resolveLinkedViewer(db, String(ctx.from.id)))
 		) {
 			await ctx.reply(
-				"You are already signed in. Use /logout to switch accounts.",
+t(ctx.lang, "login.alreadySignedIn"),
 			);
 			return;
 		}
@@ -110,7 +153,7 @@ export function registerLoginCommands(
 		const [identifier, password] = parts;
 		if (!identifier || !password) {
 			await ctx.reply(
-				"Usage: <code>/login email@mes.local your-password</code> (the link code is preferred).",
+t(ctx.lang, "login.usage"),
 				{ parse_mode: "HTML" },
 			);
 			return;
@@ -127,7 +170,7 @@ export function registerLoginCommands(
 
 		const viewer = await verifyCredentials(db, identifier, password);
 		if (!viewer) {
-			await ctx.reply(INVALID_CREDENTIALS);
+await ctx.reply(invalidCredentials(ctx.lang));
 			return;
 		}
 
@@ -137,22 +180,21 @@ export function registerLoginCommands(
 			telegramChatId: String(ctx.chat?.id ?? ""),
 			telegramUsername: ctx.from?.username ?? null,
 		});
-		await ctx.reply(
-			`✅ Signed in as ${escapeHtml(viewer.fullName)}. Send /help to see what you can do.`,
-			{ parse_mode: "HTML" },
-		);
+		// The sign-in confirmation is the dashboard, exactly as after `/link`.
+		await showDashboard({
+			reply: (text, options) => ctx.reply(text, options),
+			viewer,
+			lang: ctx.lang,
+			viewerCtx: createContext({
+				db,
+				config,
+				request: { ipAddress: null, userAgent: BOT_USER_AGENT },
+				viewer,
+			}),
+		});
 	});
 
 	composer.command("logout", async (ctx) => {
-		const resolved = await resolveLinkedViewer(db, String(ctx.from?.id ?? ""));
-		if (!resolved) {
-			await ctx.reply("You are not signed in on this bot.");
-			return;
-		}
-		await revokeLink(db, resolved.linkId);
-		await ctx.reply(
-			`👋 Signed out ${escapeHtml(resolved.viewer.fullName)} (${escapeHtml(resolved.viewer.userCode)}). This chat can no longer reach the system — reconnect any time with /link.`,
-			{ parse_mode: "HTML" },
-		);
+		await signOut(ctx, db);
 	});
 }

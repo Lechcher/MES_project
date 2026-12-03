@@ -186,6 +186,59 @@ export function auditScopeFor(role: RoleCode | null): AuditScope {
   };
 }
 
+/* ─────────────────────── Violation tickets ──────────────────────── */
+
+/** Roles that may file a violation ticket. */
+const VIOLATION_FILING_ROLES: RoleCode[] = [
+  "DEPT_HEAD",
+  "HR_MANAGER",
+  "SUPER_ADMIN",
+];
+
+/** Privilege order between the three filing roles. */
+const VIOLATION_ROLE_RANK: Partial<Record<RoleCode, number>> = {
+  DEPT_HEAD: 1,
+  HR_MANAGER: 2,
+  SUPER_ADMIN: 3,
+};
+
+/** Whether the role may file a violation ticket. */
+export function canFileViolation(role: RoleCode | null): boolean {
+  return has(VIOLATION_FILING_ROLES, role);
+}
+
+/** Whether the role may decide one at all (only the two higher roles). */
+export function canReviewViolation(role: RoleCode | null): boolean {
+  return role === "HR_MANAGER" || role === "SUPER_ADMIN";
+}
+
+/**
+ * Whether `reviewer` may decide a ticket filed by `issuer`.
+ *
+ * The order is `SUPER_ADMIN` > `HR_MANAGER` > `DEPT_HEAD` and only a strictly
+ * higher role decides, so a `DEPT_HEAD`'s ticket is decided by either higher
+ * role and an `HR_MANAGER`'s only by `SUPER_ADMIN` — and nobody decides their
+ * own ticket.
+ */
+export function canDecideViolation(
+  reviewer: RoleCode | null,
+  issuer: RoleCode | null,
+): boolean {
+  if (!reviewer || !issuer) return false;
+  if (!canReviewViolation(reviewer)) return false;
+  const reviewerRank = VIOLATION_ROLE_RANK[reviewer] ?? 0;
+  const issuerRank = VIOLATION_ROLE_RANK[issuer] ?? 0;
+  return reviewerRank > issuerRank;
+}
+
+/** The highest violation rank a set of role codes carries. */
+export function violationRankOf(roleCodes: readonly RoleCode[]): number {
+  return roleCodes.reduce(
+    (best, code) => Math.max(best, VIOLATION_ROLE_RANK[code] ?? 0),
+    0,
+  );
+}
+
 /* ──────────────────────────── Settings ──────────────────────────── */
 
 export type SettingsMenu =

@@ -35,7 +35,7 @@ import { count, eq } from "drizzle-orm";
 import type { PgTable } from "drizzle-orm/pg-core";
 import { type Auth, createAuth } from "../auth";
 import { type AppConfig, loadConfig } from "../config";
-import { recomputeMonthlySummary } from "../domain/kpi";
+import { KPI_VIOLATION_TICKET, recomputeMonthlySummary } from "../domain/kpi";
 import { createContext, type Viewer } from "../graphql/context";
 import type { KpiRuleCode } from "./enums";
 import { createDatabase, type DatabaseHandle } from "./index";
@@ -65,6 +65,7 @@ import {
 	ticketStates,
 	user,
 	userRoles,
+	violationTickets,
 } from "./schema";
 
 /* ------------------------------------------------------------------ */
@@ -411,6 +412,16 @@ const PERMISSION_SEED = [
 		description: "Print / export KPI and audit reports.",
 	},
 	{
+		code: "performance.violation.create",
+		moduleCode: "performance",
+		description: "File a violation ticket against an employee.",
+	},
+	{
+		code: "performance.violation.approve",
+		moduleCode: "performance",
+		description: "Confirm or reject a violation ticket.",
+	},
+	{
 		code: "settings.users.manage",
 		moduleCode: "settings",
 		description: "Manage accounts (create/edit/reset/lock).",
@@ -501,6 +512,7 @@ const DEPT_HEAD_PERMISSIONS = [
 	"performance.kpi.view_personal",
 	"performance.audit.level3_view",
 	"performance.print_export",
+	"performance.violation.create",
 ] as const;
 
 const EMPLOYEE_PERMISSIONS = [
@@ -521,7 +533,10 @@ function permissionsForRole(roleCode: string): string[] {
 			return PERMISSION_SEED.map((permission) => permission.code);
 		case "TECH_LEAD":
 			return PERMISSION_SEED.filter(
-				(permission) => permission.code !== "settings.users.manage",
+				(permission) =>
+					permission.code !== "settings.users.manage" &&
+					permission.code !== "performance.violation.create" &&
+					permission.code !== "performance.violation.approve",
 			).map((permission) => permission.code);
 		case "HR_MANAGER":
 			return PERMISSION_SEED.filter(
@@ -596,6 +611,13 @@ const KPI_RULE_SEED = [
 		points: -10,
 		description: "-10 per late/early instance or unapproved leave (UAL/USL).",
 		sortOrder: 8,
+	},
+	{
+		code: "KPI_VIOLATION_TICKET",
+		event: "violation_ticket",
+		points: -10,
+		description: "-10 per confirmed violation ticket against the employee.",
+		sortOrder: 9,
 	},
 ] as const;
 
@@ -3643,6 +3665,115 @@ export async function seedDatabase(
 		.values(expandedKpiEventRows)
 		.onConflictDoNothing();
 
+	/* ---- Violation tickets ---------------------------------------- */
+
+	/**
+	 * One violation ticket per filing role, in the states the lifecycle walks:
+	 * a `DEPT_HEAD` draft still awaiting its signed document (against an
+	 * employee of their own department), an `HR_MANAGER` request awaiting
+	 * `SUPER_ADMIN` with its signed document attached, and a `SUPER_ADMIN`
+	 * ticket confirmed at submission. The confirmed one also carries its KPI
+	 * event, so the recompute below prices the deduction and forfeits that
+	 * month's bonus.
+	 */
+	const violationCodePrefix = `V${now.getFullYear()}${String(
+		now.getMonth() + 1,
+	).padStart(2, "0")}`;
+
+	const VIOLATION_SEED: ReadonlyArray<{
+		code: string;
+		userKey: string;
+		issuerKey: string;
+		state: "DRAFT" | "REQ" | "APP" | "REJ" | "CAN";
+		offset: number;
+	}> = [
+		{
+			code: `${violationCodePrefix}-0001`,
+			userKey: "employee",
+			issuerKey: "head",
+			state: "DRAFT",
+			offset: -3,
+		},
+		{
+			code: `${violationCodePrefix}-0002`,
+			userKey: "staff-4",
+			issuerKey: "hr",
+			state: "REQ",
+			offset: -2,
+		},
+		{
+			code: `${violationCodePrefix}-0003`,
+			userKey: "staff-6",
+			issuerKey: "super-admin",
+			state: "APP",
+			offset: -1,
+		},
+	];
+
+	const violationRows = VIOLATION_SEED.map((spec) => {
+		const issuedAt = at(now, spec.offset, 9, 0);
+		const confirmed = spec.state === "APP";
+		return {
+			id: `violation-${spec.code.toLowerCase()}`,
+			code: spec.code,
+			userId: accountId(spec.userKey),
+			departmentId: departmentIdByKey.get(spec.userKey) ?? null,
+			issuedBy: accountId(spec.issuerKey),
+			state: spec.state,
+			confirmedBy: confirmed ? accountId(spec.issuerKey) : null,
+			confirmedAt: confirmed ? at(now, spec.offset, 12, 0) : null,
+			rejectedBy: null,
+			rejectedAt: null,
+			decisionReason: null,
+			createdAt: issuedAt,
+			updatedAt: issuedAt,
+		};
+	});
+
+	await db.insert(violationTickets).values(violationRows).onConflictDoNothing();
+
+	// The signed penalty document each submitted ticket carries. A request may
+	// not be sent without one, so the submitted tickets have theirs and the
+	// draft deliberately does not.
+	await db
+		.insert(attachmentsTable)
+		.values(
+			VIOLATION_SEED.filter((spec) => spec.state !== "DRAFT").map((spec) => ({
+				id: `attachment-${spec.code.toLowerCase()}`,
+				ownerType: "VIOLATION_TICKET",
+				ownerId: `violation-${spec.code.toLowerCase()}`,
+				url: `violations/${spec.code.toLowerCase()}/penalty-document.jpg`,
+				fileName: "penalty-document.jpg",
+				mimeType: "image/jpeg",
+				sizeBytes: 1024,
+				uploadedBy: accountId(spec.issuerKey),
+			})),
+		)
+		.onConflictDoNothing();
+
+	// The confirmed ticket's KPI event is the source row the summary engine
+	// prices; the pending tickets record none until they are confirmed.
+	const confirmedViolation = VIOLATION_SEED.find(
+		(spec) => spec.state === "APP",
+	);
+	if (confirmedViolation) {
+		const violationPeriod = periodOf(dayKey(now, confirmedViolation.offset));
+		await db
+			.insert(kpiScoreEvents)
+			.values({
+				id: `kpi-x-${confirmedViolation.userKey}-KPI_VIOLATION_TICKET-${confirmedViolation.offset}`,
+				userId: accountId(confirmedViolation.userKey),
+				taskId: null,
+				ruleCode: KPI_VIOLATION_TICKET,
+				points: rulePointsByCode.get(KPI_VIOLATION_TICKET) ?? -10,
+				periodYear: violationPeriod.year,
+				periodMonth: violationPeriod.month,
+				occurredAt: at(now, confirmedViolation.offset, 12, 0),
+				note: `Violation ticket ${confirmedViolation.code} confirmed at submission.`,
+			})
+			.onConflictDoNothing();
+	}
+
 	/* ---- Derived monthly KPI summaries ---------------------------- */
 
 	// The monthly summary is a derived snapshot, so the seed rebuilds it with
@@ -4057,6 +4188,7 @@ export async function seedDatabase(
 		overtimeRecords: await countRows(db, overtimeRecords),
 		kpiScoreEvents: await countRows(db, kpiScoreEvents),
 		kpiMonthlySummaries: await countRows(db, kpiMonthlySummaries),
+		violationTickets: await countRows(db, violationTickets),
 		systemAuditLogs: await countRows(db, systemAuditLogs),
 		attachments: await countRows(db, attachmentsTable),
 	};

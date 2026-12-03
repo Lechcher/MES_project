@@ -33,47 +33,57 @@ export function registerProfileCommands(
 	{ db }: ProfileCommandDependencies,
 ): void {
 	composer.command("profile", async (ctx) => {
-		const viewerCtx = ctx.viewerContext;
-		const viewer = ctx.viewer;
-		if (!viewerCtx || !viewer) return;
-
-		let department: string | null = null;
-		try {
-			const rows = await listDepartments(viewerCtx, {
-				departmentId: viewer.departmentId,
-			});
-			department = rows[0]?.name ?? null;
-		} catch {
-			// An unreadable department renders as a dash; the rest still shows.
-		}
-
-		const telegramUserId = String(ctx.from?.id ?? "");
-		const [link] = telegramUserId
-			? await db
-					.select()
-					.from(telegramLinks)
-					.where(
-						and(
-							eq(telegramLinks.userId, viewer.id),
-							eq(telegramLinks.isActive, true),
-						),
-					)
-					.orderBy(desc(telegramLinks.updatedAt))
-					.limit(1)
-			: [];
-
-		await ctx.reply(
-			renderProfile({
-				fullName: viewer.fullName,
-				userCode: viewer.userCode,
-				email: viewer.email,
-				department,
-				roleCodes: viewer.roleCodes,
-				linkedSince: stamp(link?.createdAt),
-				lastSeen: stamp(link?.lastSeenAt),
-				telegramUsername: link?.telegramUsername ?? null,
-			}),
-			{ parse_mode: "HTML" },
-		);
+		await replyProfile(ctx, db);
 	});
+}
+
+/**
+ * The profile reply, shared by the slash command and the menu callback.
+ */
+export async function replyProfile(
+	ctx: BotContext,
+	db: DatabaseHandle,
+): Promise<void> {
+	const viewerCtx = ctx.viewerContext;
+	const viewer = ctx.viewer;
+	if (!viewerCtx || !viewer) return;
+
+	let department: string | null = null;
+	try {
+		const rows = await listDepartments(viewerCtx, {
+			departmentId: viewer.departmentId,
+		});
+		department = rows[0]?.name ?? null;
+	} catch {
+		// An unreadable department renders as a dash; the rest still shows.
+	}
+
+	const telegramUserId = String(ctx.from?.id ?? "");
+	const [link] = telegramUserId
+		? await db
+				.select()
+				.from(telegramLinks)
+				.where(
+					and(
+						eq(telegramLinks.userId, viewer.id),
+						eq(telegramLinks.isActive, true),
+					),
+				)
+				.orderBy(desc(telegramLinks.updatedAt))
+				.limit(1)
+		: [];
+
+	await ctx.reply(
+		renderProfile(ctx.lang, {
+			fullName: viewer.fullName,
+			userCode: viewer.userCode,
+			email: viewer.email,
+			department,
+			roleCodes: viewer.roleCodes,
+			linkedSince: stamp(link?.createdAt),
+			lastSeen: stamp(link?.lastSeenAt),
+			telegramUsername: link?.telegramUsername ?? null,
+		}),
+		{ parse_mode: "HTML" },
+	);
 }

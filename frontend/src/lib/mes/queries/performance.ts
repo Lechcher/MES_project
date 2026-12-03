@@ -36,6 +36,7 @@ export const PERSONAL_KPI_DASHBOARD_QUERY = /* GraphQL */ `
         unapprovedLeaveCount
         lateEarlyCount
         totalKpiScore
+        bonusForfeited
       }
       leaveBalances {
         leaveCode
@@ -246,6 +247,96 @@ export const PRINT_KPI_REPORT_MUTATION = /* GraphQL */ `
 export const EXPORT_AUDIT_WORKBOOK_MUTATION = /* GraphQL */ `
   mutation ExportAuditWorkbook($filter: KpiAuditFilter!) {
     exportAuditWorkbook(filter: $filter) {
+      ${EXPORT_RESULT_FIELDS}
+    }
+  }
+`;
+
+/* ────────────────────── Violation tickets ─────────────────────── */
+
+export const VIOLATION_TICKETS_QUERY = /* GraphQL */ `
+  query ViolationTickets($filter: ViolationTicketFilter) {
+    violationTickets(filter: $filter) {
+      id
+      code
+      state
+      decisionReason
+      user {
+        id
+        userCode
+        fullName
+      }
+      department {
+        ${DEPARTMENT_BRIEF}
+      }
+      issuedBy {
+        ${USER_BRIEF_WITH_ROLES}
+      }
+      confirmedBy {
+        id
+        userCode
+        fullName
+      }
+      confirmedAt
+      rejectedBy {
+        id
+        fullName
+      }
+      rejectedAt
+      attachments {
+        id
+        url
+        fileName
+        mimeType
+        sizeBytes
+        createdAt
+      }
+      createdAt
+      updatedAt
+    }
+  }
+`;
+
+export const CREATE_VIOLATION_TICKET_MUTATION = /* GraphQL */ `
+  mutation CreateViolationTicket($input: CreateViolationTicketInput!) {
+    createViolationTicket(input: $input) {
+      id
+      code
+      state
+    }
+  }
+`;
+
+export const SUBMIT_VIOLATION_TICKET_MUTATION = /* GraphQL */ `
+  mutation SubmitViolationTicket($id: ID!) {
+    submitViolationTicket(id: $id) {
+      id
+      state
+    }
+  }
+`;
+
+export const CONFIRM_VIOLATION_TICKET_MUTATION = /* GraphQL */ `
+  mutation ConfirmViolationTicket($id: ID!) {
+    confirmViolationTicket(id: $id) {
+      id
+      state
+    }
+  }
+`;
+
+export const REJECT_VIOLATION_TICKET_MUTATION = /* GraphQL */ `
+  mutation RejectViolationTicket($id: ID!, $reason: String!) {
+    rejectViolationTicket(id: $id, reason: $reason) {
+      id
+      state
+    }
+  }
+`;
+
+export const PRINT_VIOLATION_TICKET_MUTATION = /* GraphQL */ `
+  mutation PrintViolationTicket($id: ID!) {
+    printViolationTicket(id: $id) {
       ${EXPORT_RESULT_FIELDS}
     }
   }

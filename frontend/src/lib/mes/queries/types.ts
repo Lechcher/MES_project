@@ -489,6 +489,37 @@ export interface KpiPeriodSummary {
   unapprovedLeaveCount: number;
   lateEarlyCount: number;
   totalKpiScore: number;
+  /** True when a selected month carried a confirmed violation ticket. */
+  bonusForfeited: boolean;
+}
+
+/** One violation ticket as the Performance app reads it. */
+export interface ViolationTicket {
+  id: string;
+  code: string;
+  /** `DRAFT`, `REQ`, `APP`, `REJ` or `CAN`. */
+  state: string;
+  decisionReason: string | null;
+  user: UserRef;
+  department: DepartmentRef | null;
+  issuedBy: UserRef;
+  confirmedBy: UserRef | null;
+  confirmedAt: string | null;
+  rejectedBy: UserRef | null;
+  rejectedAt: string | null;
+  attachments: ViolationTicketAttachment[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** The image of the completed penalty document a ticket carries. */
+export interface ViolationTicketAttachment {
+  id: string;
+  url: string;
+  fileName: string | null;
+  mimeType: string | null;
+  sizeBytes: number | null;
+  createdAt: string;
 }
 
 export interface PersonalKpiDashboard {
@@ -575,6 +606,10 @@ export interface TelegramBotSettings {
   aiApiKeySet: boolean;
   aiDefaultModel: string | null;
   pushAlertsEnabled: boolean;
+  /** The AI chat bot's own token (masked) and its enable switch. */
+  aiBotToken: string | null;
+  aiBotTokenSet: boolean;
+  aiBotEnabled: boolean;
 }
 
 /** One linked Telegram identity (the bot session). */

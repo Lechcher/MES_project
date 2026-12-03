@@ -144,6 +144,7 @@ export const KPI_RULE_CODES = [
 	"KPI_RETURNED_TICKET",
 	"KPI_EXTENSION_REQUEST",
 	"KPI_UNAPPROVED_LEAVE",
+	"KPI_VIOLATION_TICKET",
 ] as const;
 export type KpiRuleCode = (typeof KPI_RULE_CODES)[number];
 

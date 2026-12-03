@@ -7,6 +7,7 @@ import { SectionHeader } from "@/components/shared/pagination-bar";
 import {
   EmptyState,
   ErrorState,
+  InlineAlert,
   LoadingState,
 } from "@/components/shared/query-states";
 import {
@@ -253,6 +254,9 @@ export function PersonalDashboard({
                 title={t("summaryTitle")}
                 description={t("summaryDesc", { period: periodLabel })}
               />
+              {dash.summary.bonusForfeited ? (
+                <InlineAlert tone="info">{t("bonusForfeitedDesc")}</InlineAlert>
+              ) : null}
               <Table>
                 <TableHeader>
                   <TableRow>

@@ -116,6 +116,11 @@ export const MUTATION_AREAS: Record<string, ChangeArea | null> = {
 	exportAttendance: "leave",
 	printKpiReport: "performance",
 	exportAuditWorkbook: "performance",
+	createViolationTicket: "performance",
+	submitViolationTicket: "performance",
+	confirmViolationTicket: "performance",
+	rejectViolationTicket: "performance",
+	printViolationTicket: "performance",
 };
 
 /** The root field names an operation selects, following fragment spreads. */

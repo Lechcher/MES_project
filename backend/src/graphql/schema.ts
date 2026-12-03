@@ -737,6 +737,32 @@ export const typeDefs = /* GraphQL */ `
     sortOrder: Int!
   }
 
+  type ViolationTicket {
+    id: ID!
+    code: String!
+    state: String!
+    decisionReason: String
+    user: User!
+    department: Department
+    issuedBy: User!
+    confirmedBy: User
+    confirmedAt: DateTime
+    rejectedBy: User
+    rejectedAt: DateTime
+    attachments: [Attachment!]!
+    createdAt: DateTime!
+    updatedAt: DateTime!
+  }
+
+  input CreateViolationTicketInput {
+    userId: ID!
+  }
+
+  input ViolationTicketFilter {
+    state: String
+    userId: ID
+  }
+
   type KpiScoreEvent {
     id: ID!
     user: User!
@@ -765,6 +791,7 @@ export const typeDefs = /* GraphQL */ `
     unapprovedLeaveCount: Int!
     lateEarlyCount: Int!
     totalKpiScore: Int!
+    bonusForfeited: Boolean!
     createdAt: DateTime!
     updatedAt: DateTime!
   }
@@ -793,6 +820,7 @@ export const typeDefs = /* GraphQL */ `
     unapprovedLeaveCount: Int!
     lateEarlyCount: Int!
     totalKpiScore: Int!
+    bonusForfeited: Boolean!
   }
 
   type PersonalKpiDashboard {
@@ -938,6 +966,10 @@ export const typeDefs = /* GraphQL */ `
     aiApiKeySet: Boolean!
     aiDefaultModel: String
     pushAlertsEnabled: Boolean!
+    # The AI chat bot's own token and switch (split-telegram-bot-ai-and-menu).
+    aiBotToken: String
+    aiBotTokenSet: Boolean!
+    aiBotEnabled: Boolean!
   }
 
   input SaveTelegramBotSettingsInput {
@@ -949,6 +981,9 @@ export const typeDefs = /* GraphQL */ `
     clearAiApiKey: Boolean
     aiDefaultModel: String
     pushAlertsEnabled: Boolean
+    aiBotToken: String
+    clearAiBotToken: Boolean
+    aiBotEnabled: Boolean
   }
 
   type TelegramLinkCode {
@@ -1448,6 +1483,8 @@ export const typeDefs = /* GraphQL */ `
       offset: Int = 0
       limit: Int = 20
     ): KpiAuditLevel3Connection!
+    violationTickets(filter: ViolationTicketFilter): [ViolationTicket!]!
+    violationTicket(id: ID!): ViolationTicket
 
     # Settings & IAM
     users(filter: UserFilter, offset: Int = 0, limit: Int = 20): UserConnection!
@@ -1537,6 +1574,12 @@ export const typeDefs = /* GraphQL */ `
     assignPenaltyLeave(input: AssignPenaltyLeaveInput!): AttendanceRecord!
     recordOvertime(input: RecordOvertimeInput!): OvertimeRecord!
     reviewOvertime(input: ReviewOvertimeInput!): OvertimeRecord!
+
+    # Performance & Audit
+    createViolationTicket(input: CreateViolationTicketInput!): ViolationTicket!
+    submitViolationTicket(id: ID!): ViolationTicket!
+    confirmViolationTicket(id: ID!): ViolationTicket!
+    rejectViolationTicket(id: ID!, reason: String!): ViolationTicket!
     updateTask(input: UpdateTaskInput!): Task!
     deleteTask(taskId: ID!): Boolean!
     duplicateTask(input: DuplicateTaskInput!): Task!
@@ -1596,6 +1639,7 @@ export const typeDefs = /* GraphQL */ `
     exportTasks(filter: TaskFilter, format: ExportFormat = XLSX): ExportResult!
     printLeaveRequest(leaveRequestId: ID!): ExportResult!
     printAttendanceCalendar(input: MatrixCalendarInput!): ExportResult!
+    printViolationTicket(id: ID!): ExportResult!
     exportAttendance(
       filter: AttendanceFilter
       format: ExportFormat = XLSX

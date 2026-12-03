@@ -1,56 +1,65 @@
 /**
  * Message rendering.
  *
- * Telegram messages are plain text with a small HTML subset. Tables render as
- * `<pre>` blocks so columns line up in a monospace font; long lists are
- * paginated by inline keyboard (the "next page" button is the whole UX). This
- * module holds no state and performs no I/O, so formatting is unit-testable.
+ * Telegram messages are plain text with a small HTML subset. Telegram has no
+ * table primitive, so record lists render as **cards**: one short block per
+ * record, its identifier in bold and its fields on a single line — readable on
+ * a narrow phone screen without depending on monospace alignment the client
+ * may not preserve. This module holds no state and performs no I/O, so
+ * formatting is unit-testable.
+ *
+ * Every user-facing string comes from the language catalogs
+ * (`./language`), keyed by the chat's resolved language: this module formats,
+ * it never words. Values interpolated through `t()` are HTML-escaped there,
+ * and `renderCards` escapes record values itself, so nothing raw enters a
+ * message.
  */
+
+import { t } from "./language";
+import type { BotLanguage } from "./language";
 
 /** Telegram's hard per-message limit. */
 export const TELEGRAM_MESSAGE_LIMIT = 4096;
 
-/** One column never exceeds this width, so a long title cannot wreck the table. */
-const MAX_CELL_WIDTH = 40;
+/** Between a card's fields — a symbol, identical in every language. */
+const FIELD_SEPARATOR = " · ";
 
-/** Pad a cell and clip it so one long value cannot wreck the columns. */
-function cell(value: string, width: number): string {
-	const text = value.length > width ? `${value.slice(0, width - 1)}…` : value;
-	return text.padEnd(width);
+/** One record, ready to render as a card. */
+export interface RecordCard {
+	/** The record's identifier, rendered bold. */
+	readonly primary: string;
+	/** A human title, shown after an em dash when present. */
+	readonly secondary?: string | null;
+	/** The remaining fields, on one line; a null becomes the dash. */
+	readonly fields: readonly (string | null)[];
 }
 
 /**
- * Render rows as a monospace table inside `<pre>`.
+ * Render records as cards: `<b>primary</b> — secondary`, then the fields on
+ * one line, with a blank line between records.
  *
- * `rows` are already-formatted cells. Returns Telegram HTML — callers must
+ * Every value is HTML-escaped here (record values are not catalog strings, so
+ * `t()` does not escape them), and an absent field renders as the shared dash
+ * placeholder rather than an empty gap. Returns Telegram HTML — callers must
  * send it with `parse_mode: "HTML"`.
  */
-export function renderTable(
-	headers: readonly string[],
-	rows: readonly (readonly string[])[],
+export function renderCards(
+	lang: BotLanguage,
+	cards: readonly RecordCard[],
 ): string {
-	if (rows.length === 0) return "<pre>No records.</pre>";
-	const widths = headers.map((_, column) =>
-		Math.min(
-			MAX_CELL_WIDTH,
-			Math.max(
-				headers[column]?.length ?? 0,
-				...rows.map((row) => (row[column] ?? "").length),
-			),
-		),
-	);
-	const head = headers
-		.map((header, column) => cell(header, widths[column]))
-		.join("  ");
-	const divider = widths.map((width) => "─".repeat(width)).join("  ");
-	const body = rows
-		.map((row) =>
-			headers
-				.map((_, column) => cell(row[column] ?? "", widths[column]))
-				.join("  "),
-		)
-		.join("\n");
-	return ["```", head, divider, body, "```"].join("\n");
+	const dash = t(lang, "value.dash");
+	return cards
+		.map((card) => {
+			const head =
+				card.secondary !== null && card.secondary !== undefined
+					? `<b>${escapeHtml(card.primary)}</b> — ${escapeHtml(card.secondary)}`
+					: `<b>${escapeHtml(card.primary)}</b>`;
+			const fields = card.fields
+				.map((field) => escapeHtml(field ?? dash))
+				.join(FIELD_SEPARATOR);
+			return fields === "" ? head : `${head}\n${fields}`;
+		})
+		.join("\n\n");
 }
 
 /** Escape the three HTML-significant characters for Telegram's HTML subset. */
@@ -62,27 +71,33 @@ export function escapeHtml(text: string): string {
 }
 
 /** Clip a reply to Telegram's limit, ending on a visible marker. */
-export function clipToLimit(text: string): string {
+export function clipToLimit(lang: BotLanguage, text: string): string {
 	if (text.length <= TELEGRAM_MESSAGE_LIMIT) return text;
-	return `${text.slice(0, TELEGRAM_MESSAGE_LIMIT - 20)}\n… (truncated)`;
+	return `${text.slice(0, TELEGRAM_MESSAGE_LIMIT - 20)}\n${t(lang, "clip.marker")}`;
 }
 
 /** "Page 2 of 5" style footer for paginated answers. */
-export function pageFooter(page: number, totalPages: number): string {
+export function pageFooter(
+	lang: BotLanguage,
+	page: number,
+	totalPages: number,
+): string {
 	if (totalPages <= 1) return "";
-	return `\n<i>Page ${page} of ${totalPages}</i>`;
+	return t(lang, "page.footer", { page, total: totalPages });
 }
 
 /** The login instructions shown to any unlinked chat. */
-export function renderLoginPrompt(): string {
+export function renderLoginPrompt(lang: BotLanguage): string {
 	return [
-		"🔐 <b>Sign in to use this bot</b>",
+		t(lang, "loginPrompt.title"),
 		"",
-		"1. Open the MES website → <b>Settings → Telegram</b> and generate a link code.",
-		"2. Send it here: <code>/link LINK-XXXX</code>",
+		t(lang, "loginPrompt.step1"),
+		t(lang, "loginPrompt.step2"),
 		"",
-		"Fallback (the code is preferred — never leave a password in chat):",
-		"<code>/login email@mes.local your-password</code>",
+		t(lang, "loginPrompt.clearHint"),
+		"",
+		t(lang, "loginPrompt.fallback"),
+		t(lang, "loginPrompt.fallbackCommand"),
 	].join("\n");
 }
 
@@ -99,37 +114,42 @@ const TICKET_CREATOR_ROLES: readonly string[] = [
  *
  * `/newticket` is the only role-gated entry — every other command is open to
  * any linked viewer — so the same list is exactly what `/help` and the
- * dashboard show, each tailored to the viewer's roles.
+ * dashboard show, each tailored to the viewer's roles. The AI surface
+ * (`/ask`, `/model`) lives on the AI chat bot, not on this menu.
  */
-function commandMenu(roleCodes: readonly string[]): string[] {
+function commandMenu(
+	lang: BotLanguage,
+	roleCodes: readonly string[],
+): string[] {
 	const lines = [
-		"/ask &lt;question&gt; — search the system (read-only AI agent)",
-		"/notifications — your newest notifications",
-		"/lookup — jobs, planning, performance information",
-		"/audit — recent audit entries",
-		"/status — server health",
-		"/model — list or switch the AI model",
-		"/dashboard — who you are and what is waiting on you",
-		"/profile — the account this chat is linked to",
+		t(lang, "cmd.notifications"),
+		t(lang, "cmd.lookup"),
+		t(lang, "cmd.audit"),
+		t(lang, "cmd.status"),
+		t(lang, "cmd.dashboard"),
+		t(lang, "cmd.profile"),
 	];
 	if (TICKET_CREATOR_ROLES.some((role) => roleCodes.includes(role))) {
-		lines.push("/newticket — create a job ticket");
+		lines.push(t(lang, "cmd.newticket"));
 	}
-	lines.push("/logout — end this bot session");
+	lines.push(t(lang, "cmd.clear"));
+	lines.push(t(lang, "cmd.logout"));
 	return lines;
 }
 
 /** The `/help` overview: the signed-in command menu. */
-export function renderHelp(roleCodes: readonly string[]): string {
+export function renderHelp(
+	lang: BotLanguage,
+	roleCodes: readonly string[],
+): string {
 	return [
-		"<b>MES bot</b> — you are signed in.",
+		t(lang, "help.menuTitle"),
 		"",
-		...commandMenu(roleCodes),
+		...commandMenu(lang, roleCodes),
+		"",
+		t(lang, "help.askAi"),
 	].join("\n");
 }
-
-/** The mark standing in for a value the viewer may not see. */
-const EM_DASH = "—";
 
 /** The dashboard's two counts, or null when a read was refused. */
 export interface DashboardCounts {
@@ -155,16 +175,24 @@ export interface DashboardRenderInput {
  * refused, never a number and never an error — then the role-appropriate
  * command menu.
  */
-export function renderDashboard(input: DashboardRenderInput): string {
+export function renderDashboard(
+	lang: BotLanguage,
+	input: DashboardRenderInput,
+): string {
 	const { fullName, userCode, department, roleCodes, counts } = input;
+	const dash = t(lang, "value.dash");
 	return [
 		`<b>${escapeHtml(fullName)}</b> <i>(${escapeHtml(userCode)})</i>`,
-		`Department: ${department ? escapeHtml(department) : EM_DASH}`,
+		t(lang, "dashboard.department", {
+			value: department ? escapeHtml(department) : dash,
+		}),
 		"",
-		`open tickets assigned to you: ${counts.myOpenTickets ?? EM_DASH}`,
-		`notifications: ${counts.notifications ?? EM_DASH}`,
+		t(lang, "dashboard.openTickets", { count: counts.myOpenTickets ?? dash }),
+		t(lang, "dashboard.notifications", {
+			count: counts.notifications ?? dash,
+		}),
 		"",
-		...commandMenu(roleCodes),
+		...commandMenu(lang, roleCodes),
 	].join("\n");
 }
 
@@ -187,7 +215,10 @@ export interface ProfileRenderInput {
  * the message, so a crafted name or username cannot inject markup; a missing
  * value renders as a dash. No other user's data and no secrets appear here.
  */
-export function renderProfile(input: ProfileRenderInput): string {
+export function renderProfile(
+	lang: BotLanguage,
+	input: ProfileRenderInput,
+): string {
 	const {
 		fullName,
 		userCode,
@@ -198,20 +229,25 @@ export function renderProfile(input: ProfileRenderInput): string {
 		lastSeen,
 		telegramUsername,
 	} = input;
+	const dash = t(lang, "value.dash");
 	const roles =
-		roleCodes.length > 0 ? roleCodes.map(escapeHtml).join(", ") : EM_DASH;
+		roleCodes.length > 0 ? roleCodes.map(escapeHtml).join(", ") : dash;
 	const lines = [
-		"<b>Your MES account</b>",
+		t(lang, "profile.title"),
 		"",
-		`name: ${escapeHtml(fullName)}`,
-		`user code: ${escapeHtml(userCode)}`,
-		`email: ${escapeHtml(email)}`,
-		`department: ${department ? escapeHtml(department) : EM_DASH}`,
-		`roles: ${roles}`,
-		`linked since: ${linkedSince ?? EM_DASH}`,
-		`last seen: ${lastSeen ?? EM_DASH}`,
+		t(lang, "profile.name", { value: escapeHtml(fullName) }),
+		t(lang, "profile.userCode", { value: escapeHtml(userCode) }),
+		t(lang, "profile.email", { value: escapeHtml(email) }),
+		t(lang, "profile.department", {
+			value: department ? escapeHtml(department) : dash,
+		}),
+		t(lang, "profile.roles", { value: roles }),
+		t(lang, "profile.linkedSince", { value: linkedSince ?? dash }),
+		t(lang, "profile.lastSeen", { value: lastSeen ?? dash }),
 	];
 	if (telegramUsername)
-		lines.push(`telegram: @${escapeHtml(telegramUsername)}`);
+		lines.push(
+			t(lang, "profile.telegram", { value: escapeHtml(telegramUsername) }),
+		);
 	return lines.join("\n");
 }

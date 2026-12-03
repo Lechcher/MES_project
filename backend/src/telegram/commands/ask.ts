@@ -22,6 +22,8 @@ import {
 	refreshModelCatalog,
 } from "../ai/catalog";
 import type { BotContext } from "../bot-context";
+import { t } from "../language";
+import type { BotLanguage } from "../language";
 import { clipToLimit } from "../render";
 import { resolveBotSettings, setUserModel } from "../settings";
 
@@ -30,74 +32,96 @@ export interface AskCommandDependencies {
 	config: AppConfig;
 }
 
-export function registerAskCommands(
-	composer: Composer<BotContext>,
+/**
+ * The usage hint a bare or empty question gets, per language.
+ *
+ * A function rather than a constant because the hint is user-facing text like
+ * every other reply. Never spends AI budget, in any language.
+ */
+export function askUsageHint(lang: BotLanguage): string {
+	return t(lang, "ask.usage");
+}
+
+/**
+ * Answer one question as the linked viewer, through the read-only agent.
+ *
+ * Shared by `/ask` and by the AI chat bot's free-text surface, so the budget,
+ * the model resolution and the unavailable/budget replies are one definition
+ * — there is only one agent and one read-only boundary.
+ */
+export async function answerAgentQuestion(
 	{ db, config }: AskCommandDependencies,
-): void {
-	composer.command("ask", async (ctx) => {
-		const viewer = ctx.viewer;
-		if (!viewer) return;
-		const question = (ctx.match ?? "").toString().trim();
-		if (question === "") {
+	ctx: BotContext,
+	question: string,
+): Promise<void> {
+	const viewer = ctx.viewer;
+	if (!viewer) return;
+
+	const settings = await resolveBotSettings(db, config);
+	const outcome = await askAgent(
+		{ db, config },
+		{
+			viewer,
+			question,
+			settings: {
+				aiBaseUrl: settings.aiBaseUrl,
+				aiApiKey: settings.aiApiKey,
+			},
+		},
+	);
+
+	const lang = ctx.lang;
+	switch (outcome.kind) {
+		case "answered":
+			await ctx.reply(clipToLimit(lang, outcome.text));
+			return;
+		case "budget-exhausted":
 			await ctx.reply(
-				"👋 Welcome! I'm the MES search assistant — a read-only agent: I can look things up, but I never create, edit, approve, or delete anything.\n\nUsage: /ask <question> — e.g. /ask which tickets are overdue this week?",
+				t(lang, "ask.budgetExhausted", { limit: outcome.limit }),
 			);
 			return;
-		}
+		case "unavailable":
+			await ctx.reply(t(lang, "ask.unavailable", { reason: outcome.reason }));
+			return;
+	}
+}
 
-		const settings = await resolveBotSettings(db, config);
-		const outcome = await askAgent(
-			{ db, config },
-			{
-				viewer,
-				question,
-				settings: {
-					aiBaseUrl: settings.aiBaseUrl,
-					aiApiKey: settings.aiApiKey,
-				},
-			},
-		);
-
-		switch (outcome.kind) {
-			case "answered":
-				await ctx.reply(clipToLimit(outcome.text));
-				return;
-			case "budget-exhausted":
-				await ctx.reply(
-					`⛔ You have used all ${outcome.limit} AI questions in this 30-day window. Try again after it rolls over, or ask an administrator.`,
-				);
-				return;
-			case "unavailable":
-				await ctx.reply(`⚠️ ${outcome.reason}`);
-				return;
+export function registerAskCommands(
+	composer: Composer<BotContext>,
+	deps: AskCommandDependencies,
+): void {
+	const { db, config } = deps;
+	composer.command("ask", async (ctx) => {
+		const question = (ctx.match ?? "").toString().trim();
+		if (question === "") {
+			await ctx.reply(askUsageHint(ctx.lang));
+			return;
 		}
+		await answerAgentQuestion(deps, ctx, question);
 	});
 
 	composer.command("model", async (ctx) => {
 		const viewer = ctx.viewer;
 		if (!viewer) return;
 		const requested = (ctx.match ?? "").toString().trim();
+		const lang = ctx.lang;
 
 		if (requested === "") {
 			const age = await catalogAgeMs(db);
 			const catalog = await loadModelCatalog(db);
 			if (catalog.length === 0) {
-				await ctx.reply(
-					"No models are cached yet. Ask an administrator to configure the AI endpoint, then try /model refresh.",
-				);
+				await ctx.reply(t(lang, "model.noneCached"));
 				return;
 			}
 			const stale = age !== null && age > CATALOG_MAX_AGE_MS;
 			const lines = catalog.map((row) => `• ${row.modelId}`);
 			await ctx.reply(
 				[
-					"AI endpoints offer:",
+					t(lang, "model.listTitle"),
 					...lines,
 					"",
-					"Switch with: /model <id>",
-					stale
-						? "\n⚠️ This list is over a day old — /model refresh to update."
-						: "",
+					t(lang, "model.switchHint"),
+					stale ? t(lang, "model.stale") : "",
 				]
 					.filter((line) => line !== "")
 					.join("\n"),
@@ -108,20 +132,16 @@ export function registerAskCommands(
 		if (requested === "refresh") {
 			const settings = await resolveBotSettings(db, config);
 			if (!settings.aiBaseUrl) {
-				await ctx.reply(
-					"AI search is not configured, so there is no catalog to refresh.",
-				);
+				await ctx.reply(t(lang, "model.notConfigured"));
 				return;
 			}
 			try {
 				const entries = await refreshModelCatalog(db, settings);
 				await ctx.reply(
-					`Catalog refreshed: ${entries.length} model(s) available. /model lists them.`,
+					t(lang, "model.refreshed", { count: entries.length }),
 				);
 			} catch {
-				await ctx.reply(
-					"⚠️ Could not reach the endpoint's catalog route. The previous list is kept.",
-				);
+				await ctx.reply(t(lang, "model.refreshFailed"));
 			}
 			return;
 		}
@@ -131,13 +151,11 @@ export function registerAskCommands(
 		const cache = await loadModelCatalog(db);
 		const known = cache.length === 0 || (await isKnownModel(db, requested));
 		if (!known) {
-			await ctx.reply(
-				`❓ "${requested}" is not in the current catalog. /model lists what the endpoint offers (or /model refresh to update it).`,
-			);
+			await ctx.reply(t(lang, "model.unknown", { model: requested }));
 			return;
 		}
 
 		await setUserModel(db, viewer.id, requested);
-		await ctx.reply(`✅ Model set to ${requested} for your questions.`);
+await ctx.reply(t(lang, "model.set", { model: requested }));
 	});
 }

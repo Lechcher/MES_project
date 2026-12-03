@@ -125,6 +125,10 @@ export interface AppConfig {
 	readonly shopifyRateLimitThreshold: number;
 	/** Telegram bot token; empty when the bot is configured only on the website. */
 	readonly telegramBotToken: string;
+	/** Inbound AI chat bot: false keeps it inert, independently of the menu bot. */
+	readonly telegramAiBotEnabled: boolean;
+	/** AI chat bot token; empty when it is configured only on the website. */
+	readonly telegramAiBotToken: string;
 	/** Base URL of the OpenAI-compatible endpoint the bot's agent calls. */
 	readonly telegramAiBaseUrl: string;
 	/** API key for that endpoint; empty when the endpoint needs none. */
@@ -460,6 +464,9 @@ export function loadConfig(
 		telegramBotEnabled:
 			(env.TELEGRAM_BOT_ENABLED ?? "").trim().toLowerCase() === "true",
 		telegramBotToken: env.TELEGRAM_BOT_TOKEN?.trim() ?? "",
+		telegramAiBotEnabled:
+			(env.TELEGRAM_AI_BOT_ENABLED ?? "").trim().toLowerCase() === "true",
+		telegramAiBotToken: env.TELEGRAM_AI_BOT_TOKEN?.trim() ?? "",
 		telegramAiBaseUrl: env.TELEGRAM_AI_BASE_URL?.trim() ?? "",
 		telegramAiApiKey: env.TELEGRAM_AI_API_KEY?.trim() ?? "",
 		telegramAiDefaultModel: env.TELEGRAM_AI_MODEL?.trim() ?? "",

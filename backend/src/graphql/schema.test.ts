@@ -37,6 +37,8 @@ const DOCUMENTED_QUERIES = [
 	"kpiAuditLevel1Company",
 	"kpiAuditLevel2Department",
 	"kpiAuditLevel3Employee",
+	"violationTickets",
+	"violationTicket",
 	"users",
 	"user",
 	"departments",
@@ -87,6 +89,10 @@ const DOCUMENTED_MUTATIONS = [
 	"assignPenaltyLeave",
 	"recordOvertime",
 	"reviewOvertime",
+	"createViolationTicket",
+	"submitViolationTicket",
+	"confirmViolationTicket",
+	"rejectViolationTicket",
 	"updateTask",
 	"deleteTask",
 	"duplicateTask",
@@ -111,6 +117,7 @@ const DOCUMENTED_MUTATIONS = [
 	"exportTasks",
 	"printLeaveRequest",
 	"printAttendanceCalendar",
+	"printViolationTicket",
 	"exportAttendance",
 	"printKpiReport",
 	"exportAuditWorkbook",
@@ -392,11 +399,21 @@ describe("telegram bot settings shapes", () => {
 			"aiApiKey",
 			"aiApiKeySet",
 			"aiBaseUrl",
+			"aiBotEnabled",
+			"aiBotToken",
+			"aiBotTokenSet",
 			"aiDefaultModel",
 			"botToken",
 			"botTokenSet",
 			"isEnabled",
 			"pushAlertsEnabled",
 		]);
+	});
+
+	test("the save input carries the AI bot's token and switch", () => {
+		const fields = typeFields("SaveTelegramBotSettingsInput").sort();
+		expect(fields).toContain("aiBotToken");
+		expect(fields).toContain("clearAiBotToken");
+		expect(fields).toContain("aiBotEnabled");
 	});
 });

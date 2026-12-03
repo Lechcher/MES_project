@@ -17,6 +17,8 @@ import { authorize } from "../../graphql/access";
 import type { ViewerContext } from "../../graphql/context";
 import { DomainError } from "../../graphql/errors";
 import type { BotContext } from "../bot-context";
+import { t } from "../language";
+import type { BotLanguage } from "../language";
 
 export type Step =
 	| "title"
@@ -80,11 +82,12 @@ export async function handleNewTicketText(
 ): Promise<boolean> {
 	const chatId = String(ctx.chat?.id ?? "");
 	const draft = drafts.get(chatId);
-	if (!draft) return false;
+if (!draft) return false;
+	const lang = ctx.lang;
 
 	if (text === "/cancel") {
 		drafts.delete(chatId);
-		await ctx.reply("Ticket creation cancelled. Nothing was created.");
+		await ctx.reply(t(ctx.lang, "newticket.cancelled"));
 		return true;
 	}
 	if (text.startsWith("/") && text !== "/skip") return false;
@@ -93,35 +96,51 @@ export async function handleNewTicketText(
 		case "title": {
 			const title = text.trim();
 			if (title.length === 0) {
-				await ctx.reply("The title cannot be empty. Send the title again:");
+await ctx.reply(t(lang, "newticket.titleEmpty"));
 				return true;
 			}
 			draft.title = title;
 			draft.step = "type";
-			await ctx.reply(`Type? (${TASK_TYPES.join(", ")})`);
+await ctx.reply(
+				t(lang, "newticket.typePrompt", {
+					options: TASK_TYPES.join(", "),
+				}),
+			);
 			return true;
 		}
 		case "type": {
 			const value = text.trim().toUpperCase();
 			if (!(TASK_TYPES as readonly string[]).includes(value)) {
-				await ctx.reply(`Pick one of: ${TASK_TYPES.join(", ")}`);
+await ctx.reply(
+					t(lang, "newticket.pickOne", {
+						options: TASK_TYPES.join(", "),
+					}),
+				);
 				return true;
 			}
 			draft.taskType = value;
 			draft.step = "priority";
-			await ctx.reply(`Priority? (${PRIORITIES.join(", ")})`);
+await ctx.reply(
+				t(lang, "newticket.priorityPrompt", {
+					options: PRIORITIES.join(", "),
+				}),
+			);
 			return true;
 		}
 		case "priority": {
 			const value = text.trim().toUpperCase();
 			if (!(PRIORITIES as readonly string[]).includes(value)) {
-				await ctx.reply(`Pick one of: ${PRIORITIES.join(", ")}`);
+await ctx.reply(
+					t(lang, "newticket.pickOne", {
+						options: PRIORITIES.join(", "),
+					}),
+				);
 				return true;
 			}
 			draft.priority = value;
 			draft.step = "assignees";
 			await ctx.reply(
-				"Assignees — emails or user codes, separated by commas (at least one):",
+t(lang, "newticket.assigneesPrompt"),
 			);
 			return true;
 		}
@@ -131,36 +150,36 @@ export async function handleNewTicketText(
 				.map((part) => part.trim())
 				.filter((part) => part !== "");
 			if (identifiers.length === 0) {
-				await ctx.reply("Send at least one assignee (email or user code):");
+await ctx.reply(t(lang, "newticket.assigneesEmpty"));
 				return true;
 			}
 			draft.assigneeIds = identifiers;
 			draft.step = "description";
-			await ctx.reply("Description? Send it, or /skip to leave it empty.");
+await ctx.reply(t(lang, "newticket.descriptionPrompt"));
 			return true;
 		}
 		case "description": {
 			draft.description =
 				text === "/skip" || text.trim() === "" ? null : text.trim();
 			draft.step = "confirm";
-			await ctx.reply(renderConfirmation(draft), { parse_mode: "HTML" });
-			await ctx.reply("Create it? (yes / no)");
+await ctx.reply(renderConfirmation(draft, lang), { parse_mode: "HTML" });
+await ctx.reply(t(lang, "newticket.confirmAsk"));
 			return true;
 		}
 		case "confirm": {
 			const answer = text.trim().toLowerCase();
 			if (answer === "no") {
 				drafts.delete(chatId);
-				await ctx.reply("Ticket creation cancelled. Nothing was created.");
+await ctx.reply(t(lang, "newticket.cancelled"));
 				return true;
 			}
 			if (answer !== "yes") {
-				await ctx.reply("Send yes to create it, or no to cancel.");
+await ctx.reply(t(lang, "newticket.confirmInvalid"));
 				return true;
 			}
 			if (!viewerCtx) {
 				drafts.delete(chatId);
-				await ctx.reply("Your session changed. Start again with /newticket.");
+await ctx.reply(t(lang, "newticket.sessionChanged"));
 				return true;
 			}
 
@@ -178,7 +197,7 @@ export async function handleNewTicketText(
 				});
 				drafts.delete(chatId);
 				await ctx.reply(
-					`✅ Ticket created: <b>${task.taskCode}</b> — ${title}`,
+t(lang, "newticket.created", { code: task.taskCode, title }),
 					{ parse_mode: "HTML" },
 				);
 			} catch (error) {
@@ -188,28 +207,33 @@ export async function handleNewTicketText(
 				// the flow stays open. Anything else is a real fault.
 				if (error instanceof GraphQLError) {
 					drafts.delete(chatId);
-					await ctx.reply(`⛔ ${error.message} Ticket creation cancelled.`);
+await ctx.reply(
+						t(lang, "newticket.authCancelled", { reason: error.message }),
+					);
 					return true;
 				}
 				if (error instanceof DomainError) {
-					await ctx.reply(`⛔ ${error.message}`);
+await ctx.reply(t(lang, "newticket.domainError", { reason: error.message }));
 					return true;
 				}
 				drafts.delete(chatId);
-				await ctx.reply("⚠️ Could not create the ticket. Please try again.");
+await ctx.reply(t(lang, "newticket.failed"));
 			}
 			return true;
 		}
 	}
 }
 
-function renderConfirmation(draft: NewTicketDraft): string {
+function renderConfirmation(draft: NewTicketDraft, lang: BotLanguage): string {
+	const dash = t(lang, "value.dash");
 	return [
-		"<b>Confirm the ticket</b>",
-		`title: ${draft.title}`,
-		`type: ${draft.taskType}`,
-		`priority: ${draft.priority}`,
-		`assignees: ${draft.assigneeIds.join(", ")}`,
-		`description: ${draft.description ?? "—"}`,
+		t(lang, "newticket.confirmTitle"),
+		t(lang, "newticket.fieldTitle", { value: draft.title }),
+		t(lang, "newticket.fieldType", { value: draft.taskType ?? dash }),
+		t(lang, "newticket.fieldPriority", { value: draft.priority ?? dash }),
+		t(lang, "newticket.fieldAssignees", {
+			value: draft.assigneeIds.join(", "),
+		}),
+		t(lang, "newticket.fieldDescription", { value: draft.description ?? dash }),
 	].join("\n");
 }
