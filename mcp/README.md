@@ -61,6 +61,36 @@ environment:
 }
 ```
 
+### From the container stack
+
+When the stack runs as a Podman pod (`docker/pod-up.sh`, see
+`docs/DEVELOPMENT.md` §14), the service runs as the pod's `mcp` member and the
+client on the same host connects through the container runtime instead:
+
+```json
+{
+  "mcpServers": {
+    "mes-bug-reports": {
+      "command": "podman",
+      "args": ["exec", "-i", "mcp", "bun", "run", "start"]
+    }
+  }
+}
+```
+
+The container carries its own environment — `MES_API_URL` (the API at
+`http://backend:3001` inside the pod) and `MES_AGENT_TOKEN` from the stack's
+`docker/.env` — so the client entry passes no secret, and nothing secret goes
+on the command line. The service publishes no port: this exec is the only way
+in. One exec is one session, so a client that reconnects starts a fresh one.
+
+The pod member itself runs an idle keeper rather than the server: a detached
+stdio server receives EOF on its stdin as soon as nothing is attached and exits
+cleanly, and the restart policy would turn that into a restart loop. The server
+therefore starts per exec, against the container's environment, and exits when
+the client's session ends — a missing `MES_AGENT_TOKEN` then fails that startup
+loudly, naming the variable, instead of running anonymously.
+
 On start the client lists the tools; on call each tool executes against the
 API and returns its payload. A failure is a tool error whose text is JSON with
 a stable `code` — branch on it, never on prose:

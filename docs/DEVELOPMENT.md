@@ -569,7 +569,10 @@ only published app entry point, so the browser never talks to the API directly �
 the frontend's same-origin route handlers reach it over the compose network.
 
 Prerequisites: Docker (or Podman with the Compose provider) and a running engine.
-Images are built locally from the committed sources and lockfiles.
+Images are built locally from the committed sources and lockfiles. On a host
+whose runtime cannot create bridge networks, the same stack runs as a single
+Podman pod from two tracked scripts — see
+[Run as a Podman pod](#run-as-a-podman-pod-one-shared-network-namespace) below.
 
 ### Bring the stack up
 
@@ -638,6 +641,7 @@ docker compose exec -e NODE_ENV=development backend bun run db:seed
 ```bash
 docker compose down          # keeps state (named volumes and docker/volumes)
 docker compose down -v       # also removes the named volumes and their data
+./pod-down.sh                # the pod path: same, plus --purge for the volumes
 ```
 
 State lives in named volumes (`pgdata` for the database, `backend-data` for the
@@ -755,164 +759,101 @@ The stack ships with a small monitoring tier — `prometheus` (metrics store),
   and storage monitoring only — those follow-ups do not need any of this torn
   out to add them.
 
-### Run in one shared network namespace (fallback)
+### Run as a Podman pod (one shared network namespace)
 
-Use this only when the runtime cannot create bridge networks — on this machine
-netavark intermittently fails with `Netlink error: Operation not supported
-(os error 95)`, and `docker compose up -d` dies creating the project network.
-Everything then runs in a single Podman pod: one shared network namespace, with
-peers reachable on `127.0.0.1`. Service names still work, because each pod
-container gets an `/etc/hosts` entry under *its container name* — so the whole
-stack keeps working unchanged if the containers are named after the Compose
-services. A standard Docker host (working bridges) never needs this; `docker
-compose up -d` remains the standard bring-up.
+Use this when the host's container runtime cannot create bridge networks — on a
+Podman host where netavark intermittently fails with `Netlink error: Operation
+not supported (os error 95)`, `docker compose up -d` dies creating the project
+network. The whole stack then runs in a single Podman pod: one shared network
+namespace, peers reachable on `127.0.0.1`, and service names resolving through
+each container's `/etc/hosts` entry. A host with working bridges keeps using
+Compose; this is the equivalent path for one that does not.
 
-**1. Build the app images** (the build needs no network):
+Two tracked scripts bring the pod up and down:
 
 ```bash
 cd docker
-docker compose build backend frontend
+./pod-up.sh        # build what changed, create the pod, start everything, drill
+./pod-down.sh      # remove the pod; add --purge to also drop the state volumes
 ```
 
-**2. Source the same environment** Compose would interpolate:
+`pod-up.sh` sources `docker/.env` itself — never source it by hand: its bcrypt
+hash contains `$`, which a shell `source` expands into a broken value. The
+script then checks the published ports, creates the pod, and starts the
+services in dependency order with real waits: postgres, garage and mailpit
+first; `pg_isready`; the one-time Garage keys through `./init-garage.sh`; the
+API until `/health` answers; the web client; the monitoring services
+(postgres_exporter, cadvisor, grafana, prometheus); Caddy as the origin; and
+the MCP bug-report service. It finishes with the verification drill and exits
+non-zero when the stack is not whole.
 
-```bash
-set -a; . ./.env; set +a
-```
+Ports published on the pod (a pod member cannot publish its own):
 
-**3. Reserve Grafana's port, and point the proxy at the pod.** In one namespace
-only one process can bind a given port: the web client owns 3000 and the API
-owns 3001, so Grafana moves to 3002 — set both of its variables together (they
-are the pair Caddy proxies to). The web client binds the namespace's primary
-address rather than loopback, so the frontend upstream becomes the *pod's* name:
+| Port | Service |
+| --- | --- |
+| 8080 | the app through Caddy — the single origin |
+| 5432 | PostgreSQL, for local tooling |
+| 3900 | Garage S3 API |
+| 3903 | Garage admin API |
+| 1025 | Mailpit SMTP |
+| 8025 | Mailpit web UI |
+| 127.0.0.1:9090 | Prometheus, tooling access only |
 
-```bash
-export GRAFANA_HTTP_PORT=3002
-export GRAFANA_UPSTREAM=grafana:3002
-export MES_FRONTEND_UPSTREAM=mes:3000
-```
+In one namespace only one process can bind a port, so the script checks them
+first and refuses to start when one is taken — otherwise a pod silently sharing
+the host's network namespace makes a container's port the host's port. Inside
+the namespace the web client owns 3000, so Grafana binds 3002 and Caddy proxies
+to it; the browser still reaches Grafana on the single origin at `/grafana`.
 
-**4. Create the pod and start every service by name.** Run from `docker/`;
-`-v "$PWD/..."` binds the tracked configs. Ports are published **on the pod**
-(pod members cannot publish their own). The volume names match Compose's
-(`mes_pgdata`, `mes_backend-data`, `mes_prometheus-data`, `mes_grafana-data`,
-`mes_mailpit-data`, `mes_caddy-data`, `mes_caddy-config`), so a later
-`docker compose up -d` — and `backup.sh`/`restore.sh` — read the same state.
-Check `ss -ltn` first: when bridge creation fails the pod can end up sharing the
-host's network namespace, in which case a container's port is the host's port.
+What differs from the Compose run: no `depends_on` (the script's waits stand in
+for it); the same state volumes under the same names, so a later Compose run
+reuses them; Grafana's relocated HTTP port paired with
+`GRAFANA_UPSTREAM=grafana:3002`; the frontend upstream pointed at the pod's
+name; one conditional Prometheus restart after everything is up (the
+`/etc/hosts` timing quirk); and, on a rootless runtime, cadvisor reporting only
+the root cgroup, so the stack-overview dashboard shows fewer per-container
+series. Everything else — the origin, the `/grafana` basic-auth guard, the
+dashboards, the datasource, the loopback-only metrics publish — is the same.
 
-```bash
-docker pod create --name mes \
-  -p 8080:80 -p 5432:5432 -p 3900:3900 -p 3903:3903 -p 1025:1025 -p 8025:8025 \
-  -p 127.0.0.1:9090:9090
-
-# state services first
-docker run -d --pod mes --name postgres --restart unless-stopped \
-  -e POSTGRES_USER=mes -e POSTGRES_PASSWORD="$POSTGRES_PASSWORD" -e POSTGRES_DB=mes \
-  -v mes_pgdata:/var/lib/postgresql docker.io/library/postgres:18-alpine
-docker run -d --pod mes --name garage --restart unless-stopped \
-  -e GARAGE_RPC_SECRET="$GARAGE_RPC_SECRET" -e GARAGE_ADMIN_TOKEN="$GARAGE_ADMIN_TOKEN" \
-  -e GARAGE_METRICS_TOKEN="$GARAGE_METRICS_TOKEN" \
-  -v "$PWD/garage.toml:/etc/garage.toml:ro" \
-  -v "$PWD/volumes/garage/meta:/var/lib/garage/meta" \
-  -v "$PWD/volumes/garage/data:/var/lib/garage/data" \
-  docker.io/dxflrs/garage:v2.4.1
-docker run -d --pod mes --name mailpit --restart unless-stopped \
-  -e MP_MAX_MESSAGES=500 -v mes_mailpit-data:/data \
-  docker.io/axllent/mailpit:latest
-
-docker exec postgres pg_isready -U mes -d mes    # wait for "accepting connections"
-
-# application — the API restarts until its S3 keys exist (see init-garage below)
-docker run -d --pod mes --name backend --restart unless-stopped \
-  -e NODE_ENV=production -e BETTER_AUTH_SECRET="$BETTER_AUTH_SECRET" \
-  -e BETTER_AUTH_URL="$MES_PUBLIC_ORIGIN" -e MES_WEB_ORIGIN="$MES_PUBLIC_ORIGIN" \
-  -e MES_API_PORT=3001 \
-  -e MES_DATABASE_URL="postgres://mes:$POSTGRES_PASSWORD@postgres:5432/mes" \
-  -e MES_EXPORT_DIR=/app/backend/data/exports \
-  -e S3_ENDPOINT=http://garage:3900 -e S3_REGION=garage -e S3_BUCKET="$S3_BUCKET" \
-  -e S3_ACCESS_KEY_ID="$S3_ACCESS_KEY_ID" -e S3_SECRET_ACCESS_KEY="$S3_SECRET_ACCESS_KEY" \
-  -e MES_SMTP_URL="$MES_SMTP_URL" -e MES_RESET_EMAIL_FROM="$MES_RESET_EMAIL_FROM" \
-  -e TELEGRAM_BOT_ENABLED="$TELEGRAM_BOT_ENABLED" -e TELEGRAM_BOT_TOKEN="$TELEGRAM_BOT_TOKEN" \
-  -e TELEGRAM_AI_BASE_URL="$TELEGRAM_AI_BASE_URL" -e TELEGRAM_AI_API_KEY="$TELEGRAM_AI_API_KEY" \
-  -e TELEGRAM_AI_MODEL="$TELEGRAM_AI_MODEL" \
-  -v mes_backend-data:/app/backend/data/exports docker.io/library/mes-backend:latest
-docker run -d --pod mes --name frontend --restart unless-stopped \
-  -e MES_API_URL=http://backend:3001 docker.io/library/mes-frontend:latest
-
-# monitoring — Prometheus last: /etc/hosts entries appear as siblings start
-docker run -d --pod mes --name postgres_exporter --restart unless-stopped \
-  -e DATA_SOURCE_NAME="postgresql://mes:$POSTGRES_PASSWORD@postgres:5432/mes?sslmode=disable" \
-  docker.io/prometheuscommunity/postgres-exporter:v0.19.1
-docker run -d --pod mes --name cadvisor --restart unless-stopped \
-  -v /:/rootfs:ro -v /sys:/sys:ro -v /var/lib/containers:/var/lib/containers:ro \
-  gcr.io/cadvisor/cadvisor:v0.52.0
-docker run -d --pod mes --name grafana --restart unless-stopped \
-  -e GF_SECURITY_ADMIN_USER="$GRAFANA_ADMIN_USER" \
-  -e GF_SECURITY_ADMIN_PASSWORD="$GRAFANA_ADMIN_PASSWORD" \
-  -e GF_AUTH_ANONYMOUS_ENABLED=false -e GF_USERS_ALLOW_SIGN_UP=false \
-  -e GF_SERVER_ROOT_URL="$MES_PUBLIC_ORIGIN/grafana" \
-  -e GF_SERVER_HTTP_PORT="$GRAFANA_HTTP_PORT" \
-  -v mes_grafana-data:/var/lib/grafana \
-  -v "$PWD/grafana/provisioning:/etc/grafana/provisioning:ro" \
-  -v "$PWD/grafana/dashboards:/var/lib/grafana/dashboards:ro" \
-  docker.io/grafana/grafana:13.2.6
-docker run -d --pod mes --name prometheus --restart unless-stopped --entrypoint /bin/sh \
-  -e GARAGE_METRICS_TOKEN="$GARAGE_METRICS_TOKEN" \
-  -v "$PWD/prometheus.yml:/etc/prometheus/prometheus.yml:ro" -v mes_prometheus-data:/prometheus \
-  docker.io/prom/prometheus:v3.16.0-busybox \
-  -c 'umask 077; printf "%s" "$GARAGE_METRICS_TOKEN" > /tmp/garage-metrics-token; \
-     exec /bin/prometheus --config.file=/etc/prometheus/prometheus.yml \
-     --storage.tsdb.path=/prometheus --storage.tsdb.retention.time=15d \
-     --web.listen-address=0.0.0.0:9090'
-
-# the origin last
-docker run -d --pod mes --name caddy --restart unless-stopped \
-  -e GRAFANA_BASIC_AUTH_USER="$GRAFANA_BASIC_AUTH_USER" \
-  -e GRAFANA_BASIC_AUTH_HASH="$GRAFANA_BASIC_AUTH_HASH" \
-  -e GRAFANA_UPSTREAM="$GRAFANA_UPSTREAM" \
-  -e MES_FRONTEND_UPSTREAM="$MES_FRONTEND_UPSTREAM" \
-  -v "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro" \
-  -v mes_caddy-data:/data -v mes_caddy-config:/config \
-  docker.io/library/caddy:2
-```
-
-Run `./init-garage.sh` once, exactly as in the Compose run — it targets the
-published `3900` and works unchanged. The API refuses to boot until its S3 keys
-exist, so run it before (or alongside) the backend, then restart the backend if
-it had already started.
-
-**5. What differs from the Compose run.** No `depends_on` — start in the order
-above and let `restart: unless-stopped` absorb a too-early backend; service
-names resolve through the pod's `/etc/hosts`, whose entries appear as containers
-start (a container that starts before its targets may need a restart — one
-`docker restart prometheus` after everything is up is enough); the web client
-binds the namespace's primary address, hence the `MES_FRONTEND_UPSTREAM` step;
-on this host's rootless runtime cadvisor reports only the root cgroup, so the
-stack-overview dashboard shows fewer per-container series (a runtime limitation,
-not a config error). Everything else — the origin, the `/grafana` basic-auth
-guard, the dashboards, the datasource, the loopback-only Prometheus publish — is
-the same.
-
-**6. Drill — confirm the stack is whole:**
+The drill at the end confirms the stack is whole:
 
 ```bash
 curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/                                  # 200/307, the app
 curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/grafana/                          # 401, unauthenticated
-curl -s -o /dev/null -w '%{http_code}\n' -u "$GRAFANA_BASIC_AUTH_USER:<hash password>" \
-  http://127.0.0.1:8080/grafana/login                                                              # 200, the login page
-curl -s -c jar.txt -o login.json -w '%{http_code}\n' -u "$GRAFANA_BASIC_AUTH_USER:<hash password>" \
-  -X POST -H 'content-type: application/json' \
-  -d "{\"user\":\"$GRAFANA_ADMIN_USER\",\"password\":\"$GRAFANA_ADMIN_PASSWORD\"}" \
-  http://127.0.0.1:8080/grafana/login                                                              # 200 + {"message":"Logged in"}
 curl -s 'http://127.0.0.1:9090/api/v1/targets' | grep -o '"health":"[a-z]*"'                      # up for every job
 ```
 
-The Grafana sign-in posts to `/grafana/login` — through the proxy, which strips
-the prefix to Grafana's own `/login`. Teardown is `docker pod rm -f mes` plus
-the `mes-*` volumes you want to keep — they persist and the next
-`docker compose up -d` reuses them.
+Teardown is `./pod-down.sh` (add `--purge` to remove the volumes too). The
+named volumes persist, so a later `./pod-up.sh` — or `docker compose up -d` —
+reuses them.
 
+The stack runs in production posture, so the seed refuses and no demo account
+exists until an operator loads one. For a development pod, load the demo data
+with the same one-off development override the Compose run uses:
+
+```bash
+podman exec -e NODE_ENV=development backend bun run db:seed
+```
+
+#### The MCP bug-report service in the pod
+
+The `mcp` member carries no credential: it reads `MES_API_URL` (defaulting to
+`http://backend:3001` inside the pod) and `MES_AGENT_TOKEN` from the same
+`docker/.env` the rest of the stack sources, and an unset token makes it fail
+loudly at startup instead of running anonymously. It publishes no port; a
+client on the same host speaks MCP over stdio through the container runtime:
+
+```bash
+podman exec -i mcp bun run start
+```
+
+Point an MCP client at that command (for example a coding agent's stdio server
+entry) — the container's own environment already carries the credential, so
+nothing secret goes on the command line. The container itself runs an idle
+keeper rather than a server: a detached stdio server gets EOF on its stdin and
+exits cleanly, which `--restart` would turn into a restart loop. Each exec is
+one session, so a client that reconnects starts a fresh one. See `mcp/README.md`
+for the tool surface, the client configuration, and the stable failure codes.
 
 ### Bundled vs external Garage
 

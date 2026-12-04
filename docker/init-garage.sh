@@ -20,9 +20,17 @@ KEY_NAME=${GARAGE_KEY_NAME:-mes-system-s3-bucket}
 ZONE=${GARAGE_ZONE:-dc1}
 CAPACITY=${GARAGE_CAPACITY:-1G}
 
-# NO_COLOR keeps the CLI output free of ANSI escapes so it can be parsed.
+# The pod path runs this script with COMPOSE=podman. `docker compose exec` takes
+# -T (no TTY); `podman exec` has no such flag, so the flag set follows the
+# runtime. NO_COLOR keeps the CLI output free of ANSI escapes so it can be
+# parsed.
+case "$COMPOSE" in
+podman) EXEC_FLAGS=() ;;
+*) EXEC_FLAGS=(-T) ;;
+esac
 garage() {
-	$COMPOSE exec -T -e NO_COLOR=1 garage /garage "$@"
+	# shellcheck disable=SC2086
+	$COMPOSE exec "${EXEC_FLAGS[@]}" -e NO_COLOR=1 garage /garage "$@"
 }
 
 echo "Waiting for the garage service to answer..."
