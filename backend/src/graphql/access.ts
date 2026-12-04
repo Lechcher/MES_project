@@ -226,6 +226,18 @@ export const OPERATIONS = {
 	markInboxItemRead: { roles: ALL_ROLES, scope: PERSONAL_SCOPE },
 	markAllInboxItemsRead: { roles: ALL_ROLES, scope: PERSONAL_SCOPE },
 
+	// Bug reports — every authenticated role files a report of its own;
+	// review (reading every report, claiming, resolving) is reserved to the
+	// technical roles. The detail read mixes both: a reviewer reads any
+	// report, a reporter only their own, so the domain narrows the read and a
+	// report outside the caller's scope answers like one that does not exist.
+	fileBugReport: { roles: ALL_ROLES, scope: PERSONAL_SCOPE },
+	myBugReports: { roles: ALL_ROLES, scope: PERSONAL_SCOPE },
+	bugReports: { roles: TECHNICAL, scope: TECHNICAL_SCOPE },
+	bugReport: { roles: ALL_ROLES, scope: APP_SCOPE },
+	claimBugReport: { roles: TECHNICAL, scope: TECHNICAL_SCOPE },
+	resolveBugReport: { roles: TECHNICAL, scope: TECHNICAL_SCOPE },
+
 	// Audit Log
 	auditLogs: { roles: TECHNICAL, scope: TECHNICAL_SCOPE },
 	moduleActivity: { roles: TECHNICAL, scope: TECHNICAL_SCOPE },

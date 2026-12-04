@@ -285,6 +285,8 @@ export function createService(deps: ServiceDependencies) {
 					const form = (body ?? {}) as {
 						taskId?: unknown;
 						violationTicketId?: unknown;
+						bugReportId?: unknown;
+						pending?: unknown;
 						files?: unknown;
 					};
 					const outcome = await sentrySpan("files.upload", async () => {
@@ -301,6 +303,8 @@ export function createService(deps: ServiceDependencies) {
 					body: t.Object({
 						taskId: t.Optional(t.String()),
 						violationTicketId: t.Optional(t.String()),
+						bugReportId: t.Optional(t.String()),
+						pending: t.Optional(t.String()),
 						files: t.Files(),
 					}),
 				},

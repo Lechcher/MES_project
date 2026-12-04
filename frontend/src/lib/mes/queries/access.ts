@@ -77,6 +77,16 @@ export function canSeeApprovalBoard(role: RoleCode | null): boolean {
 }
 
 /**
+ * Bug-report review: reading every filed report, claiming one, and resolving
+ * one. Reserved to the technical roles, like the RBAC and webhook settings
+ * (`API_CONTACT_SPECIFICATION.md` §6.9). Filing is open to every role, so it
+ * has no helper.
+ */
+export function canReviewBugReports(role: RoleCode | null): boolean {
+  return role === "SUPER_ADMIN" || role === "TECH_LEAD";
+}
+
+/**
  * Schedule writes (create, edit, move, duplicate, delete, import). Company-wide
  * planners write anywhere; a `DEPT_HEAD` only within their own department.
  * Pass the task's (or target row's) department to check a specific write.

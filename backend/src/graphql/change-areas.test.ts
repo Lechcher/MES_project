@@ -150,6 +150,7 @@ describe("mapping table coverage", () => {
 			"users",
 			"audit",
 			"shoptify",
+			"bugReports",
 			"notifications",
 			null,
 		];

@@ -14,6 +14,7 @@ import type {
 	SelectionNode,
 } from "graphql";
 import { GraphQLScalarType, Kind } from "graphql";
+import type { BugReportView } from "../domain/bugReports";
 import type {
 	AppSettingRow,
 	AttendanceRecordRow,
@@ -559,6 +560,25 @@ export function toSystemAuditLog(row: SystemAuditLogRow) {
  * The summary the screens render is composed from `template` and `payload` in
  * the viewer's language — the row stores the event, not one language's prose.
  */
+/** A bug report as the contract declares it, with its evidence images. */
+export function toBugReport(view: BugReportView) {
+	return {
+		id: view.id,
+		reporterId: view.reporterId,
+		title: view.title,
+		location: view.location,
+		state: view.state,
+		claimedBy: view.claimedBy,
+		claimedAt: view.claimedAt,
+		fixedTitle: view.fixedTitle,
+		fixedContent: view.fixedContent,
+		resolvedBy: view.resolvedBy,
+		resolvedAt: view.resolvedAt,
+		createdAt: view.createdAt,
+		evidence: view.evidence,
+	};
+}
+
 export function toInboxItem(row: UserNotificationRow) {
 	return {
 		id: row.id,
@@ -700,6 +720,12 @@ export const objectResolvers = {
 		department: (parent: AnyShape, _a: unknown, ctx: ViewerContext) =>
 			loadDepartment(ctx, parent.departmentId as string | null).then((row) =>
 				row ? toDepartment(row) : null,
+			),
+	},
+	BugReport: {
+		reporter: (parent: AnyShape, _a: unknown, ctx: ViewerContext) =>
+			loadUser(ctx, parent.reporterId as string | null).then((row) =>
+				row ? toUser(row) : null,
 			),
 	},
 	Task: {

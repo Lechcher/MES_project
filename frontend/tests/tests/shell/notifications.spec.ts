@@ -127,16 +127,20 @@ test.describe("in-app notification inbox", () => {
   }) => {
     // The employee registers a leave in their own session.
     const employee = await signIn(browser, EMPLOYEE);
+    const employeeInbox = new NotificationsPage(employee);
+    await employeeInbox.gotoInbox();
+    const badgeBefore = await employeeInbox.badgeCount();
+
     const leaveId = await registerLeave(employee, 2);
     expect(leaveId).not.toBe("");
 
     // Their own inbox holds no item for their own action: the acting user is
-    // excluded, so no row names the registration they just made.
-    const employeeInbox = new NotificationsPage(employee);
+    // excluded, so the badge they hold before the action is exactly the badge
+    // they hold after it — other accounts' earlier events stay theirs.
     await employeeInbox.gotoInbox();
     const ownRows = await employeeInbox.rowTexts();
     expect(ownRows.join(" ")).not.toContain("registered");
-    expect(await employeeInbox.badgeCount()).toBe(0);
+    expect(await employeeInbox.badgeCount()).toBe(badgeBefore);
     await employee.context().close();
 
     // The approver's inbox does hold it — the same event, the other side.

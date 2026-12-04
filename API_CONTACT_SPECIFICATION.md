@@ -294,6 +294,11 @@ An operation invoked by a role that lacks access returns `FORBIDDEN` (§8). A ro
 | **Performance** | `ALL` | `ALL` | `COMPANY_WIDE` | `DEPARTMENT_ONLY` | `PERSONAL` |
 | **Settings & IAM** | visible | visible | user directory + own account | own account only | own account only |
 | **Audit Log** | visible | visible | fully hidden | fully hidden | fully hidden |
+| **Bug Reports** | visible | visible | visible | visible | visible |
+
+For Bug Reports every role files reports and reads back its own; only Super
+Admin and Manager/Tech Lead read the all-reports history and act on a report
+(§6.9).
 
 ### 4.6 Documented asymmetries (must be preserved)
 
@@ -303,6 +308,7 @@ An operation invoked by a role that lacks access returns `FORBIDDEN` (§8). A ro
 - The **Audit Log** app is visible only to **Super Admin** and **Manager / Tech Lead**; it is fully hidden from HR Manager, Department Head, and Employee (§6.5), even though HR can view the audit trail in the user directory.
 - Department Head never sees the company-wide audit levels; Employee never sees any audit level above their personal KPI.
 - An Employee cannot create tickets allocated to others (no `createTask` access).
+- Only **Super Admin** and **Manager / Tech Lead** can read every bug report and claim or resolve one (§6.9); every role files reports and reads back its own.
 
 ---
 
@@ -2149,6 +2155,106 @@ extend type Query {
 extend type Mutation {
   markInboxItemRead(id: ID!): InboxItem!
   markAllInboxItemsRead: Int!
+}
+```
+
+### 6.9 User bug reports
+
+Every signed-in user files an error report — a title, where the error
+occurred, and at least one image or video taken where it happened — and reads
+back the reports they filed. Review of every report is reserved to the technical
+roles (`TECH_LEAD`, `SUPER_ADMIN`): the all-reports read, claiming a report,
+and resolving one are each refused with `FORBIDDEN` for anyone else, enforced
+on the server. The detail read mixes both scopes: a reviewer reads any
+report, a reporter only their own, and a report outside the caller's scope
+fails with the standard not-found error without revealing that it exists.
+
+A report walks `OPEN` → `IN_PROGRESS` → `FIXED`: a claim moves an `OPEN`
+report to `IN_PROGRESS` with the claimant recorded, and a resolution moves it
+to `FIXED` with the fixed title, the fixed content, and at least one
+after-fix image — a resolution already recorded never changes, and a
+transition the state does not allow fails with
+`STATE_TRANSITION_INVALID`.
+
+Evidence images and videos attach through the shared files route (§7): the
+caller uploads to their own pending slot, then names the returned attachment
+ids in the filing or the resolution, which adopts them under the report. A
+filing or resolution naming no file, a foreign upload, or an already-owned
+attachment fails with `VALIDATION_FAILED`. The files stream back only to the
+report's reporter and reviewers; an image previews full-size and a video
+plays in place through the shared attachment preview.
+
+| Operation | Kind | Signature | Roles | Notes |
+| --- | --- | --- | --- | --- |
+| `fileBugReport` | mutation | `(input: FileBugReportInput!): BugReport!` | any authenticated viewer | creates the report in `OPEN`, attributed to the caller; ≥1 evidence image or video required |
+| `myBugReports` | query | `(filter: BugReportFilter, offset: Int = 0, limit: Int = 20): BugReportConnection!` | any authenticated viewer | the caller's own reports, newest first |
+| `bugReports` | query | `(filter: BugReportFilter, offset: Int = 0, limit: Int = 20): BugReportConnection!` | `TECH_LEAD`, `SUPER_ADMIN` | every report, newest first; `FORBIDDEN` otherwise |
+| `bugReport` | query | `(id: ID!): BugReport!` | any authenticated viewer | own report for a reporter, any report for a reviewer; else not-found |
+| `claimBugReport` | mutation | `(id: ID!): BugReport!` | `TECH_LEAD`, `SUPER_ADMIN` | `OPEN` → `IN_PROGRESS` with the claimant recorded |
+| `resolveBugReport` | mutation | `(id: ID!, input: ResolveBugReportInput!): BugReport!` | `TECH_LEAD`, `SUPER_ADMIN` | `OPEN`/`IN_PROGRESS` → `FIXED` with the fix record and its after-fix images |
+
+```graphql
+enum BugReportState {
+  OPEN
+  IN_PROGRESS
+  FIXED
+}
+
+type BugReportAttachment {
+  id: ID!
+  url: String!
+  fileName: String
+  mimeType: String
+  sizeBytes: Int
+}
+
+type BugReport {
+  id: ID!
+  reporterId: ID!
+  title: String!
+  location: String!
+  state: BugReportState!
+  claimedBy: ID
+  claimedAt: DateTime
+  fixedTitle: String
+  fixedContent: String
+  resolvedBy: ID
+  resolvedAt: DateTime
+  createdAt: DateTime!
+  evidence: [BugReportAttachment!]!
+}
+
+type BugReportConnection {
+  nodes: [BugReport!]!
+  pageInfo: OffsetPageInfo!
+}
+
+input FileBugReportInput {
+  title: String!
+  location: String!
+  evidenceAttachmentIds: [ID!]!
+}
+
+input ResolveBugReportInput {
+  fixedTitle: String!
+  fixedContent: String!
+  afterFixAttachmentIds: [ID!]!
+}
+
+input BugReportFilter {
+  state: BugReportState
+}
+
+extend type Query {
+  myBugReports(filter: BugReportFilter, offset: Int = 0, limit: Int = 20): BugReportConnection!
+  bugReports(filter: BugReportFilter, offset: Int = 0, limit: Int = 20): BugReportConnection!
+  bugReport(id: ID!): BugReport!
+}
+
+extend type Mutation {
+  fileBugReport(input: FileBugReportInput!): BugReport!
+  claimBugReport(id: ID!): BugReport!
+  resolveBugReport(id: ID!, input: ResolveBugReportInput!): BugReport!
 }
 ```
 

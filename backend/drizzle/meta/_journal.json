@@ -71,6 +71,13 @@
       "when": 1796310036341,
       "tag": "0009_parallel_killer_shrike",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796328013307,
+      "tag": "0010_sour_morlun",
+      "breakpoints": true
     }
   ]
 }

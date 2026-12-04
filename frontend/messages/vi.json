@@ -54,6 +54,10 @@
       "shoptify": {
         "short": "Shopify",
         "description": "Đơn hàng, danh mục, khách hàng và tài chính đa cửa hàng."
+      },
+      "bug-reports": {
+        "short": "Báo cáo lỗi",
+        "description": "Báo cáo lỗi bạn gặp phải và theo dõi quá trình sửa."
       }
     },
     "dashboard": {
@@ -1064,7 +1068,8 @@
       "performance": "Hiệu suất & Đánh giá",
       "settings": "Cài đặt & IAM",
       "audit-log": "Nhật ký hệ thống",
-      "shoptify": "Cửa hàng Shopify"
+      "shoptify": "Cửa hàng Shopify",
+      "bug-reports": "Báo cáo lỗi"
     },
     "kpiRules": {
       "KPI_ON_TIME_TICKET": "Phiếu đúng hạn",
@@ -1311,6 +1316,84 @@
       "VIOLATION_TICKET_SUBMITTED": "Phiếu vi phạm {violationTicketCode} chờ bạn xác nhận",
       "VIOLATION_TICKET_CONFIRMED": "Phiếu vi phạm {violationTicketCode} đã được xác nhận",
       "VIOLATION_TICKET_REJECTED": "Phiếu vi phạm {violationTicketCode} bị từ chối"
+    }
+  },
+  "bugReports": {
+    "title": "Báo cáo lỗi",
+    "description": "Báo cáo lỗi bạn gặp phải, theo dõi báo cáo của bạn, và — với người duyệt — xử lý mọi báo cáo đã gửi.",
+    "tabs": {
+      "report": "Báo cáo lỗi",
+      "mine": "Báo cáo của tôi",
+      "review": "Lịch sử báo cáo"
+    },
+    "form": {
+      "titleLabel": "Tiêu đề lỗi",
+      "titlePlaceholder": "Lỗi gì đã xảy ra?",
+      "locationLabel": "Lỗi ở đâu",
+      "locationPlaceholder": "Màn hình, tab hoặc thao tác đã xảy ra lỗi",
+      "submit": "Gửi báo cáo",
+      "submitting": "Đang gửi…",
+      "filed": "Báo cáo của bạn đã được gửi.",
+      "required": "{field} là bắt buộc.",
+      "atLeastOneImage": "Cần ít nhất một ảnh hoặc video nơi phát sinh lỗi."
+    },
+    "images": {
+      "label": "Hình ảnh hoặc video",
+      "upload": "Tải lên",
+      "uploading": "Đang tải lên…",
+      "stored": "Đã lưu",
+      "retry": "Thử lại",
+      "remove": "Bỏ",
+      "attached": "Đã đính {count}",
+      "uploadFailed": "Không tải được tệp lên.",
+      "tooMany": "Một báo cáo chứa tối đa {limit} tệp."
+    },
+    "states": {
+      "OPEN": "Đang mở",
+      "IN_PROGRESS": "Đang sửa",
+      "FIXED": "Đã sửa"
+    },
+    "mine": {
+      "empty": "Bạn chưa gửi báo cáo nào",
+      "emptyHint": "Dùng tab báo cáo lỗi để gửi, báo cáo sẽ xuất hiện tại đây.",
+      "columns": {
+        "title": "Tiêu đề",
+        "location": "Ở đâu",
+        "state": "Trạng thái",
+        "createdAt": "Gửi lúc"
+      }
+    },
+    "review": {
+      "empty": "Chưa có báo cáo nào được gửi",
+      "columns": {
+        "reporter": "Người báo cáo",
+        "title": "Tiêu đề",
+        "location": "Ở đâu",
+        "state": "Trạng thái",
+        "createdAt": "Gửi lúc",
+        "actions": "Thao tác"
+      },
+      "open": "Xem",
+      "claim": "Nhận sửa",
+      "resolve": "Đánh dấu đã sửa",
+      "cancel": "Hủy",
+      "resolving": "Đang lưu…",
+      "resolveConfirm": "Đánh dấu đã sửa",
+      "resolveTitle": "Ghi nhận phần đã sửa",
+      "fixedTitleLabel": "Tiêu đề phần đã sửa",
+      "fixedTitlePlaceholder": "Đặt tên cho bản sửa",
+      "fixedContentLabel": "Nội dung phần đã sửa",
+      "fixedContentPlaceholder": "Mô tả thay đổi đã thực hiện",
+      "atLeastOneImage": "Cần ít nhất một ảnh hoặc video sau khi sửa.",
+      "alreadyFixed": "Báo cáo này đã được sửa xong.",
+      "detail": {
+        "filedBy": "Gửi bởi {name}",
+        "claimed": "Đã nhận sửa {at}",
+        "fixedTitle": "Tiêu đề phần đã sửa",
+        "fixedContent": "Nội dung phần đã sửa",
+        "evidence": "Ảnh bằng chứng",
+        "noEvidence": "Không có ảnh."
+      }
     }
   }
 }

@@ -37,12 +37,14 @@ import { type Auth, createAuth } from "../auth";
 import { type AppConfig, loadConfig } from "../config";
 import { KPI_VIOLATION_TICKET, recomputeMonthlySummary } from "../domain/kpi";
 import { createContext, type Viewer } from "../graphql/context";
+import { createS3Store } from "../storage/s3";
 import type { KpiRuleCode } from "./enums";
 import { createDatabase, type DatabaseHandle } from "./index";
 import { runMigrations } from "./migrate";
 import {
 	attachments as attachmentsTable,
 	attendanceRecords,
+	bugReports,
 	departments,
 	kpiMonthlySummaries,
 	kpiPointRules,
@@ -306,6 +308,12 @@ const MODULE_SEED = [
 			"Multi-store orders, catalog, customers, finance and automation.",
 		sortOrder: 6,
 	},
+	{
+		code: "bug-reports",
+		name: "Bug Reports",
+		description: "User-filed error reports with their evidence and fixes.",
+		sortOrder: 7,
+	},
 ] as const;
 
 const ROLE_SEED = [
@@ -497,6 +505,26 @@ const PERMISSION_SEED = [
 		moduleCode: "shoptify",
 		description: "Export order and catalog listings.",
 	},
+	{
+		code: "bug-reports.report.create",
+		moduleCode: "bug-reports",
+		description: "File an error report with its evidence.",
+	},
+	{
+		code: "bug-reports.review.read",
+		moduleCode: "bug-reports",
+		description: "Read every filed error report (review history).",
+	},
+	{
+		code: "bug-reports.review.claim",
+		moduleCode: "bug-reports",
+		description: "Claim a report for fixing (IN_PROGRESS).",
+	},
+	{
+		code: "bug-reports.review.resolve",
+		moduleCode: "bug-reports",
+		description: "Resolve a report with its fix record (FIXED).",
+	},
 ] as const;
 
 const DEPT_HEAD_PERMISSIONS = [
@@ -514,6 +542,7 @@ const DEPT_HEAD_PERMISSIONS = [
 	"performance.audit.level3_view",
 	"performance.print_export",
 	"performance.violation.create",
+	"bug-reports.report.create",
 ] as const;
 
 const EMPLOYEE_PERMISSIONS = [
@@ -525,6 +554,7 @@ const EMPLOYEE_PERMISSIONS = [
 	"planning.print_export",
 	"performance.kpi.view_personal",
 	"performance.print_export",
+	"bug-reports.report.create",
 ] as const;
 
 /** Mirrors the documented role → permission matrix. */
@@ -545,7 +575,10 @@ function permissionsForRole(roleCode: string): string[] {
 					permission.code !== "settings.rbac.manage" &&
 					permission.code !== "settings.webhook.manage" &&
 					permission.moduleCode !== "audit-log" &&
-					permission.moduleCode !== "shoptify",
+					permission.moduleCode !== "shoptify" &&
+				// Review is reserved to the technical roles; HR files reports
+				// like every other role but does not review them.
+				!permission.code.startsWith("bug-reports.review."),
 			).map((permission) => permission.code);
 		case "DEPT_HEAD":
 			return [...DEPT_HEAD_PERMISSIONS];
@@ -3917,6 +3950,139 @@ export async function seedDatabase(
 		)
 		.onConflictDoNothing();
 
+	/* ---- Bug reports ---------------------------------------------- */
+
+	/**
+	 * The bug-report module — one report per lifecycle state: an `OPEN`
+	 * report an employee filed that no reviewer has claimed, an
+	 * `IN_PROGRESS` report a tech lead claimed while fixing, and a `FIXED`
+	 * report carrying its recorded resolution. Each report owns its evidence
+	 * image through the same attachment rows the ticket documents use, and the
+	 * fixed one also owns the after-fix image its resolution requires — a
+	 * report may not exist without its evidence, so every seeded report has
+	 * one. Ids are deterministic and inserts are `ON CONFLICT DO NOTHING`.
+	 */
+	const BUG_REPORT_SEED: ReadonlyArray<{
+		id: string;
+		reporterKey: string;
+		title: string;
+		location: string;
+		state: "OPEN" | "IN_PROGRESS" | "FIXED";
+		offset: number;
+	}> = [
+		{
+			id: "bug-report-attendance-export-empty",
+			reporterKey: "employee",
+			title: "Attendance export returns an empty spreadsheet",
+			location: "Planning → attendance & leave tab → export",
+			state: "OPEN",
+			offset: -1,
+		},
+		{
+			id: "bug-report-kpi-bonus-forfeited",
+			reporterKey: "staff-4",
+			title: "KPI dashboard shows last month's bonus as forfeited",
+			location: "Performance → personal KPI dashboard",
+			state: "IN_PROGRESS",
+			offset: -3,
+		},
+		{
+			id: "bug-report-schedule-drag-jump",
+			reporterKey: "head",
+			title: "Dragging a schedule bar jumps to the wrong week",
+			location: "Planning → schedule view",
+			state: "FIXED",
+			offset: -6,
+		},
+	];
+
+	const bugReportRows = BUG_REPORT_SEED.map((spec) => ({
+		id: spec.id,
+		reporterId: accountId(spec.reporterKey),
+		title: spec.title,
+		location: spec.location,
+		state: spec.state,
+		claimedBy: spec.state === "OPEN" ? null : accountId("tech-lead"),
+		claimedAt: spec.state === "OPEN" ? null : at(now, spec.offset + 1, 10, 0),
+		fixedTitle:
+			spec.state === "FIXED"
+				? "Dragging a schedule bar jumps to the wrong week"
+				: null,
+		fixedContent:
+			spec.state === "FIXED"
+				? "The drag handler used the pointer's row index as a week index; it now maps through the visible range, so a bar dropped on week N lands on week N."
+				: null,
+		resolvedBy: spec.state === "FIXED" ? accountId("tech-lead") : null,
+		resolvedAt:
+			spec.state === "FIXED" ? at(now, spec.offset + 2, 16, 0) : null,
+		createdAt: at(now, spec.offset, 9, 0),
+	}));
+
+	await db.insert(bugReports).values(bugReportRows).onConflictDoNothing();
+
+	await db
+		.insert(attachmentsTable)
+		.values(
+			BUG_REPORT_SEED.flatMap((spec) => [
+				{
+					id: `attachment-${spec.id}-evidence`,
+					ownerType: "BUG_REPORT",
+					ownerId: spec.id,
+					url: `bug-reports/${spec.id}/evidence.png`,
+					fileName: "evidence.png",
+					mimeType: "image/png",
+					sizeBytes: 2048,
+					uploadedBy: accountId(spec.reporterKey),
+				},
+				...(spec.state === "FIXED"
+					? [
+							{
+								id: `attachment-${spec.id}-after-fix`,
+								ownerType: "BUG_REPORT",
+								ownerId: spec.id,
+								url: `bug-reports/${spec.id}/after-fix.png`,
+								fileName: "after-fix.png",
+								mimeType: "image/png",
+								sizeBytes: 2048,
+								uploadedBy: accountId("tech-lead"),
+							},
+						]
+					: []),
+			]),
+		)
+		.onConflictDoNothing();
+
+	// The evidence rows above are only metadata until their bytes exist in the
+	// store: a preview without bytes streams a 404 and shows a broken frame.
+	// Each seeded image therefore carries a real (tiny) PNG, so the review
+	// dialog's preview and the reporter's evidence show the image. A dev
+	// environment whose store is unreachable keeps the rows without bytes —
+	// the same state the ticket documents have always seeded in — so a broken
+	// store never fails the seed.
+	if (config.storage) {
+		try {
+			const store = createS3Store(config.storage);
+			const png = new Uint8Array(
+				Buffer.from(
+					"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+					"base64",
+				),
+			);
+			for (const spec of BUG_REPORT_SEED) {
+				const keys = [`bug-reports/${spec.id}/evidence.png`];
+				if (spec.state === "FIXED") {
+					keys.push(`bug-reports/${spec.id}/after-fix.png`);
+				}
+				for (const key of keys) {
+					await store.write(key, new Blob([png], { type: "image/png" }));
+				}
+			}
+		} catch {
+			// A dev store that is down leaves the rows preview-less; the seed
+			// itself stays repeatable.
+		}
+	}
+
 	/* ---- Derived monthly KPI summaries ---------------------------- */
 
 	// The monthly summary is a derived snapshot, so the seed rebuilds it with
@@ -4332,6 +4498,7 @@ export async function seedDatabase(
 		kpiScoreEvents: await countRows(db, kpiScoreEvents),
 		kpiMonthlySummaries: await countRows(db, kpiMonthlySummaries),
 		violationTickets: await countRows(db, violationTickets),
+		bugReports: await countRows(db, bugReports),
 		userNotifications: await countRows(db, userNotifications),
 		systemAuditLogs: await countRows(db, systemAuditLogs),
 		attachments: await countRows(db, attachmentsTable),

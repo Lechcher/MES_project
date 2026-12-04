@@ -23,7 +23,8 @@ import type { AppConfig } from "../config";
 import type { DatabaseHandle } from "../db";
 import { attachments, violationTickets } from "../db/schema";
 import { requireTaskRow } from "../domain/tasks";
-import { authorize } from "../graphql/access";
+import { authorize, hasRole } from "../graphql/access";
+import { bugReports } from "../db/schema";
 import {
 	bearerTokenFrom,
 	createContext,
@@ -351,9 +352,59 @@ async function requireViewerAndViolationTicket(
 	return ctx;
 }
 
-/** The owner an upload request names: a task ticket or a violation ticket. */
+/**
+ * Resolve the caller's viewer and a bug report's read scope.
+ *
+ * A bug report's read scope covers its reporter and the technical reviewers —
+ * the same split the `bugReport` operation enforces — so a caller who may
+ * neither read the report nor filed it cannot attach to it. A scoped caller
+ * who is not the reporter is refused before any byte is written.
+ */
+async function requireViewerAndBugReport(
+	deps: FileRouteDependencies,
+	request: Request,
+	bugReportId: string,
+): Promise<ViewerContext> {
+	const ctx = await createFileContext(deps, request);
+	if (!ctx.viewer) throw new AuthFailure("Authentication is required.");
+	const scope = authorize(ctx, "bugReport");
+	const viewer = ctx.viewer;
+
+	const [row] = await deps.db
+		.select({ reporterId: bugReports.reporterId })
+		.from(bugReports)
+		.where(eq(bugReports.id, bugReportId))
+		.limit(1);
+	if (!row) {
+		throw new DomainError("NOT_FOUND", "Bug report not found.");
+	}
+	if (scope !== "ALL" && row.reporterId !== viewer.id) {
+		throw new DomainError(
+			"FORBIDDEN",
+			"You do not have access to this bug report's records.",
+		);
+	}
+	return ctx;
+}
+
+/**
+ * Resolve the caller's viewer for an upload to their own pending slot.
+ *
+ * A pending upload is owned by its uploader until a filing or resolution
+ * adopts it, so no record scope applies — the slot is the caller's own.
+ */
+async function requireViewerForPendingUpload(
+	deps: FileRouteDependencies,
+	request: Request,
+): Promise<ViewerContext> {
+	const ctx = await createFileContext(deps, request);
+	if (!ctx.viewer) throw new AuthFailure("Authentication is required.");
+	return ctx;
+}
+
+/** The owner an upload request names: a ticket, or a report, or the caller. */
 interface UploadOwner {
-	ownerType: "TASK" | "VIOLATION_TICKET";
+	ownerType: "TASK" | "VIOLATION_TICKET" | "BUG_REPORT" | "PENDING";
 	ownerId: string;
 	keyPrefix: string;
 }
@@ -398,21 +449,41 @@ export function errorCodeOf(cause: unknown): string | null {
 export async function uploadAttachments(
 	deps: FileRouteDependencies,
 	request: Request,
-	body: { taskId?: unknown; violationTicketId?: unknown; files?: unknown },
+	body: {
+		taskId?: unknown;
+		violationTicketId?: unknown;
+		bugReportId?: unknown;
+		pending?: unknown;
+		files?: unknown;
+	},
 ): Promise<{ status: number; body: UploadOutcome | { error: string } }> {
 	const taskId = typeof body.taskId === "string" ? body.taskId : "";
 	const violationTicketId =
 		typeof body.violationTicketId === "string" ? body.violationTicketId : "";
-	if (taskId === "" && violationTicketId === "") {
+	const bugReportId =
+		typeof body.bugReportId === "string" ? body.bugReportId : "";
+	const pending = body.pending === true || body.pending === "true";
+	const namedOwners = [
+		taskId,
+		violationTicketId,
+		bugReportId,
+	].filter((value) => value !== "");
+	if (namedOwners.length === 0 && !pending) {
 		return {
 			status: 400,
-			body: { error: "taskId or violationTicketId is required." },
+			body: {
+				error:
+					"taskId, violationTicketId, bugReportId, or pending is required.",
+			},
 		};
 	}
-	if (taskId !== "" && violationTicketId !== "") {
+	if (namedOwners.length > 1 || (namedOwners.length === 1 && pending)) {
 		return {
 			status: 400,
-			body: { error: "Name exactly one owner: taskId or violationTicketId." },
+			body: {
+				error:
+					"Name exactly one owner: taskId, violationTicketId, bugReportId, or pending.",
+			},
 		};
 	}
 
@@ -434,6 +505,20 @@ export async function uploadAttachments(
 				ownerType: "VIOLATION_TICKET",
 				ownerId: violationTicketId,
 				keyPrefix: `violations/${violationTicketId}`,
+			};
+		} else if (bugReportId !== "") {
+			ctx = await requireViewerAndBugReport(deps, request, bugReportId);
+			owner = {
+				ownerType: "BUG_REPORT",
+				ownerId: bugReportId,
+				keyPrefix: `bug-reports/${bugReportId}`,
+			};
+		} else if (pending) {
+			ctx = await requireViewerForPendingUpload(deps, request);
+			owner = {
+				ownerType: "PENDING",
+				ownerId: ctx.viewer?.id ?? "",
+				keyPrefix: `pending/${ctx.viewer?.id ?? ""}`,
 			};
 		} else {
 			ctx = await requireViewerAndTicket(deps, request, taskId);
@@ -532,13 +617,46 @@ export interface DownloadOutcome {
  * forwarded to the store so media can be seeked — Garage may decline the range,
  * in which case the whole object is served instead.
  */
+/**
+ * Whether the caller may stream the stored object a row names.
+ *
+ * A pending upload is its uploader's alone until a filing or resolution
+ * adopts it, and a bug report's images stream only to the report's reporter
+ * and the technical reviewers — the same read scope the report itself
+ * enforces. A caller outside an owner's scope receives the same answer as for
+ * an unknown file, so the route never confirms an image exists.
+ */
+async function mayDownload(
+	ctx: ViewerContext,
+	row: { ownerType: string; ownerId: string; uploadedBy: string | null },
+): Promise<boolean> {
+	const viewer = ctx.viewer;
+	if (!viewer) return false;
+	if (row.ownerType === "PENDING") {
+		return row.uploadedBy === viewer.id || row.ownerId === viewer.id;
+	}
+	if (row.ownerType !== "BUG_REPORT") return true;
+
+	const [report] = await ctx.db
+		.select({ reporterId: bugReports.reporterId })
+		.from(bugReports)
+		.where(eq(bugReports.id, row.ownerId))
+		.limit(1);
+	if (!report) return false;
+	return (
+		report.reporterId === viewer.id ||
+		hasRole(ctx, "SUPER_ADMIN", "TECH_LEAD")
+	);
+}
+
 export async function downloadAttachment(
 	deps: FileRouteDependencies,
 	request: Request,
 	key: string,
 	query: URLSearchParams,
 ): Promise<DownloadOutcome> {
-	if (!(await hasValidSession(deps, request))) {
+	const ctx = await createFileContext(deps, request);
+	if (!ctx.viewer) {
 		return {
 			status: 401,
 			body: { error: "Authentication is required." },
@@ -555,6 +673,19 @@ export async function downloadAttachment(
 		};
 	}
 
+	const [row] = await deps.db
+		.select()
+		.from(attachments)
+		.where(eq(attachments.url, key))
+		.limit(1);
+	if (row && !(await mayDownload(ctx, row))) {
+		return {
+			status: 404,
+			body: { error: "Attachment not found." },
+			headers: {},
+		};
+	}
+
 	const stored = await store.read(key);
 	if (!stored) {
 		return {
@@ -564,11 +695,6 @@ export async function downloadAttachment(
 		};
 	}
 
-	const [row] = await deps.db
-		.select()
-		.from(attachments)
-		.where(eq(attachments.url, key))
-		.limit(1);
 	const fileName = row?.fileName ?? key.split("/").pop() ?? "attachment";
 	const contentType =
 		row?.mimeType ??

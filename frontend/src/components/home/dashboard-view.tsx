@@ -3,6 +3,7 @@
 import {
   BarChart3,
   Briefcase,
+  Bug,
   CalendarDays,
   ScrollText,
   Send,
@@ -33,6 +34,7 @@ const ICONS: Record<MesModuleCode, typeof Briefcase> = {
   "audit-log": ScrollText,
   telegram: Send,
   shoptify: Store,
+  "bug-reports": Bug,
 };
 
 export function DashboardView() {

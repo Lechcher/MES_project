@@ -66,6 +66,13 @@ describe("MES_APPS", () => {
     }
   });
 
+  test("bug-reports is viewer-personal for every role", () => {
+    for (const role of ROLES) {
+      expect(appAccessFor(viewer(role), "bug-reports")).toBe("PERSONAL");
+      expect(canViewApp(viewer(role), "bug-reports")).toBe(true);
+    }
+  });
+
   test("the employee launcher adds Settings and still hides the technical apps", () => {
     const codes = visibleApps(viewer("EMPLOYEE")).map((app) => app.code);
     expect(codes).toEqual([
@@ -74,6 +81,7 @@ describe("MES_APPS", () => {
       "performance",
       "settings",
       "telegram",
+      "bug-reports",
     ]);
   });
 

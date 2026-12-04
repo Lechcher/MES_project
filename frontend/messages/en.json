@@ -54,6 +54,10 @@
       "shoptify": {
         "short": "Shopify",
         "description": "Multi-store orders, catalog, customers, and finance."
+      },
+      "bug-reports": {
+        "short": "Bug Reports",
+        "description": "Report the errors you hit and follow their fixes."
       }
     },
     "dashboard": {
@@ -1064,7 +1068,8 @@
       "performance": "Performance & Audit",
       "settings": "Settings & IAM",
       "audit-log": "Audit Log",
-      "shoptify": "Shopify Stores"
+      "shoptify": "Shopify Stores",
+      "bug-reports": "Bug Reports"
     },
     "kpiRules": {
       "KPI_ON_TIME_TICKET": "On-time ticket",
@@ -1311,6 +1316,84 @@
       "VIOLATION_TICKET_SUBMITTED": "Violation ticket {violationTicketCode} awaits your confirmation",
       "VIOLATION_TICKET_CONFIRMED": "Violation ticket {violationTicketCode} was confirmed",
       "VIOLATION_TICKET_REJECTED": "Violation ticket {violationTicketCode} was rejected"
+    }
+  },
+  "bugReports": {
+    "title": "Bug Reports",
+    "description": "Report the errors you hit, follow your own reports, and — for reviewers — work every filed report.",
+    "tabs": {
+      "report": "Report an error",
+      "mine": "My reports",
+      "review": "Review history"
+    },
+    "form": {
+      "titleLabel": "Error title",
+      "titlePlaceholder": "What broke?",
+      "locationLabel": "Where the error occurred",
+      "locationPlaceholder": "The screen, tab, or action where it happened",
+      "submit": "File the report",
+      "submitting": "Filing…",
+      "filed": "Your report was filed.",
+      "required": "{field} is required.",
+      "atLeastOneImage": "At least one image or video of where the error occurred is required."
+    },
+    "images": {
+      "label": "Images or video",
+      "upload": "Upload",
+      "uploading": "Uploading…",
+      "stored": "Stored",
+      "retry": "Retry",
+      "remove": "Remove",
+      "attached": "{count} attached",
+      "uploadFailed": "The file could not be uploaded.",
+      "tooMany": "A report carries at most {limit} files."
+    },
+    "states": {
+      "OPEN": "Open",
+      "IN_PROGRESS": "In progress",
+      "FIXED": "Fixed"
+    },
+    "mine": {
+      "empty": "You have not filed a report yet",
+      "emptyHint": "Use the report tab to file one, and it appears here.",
+      "columns": {
+        "title": "Title",
+        "location": "Where",
+        "state": "State",
+        "createdAt": "Filed"
+      }
+    },
+    "review": {
+      "empty": "No report has been filed yet",
+      "columns": {
+        "reporter": "Reporter",
+        "title": "Title",
+        "location": "Where",
+        "state": "State",
+        "createdAt": "Filed",
+        "actions": "Actions"
+      },
+      "open": "View",
+      "claim": "Claim for fixing",
+      "resolve": "Mark fixed",
+      "cancel": "Cancel",
+      "resolving": "Saving…",
+      "resolveConfirm": "Mark fixed",
+      "resolveTitle": "Record the fix",
+      "fixedTitleLabel": "Fix title",
+      "fixedTitlePlaceholder": "Name the fix",
+      "fixedContentLabel": "What was fixed",
+      "fixedContentPlaceholder": "Describe the change",
+      "atLeastOneImage": "At least one image or video taken after the fix is required.",
+      "alreadyFixed": "This report is already fixed.",
+      "detail": {
+        "filedBy": "Filed by {name}",
+        "claimed": "Claimed {at}",
+        "fixedTitle": "Fix title",
+        "fixedContent": "What was fixed",
+        "evidence": "Evidence",
+        "noEvidence": "No image."
+      }
     }
   }
 }

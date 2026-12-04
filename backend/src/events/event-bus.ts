@@ -19,6 +19,7 @@ export type ChangeArea =
 	| "users"
 	| "audit"
 	| "shoptify"
+	| "bugReports"
 	| "notifications";
 
 export type ChangeListener = (area: ChangeArea) => void;

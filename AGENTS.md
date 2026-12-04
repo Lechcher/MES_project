@@ -7,7 +7,7 @@
 - **Directories**:
   - `frontend/` — the web client (Next.js).
   - `backend/` — the API server (Bun + Elysia).
-- **App modules**: `Jobs`, `Planning`, `Performance`, `Settings & IAM`, `Audit Log` (module codes `jobs`, `planning`, `performance`, `settings`, `audit-log`).
+- **App modules**: `Jobs`, `Planning`, `Performance`, `Settings & IAM`, `Audit Log`, `Bug Reports` (module codes `jobs`, `planning`, `performance`, `settings`, `audit-log`, `bug-reports`).
 
 ## Stack
 
@@ -28,6 +28,7 @@
 | Email delivery | nodemailer (SMTP: hosted provider or local mail server) |
 | Telegram bot | grammY (long polling) + Vercel AI SDK (`ai`, `@ai-sdk/openai-compatible`) with `zod` tool schemas |
 | Telegram web client | telegram-tt (vendored build at `frontend/public/telegram-web/`, GPL-3.0-or-later — see `NOTICES.md`) |
+| MCP server (AI agents) | `@modelcontextprotocol/sdk` (Bun service at `mcp/`, stdio) |
 | Error tracking & monitoring | Sentry (`@sentry/nextjs`, `@sentry/node`) |
 | End-to-end testing | Playwright (`@playwright/test`) |
 | Language | TypeScript |
@@ -113,3 +114,4 @@ Preserve the shared code tokens verbatim everywhere (UI, API, and data); never r
 
 - **Ticket state codes:** `REQ`, `ACT`, `PEN`, `APP`, `REJ`, `CAN`, `OVERDUE`.
 - **Leave codes:** `AL`, `UAL`, `SL`, `USL`, `PL`, `ML`, `CL`, `EL`, `LWP`, `TOIL`, `VTO`.
+- **Bug report state codes:** `OPEN`, `IN_PROGRESS`, `FIXED`.

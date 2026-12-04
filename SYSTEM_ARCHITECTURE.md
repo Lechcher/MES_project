@@ -32,6 +32,7 @@ The system serves five roles: **Employee**, **Department Head**, **HR Manager**,
 | **Settings & IAM** (`Settings`) | Administration: authorization, organization management, and connection configuration. |
 | **Audit Log** (`AuditLog`) | Technical activity monitoring: system-wide and per-module inspection of the recorded audit trail. |
 | **Shopify Commerce** (`shoptify`) | Multi-store operations: connected Shopify stores, webhook-ingested orders, bulk fulfillment, cross-store inventory, customers, payouts/net profit, and automation rules. |
+| **Bug Reports** (`bug-reports`) | User-filed error reports with their evidence: any role files a report with the images taken where an error occurred, and the technical roles review every report, claim it, and record its fix. A standalone MCP service (`mcp/`) exposes the same workflow to AI agents over stdio. |
 
 Shared, system-wide code registries — **ticket state codes** and **leave codes** — give every app a common vocabulary (see §7 and §13).
 
@@ -142,6 +143,15 @@ Dependencies point inward: the presentation layer depends on the app layer, the 
 - **Responsibilities.** Connect stores (OAuth 2.0 or Custom App offline tokens, tokens encrypted at rest), ingest orders/products/refunds through HMAC-verified webhooks, fulfill orders in bulk with tracking, synchronize inventory across stores via `master_sku`, aggregate customers cross-store, track payouts and per-order net profit, and run minimal if-condition-then-action automation rules.
 - **Key capabilities.** Cross-store order board with bulk fulfillment; `master_sku` inventory propagation with low-stock alerts; payout lifecycle tracking (`SCHEDULED` → `IN_TRANSIT` → `PAID`/`FAILED`); net-profit computation (`revenue - cogs - shipping - gateway_fee - ad_spend`); rule actions limited (v1) to local annotation, exception flags, and platform notifications.
 - **Role-based interface visibility.** Seeded for Super Admins and Manager/Tech Leads; hidden from HR Manager, Department Head, and Employee. Access is permission-matrix data, so it widens through Settings without a deployment.
+
+---
+
+### 6.7 App 7 — Bug Reports (`bug-reports`)
+
+- **Purpose.** Turn the errors users hit into a durable, reviewable queue: a report carries a title, where the error occurred, and the images taken where it happened, and it stays visible until its fix is recorded.
+- **Responsibilities.** Filing (every authenticated role, evidence required — images are uploaded to the caller's pending slot and adopted by the filing); reading back one's own reports; the review history for the technical roles (all reports, newest first, paginated) with claim and resolve actions; and the standalone MCP service in `mcp/` that exposes the same workflow — list open reports, read detail, fetch an evidence image, claim, resolve — to AI agents over stdio, authorized by the API against the agent's own token.
+- **Key capabilities.** Lifecycle `OPEN` → `IN_PROGRESS` → `FIXED`; the claim is a conditional transition so two reviewers cannot both win it; a resolution (fixed title, fixed content, after-fix images) is immutable once recorded; evidence attaches through the shared attachment store under the `BUG_REPORT` owner and streams only to the report's reporter and reviewers.
+- **Role-based interface visibility.** Every role sees the app (report form + own list); the review history is seeded for Super Admins and Manager/Tech Leads only, adjustable through the permission matrix (`bug-reports.report.create`, `bug-reports.review.read`/`.claim`/`.resolve`).
 
 ---
 

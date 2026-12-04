@@ -154,6 +154,56 @@
   color: var(--primary-foreground);
 }
 
+/**
+ * A scrolling tab row hides its scrollbar and fades each edge that has more
+ * tabs beyond it.
+ *
+ * The shared TabsList scrolls a long row rather than wrapping it (see
+ * `components/ui/tabs.tsx`). Hiding the scrollbar alone would take away the
+ * only cue that the row scrolls, so each edge fades while more tabs lie past
+ * it. A fade suits a row of tabs — items cut off by it read as "more of the
+ * same" — and works on the list's own background in both themes, since a mask
+ * makes the content transparent rather than painting over it.
+ *
+ * The bands are attribute-driven rather than scroll-driven: the CSS pipeline
+ * flattens the `auto` duration a scroll timeline needs, so the TabsList's
+ * observer marks the edges that still have content (`data-more-start` /
+ * `data-more-end`, the guide's cross-browser fallback) and the registered
+ * custom properties interpolate the bands in and out.
+ */
+@property --fade-start {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --fade-end {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+[data-slot="tabs-list"] {
+  --fade-size: 2rem;
+  transition:
+    --fade-start 0.2s,
+    --fade-end 0.2s;
+  mask:
+    linear-gradient(black, black) no-clip subtract,
+    linear-gradient(to right, black, transparent) 0 0 / var(--fade-start) 100%
+    no-repeat no-clip,
+    linear-gradient(to right, transparent, black) 100% 0 / var(--fade-end) 100%
+    no-repeat no-clip;
+}
+
+[data-slot="tabs-list"][data-more-start] {
+  --fade-start: var(--fade-size);
+}
+
+[data-slot="tabs-list"][data-more-end] {
+  --fade-end: var(--fade-size);
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;

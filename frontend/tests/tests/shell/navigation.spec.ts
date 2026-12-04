@@ -27,6 +27,7 @@ const EMPLOYEE_APPS = [
   "Performance",
   "Settings",
   "Telegram",
+  "Bug Reports",
 ];
 
 const PHONE = { width: 360, height: 780 };

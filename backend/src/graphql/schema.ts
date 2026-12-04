@@ -1085,6 +1085,61 @@ export const typeDefs = /* GraphQL */ `
     pageInfo: OffsetPageInfo!
   }
 
+  # The bug-report lifecycle: filed, claimed by a reviewer, resolved.
+  enum BugReportState {
+    OPEN
+    IN_PROGRESS
+    FIXED
+  }
+
+  # One stored file a report owns — its evidence, or a resolution's
+  # after-fix image or video. The file itself streams through the files route.
+  type BugReportAttachment {
+    id: ID!
+    url: String!
+    fileName: String
+    mimeType: String
+    sizeBytes: Int
+  }
+
+  type BugReport {
+    id: ID!
+    reporterId: ID!
+    reporter: User!
+    title: String!
+    location: String!
+    state: BugReportState!
+    claimedBy: ID
+    claimedAt: DateTime
+    fixedTitle: String
+    fixedContent: String
+    resolvedBy: ID
+    resolvedAt: DateTime
+    createdAt: DateTime!
+    evidence: [BugReportAttachment!]!
+  }
+
+  type BugReportConnection {
+    nodes: [BugReport!]!
+    pageInfo: OffsetPageInfo!
+  }
+
+  input FileBugReportInput {
+    title: String!
+    location: String!
+    evidenceAttachmentIds: [ID!]!
+  }
+
+  input ResolveBugReportInput {
+    fixedTitle: String!
+    fixedContent: String!
+    afterFixAttachmentIds: [ID!]!
+  }
+
+  input BugReportFilter {
+    state: BugReportState
+  }
+
   input CreateUserInput {
     userCode: String!
     fullName: String!
@@ -1563,6 +1618,20 @@ export const typeDefs = /* GraphQL */ `
       limit: Int = 20
     ): InboxItemConnection!
     unreadInboxCount: Int!
+
+    # Bug reports — the calling viewer's own reports, and for reviewers
+    # every report, newest first.
+    myBugReports(
+      filter: BugReportFilter
+      offset: Int = 0
+      limit: Int = 20
+    ): BugReportConnection!
+    bugReports(
+      filter: BugReportFilter
+      offset: Int = 0
+      limit: Int = 20
+    ): BugReportConnection!
+    bugReport(id: ID!): BugReport!
   }
 
   type Mutation {
@@ -1670,6 +1739,13 @@ export const typeDefs = /* GraphQL */ `
     # viewer's own items.
     markInboxItemRead(id: ID!): InboxItem!
     markAllInboxItemsRead: Int!
+
+    # Bug reports — filing is open to every authenticated role; the review
+    # operations (claim, resolve, and the all-reports read) are reserved to
+    # the technical roles, enforced on the server.
+    fileBugReport(input: FileBugReportInput!): BugReport!
+    claimBugReport(id: ID!): BugReport!
+    resolveBugReport(id: ID!, input: ResolveBugReportInput!): BugReport!
     exportAttendance(
       filter: AttendanceFilter
       format: ExportFormat = XLSX

@@ -179,7 +179,7 @@ export const permissions = pgTable(
 	(table) => [
 		check(
 			"ck_permissions_module",
-			sql`module_code in ('jobs', 'planning', 'performance', 'settings', 'audit-log', 'shoptify')`,
+			sql`module_code in ('jobs', 'planning', 'performance', 'settings', 'audit-log', 'shoptify', 'bug-reports')`,
 		),
 		index("idx_permissions_module").on(table.moduleCode),
 	],
@@ -239,7 +239,7 @@ export const modules = pgTable(
 	() => [
 		check(
 			"ck_modules_code",
-			sql`code in ('jobs', 'planning', 'performance', 'settings', 'audit-log', 'shoptify')`,
+			sql`code in ('jobs', 'planning', 'performance', 'settings', 'audit-log', 'shoptify', 'bug-reports')`,
 		),
 	],
 );
@@ -313,7 +313,7 @@ export const systemAuditLogs = pgTable(
 	(table) => [
 		check(
 			"ck_audit_module",
-			sql`module_code is null or module_code in ('jobs', 'planning', 'performance', 'settings', 'audit-log', 'shoptify')`,
+			sql`module_code is null or module_code in ('jobs', 'planning', 'performance', 'settings', 'audit-log', 'shoptify', 'bug-reports')`,
 		),
 		index("idx_audit_user").on(table.userId),
 		index("idx_audit_resource").on(table.resourceType, table.resourceId),
@@ -878,6 +878,53 @@ export const violationTickets = pgTable(
 );
 
 /* ------------------------------------------------------------------ */
+/* Bug reports                                                         */
+/* ------------------------------------------------------------------ */
+
+export const bugReports = pgTable(
+	"bug_reports",
+	{
+		id: text("id").primaryKey(),
+		/** The user who filed the report. */
+		reporterId: text("reporter_id")
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		/** The report's title, naming the error. */
+		title: text("title").notNull(),
+		/** Where the error occurred. */
+		location: text("location").notNull(),
+		state: text("state").default("OPEN").notNull(),
+		/** The reviewer who claimed the report; set on `IN_PROGRESS`. */
+		claimedBy: text("claimed_by").references(() => user.id, {
+			onDelete: "set null",
+		}),
+		claimedAt: timestampMs("claimed_at"),
+		/** Mandatory on `FIXED`: the fixed record's title. */
+		fixedTitle: text("fixed_title"),
+		/** Mandatory on `FIXED`: what was fixed. */
+		fixedContent: text("fixed_content"),
+		/** The reviewer who resolved the report; set on `FIXED`. */
+		resolvedBy: text("resolved_by").references(() => user.id, {
+			onDelete: "set null",
+		}),
+		resolvedAt: timestampMs("resolved_at"),
+		createdAt: createdAt(),
+	},
+	(table) => [
+		check(
+			"ck_bug_reports_state",
+			sql`state in ('OPEN', 'IN_PROGRESS', 'FIXED')`,
+		),
+		// Newest-first reviewer listing and the reporter's own history.
+		index("idx_bug_reports_reporter_created").on(
+			table.reporterId,
+			table.createdAt,
+		),
+		index("idx_bug_reports_created").on(table.createdAt),
+	],
+);
+
+/* ------------------------------------------------------------------ */
 /* Platform settings, notifications, exports                           */
 /* ------------------------------------------------------------------ */
 
@@ -896,7 +943,7 @@ export const appSettings = pgTable(
 	(table) => [
 		check(
 			"ck_app_settings_module",
-			sql`module_code in ('jobs', 'planning', 'performance', 'settings', 'audit-log', 'shoptify')`,
+			sql`module_code in ('jobs', 'planning', 'performance', 'settings', 'audit-log', 'shoptify', 'bug-reports')`,
 		),
 		uniqueIndex("uq_app_settings_module_key").on(table.moduleCode, table.key),
 		index("idx_app_settings_module").on(table.moduleCode),

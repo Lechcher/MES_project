@@ -27,6 +27,7 @@ export const MES_MODULE_CODES = [
   "audit-log",
   "telegram",
   "shoptify",
+  "bug-reports",
 ] as const;
 
 export type MesModuleCode = (typeof MES_MODULE_CODES)[number];
@@ -101,6 +102,17 @@ export const MES_APP_ACCESS: Record<
     DEPT_HEAD: "HIDDEN",
     EMPLOYEE: "HIDDEN",
   },
+  // Bug reports are viewer-personal at the app level: every signed-in role
+  // files reports and reads back its own. The review history inside the app
+  // is permission-gated, not app-gated — the shell only decides what it
+  // offers.
+  "bug-reports": {
+    SUPER_ADMIN: "PERSONAL",
+    TECH_LEAD: "PERSONAL",
+    HR_MANAGER: "PERSONAL",
+    DEPT_HEAD: "PERSONAL",
+    EMPLOYEE: "PERSONAL",
+  },
 };
 
 export interface MesAppDescriptor {
@@ -163,6 +175,13 @@ export const MES_APPS: MesAppDescriptor[] = [
     shortLabel: "Shopify",
     href: "/shoptify",
     description: "Multi-store orders, catalog, customers, and finance.",
+  },
+  {
+    code: "bug-reports",
+    name: "Bug Reports",
+    shortLabel: "Bug Reports",
+    href: "/bug-reports",
+    description: "Report the errors you hit and follow their fixes.",
   },
 ];
 

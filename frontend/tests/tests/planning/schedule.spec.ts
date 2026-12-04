@@ -173,9 +173,10 @@ test("the editor's time controls stay inside their own column", async ({
     await expect(schedule.dialog).toBeVisible();
 
     const rows = await schedule.timeControlRows();
-    expect(rows.length, `${category} renders its time controls`).toBeGreaterThan(
-      0,
-    );
+    expect(
+      rows.length,
+      `${category} renders its time controls`,
+    ).toBeGreaterThan(0);
 
     for (const row of rows) {
       for (const cell of row.cells) {

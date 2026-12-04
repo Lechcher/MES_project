@@ -7,12 +7,15 @@ import type { DatabaseHandle } from "./index";
 import {
 	attachments as attachmentsTable,
 	attendanceRecords,
+	bugReports,
 	departments,
 	kpiMonthlySummaries,
 	kpiScoreEvents,
 	leaveBalanceEntries,
 	leaveRequests,
 	overtimeRecords,
+	permissions,
+	rolePermissions,
 	roles,
 	systemAuditLogs,
 	taskCompletionRequests,
@@ -113,13 +116,14 @@ describe("seedDatabase", () => {
 		expect(second.counts.users).toBe(15);
 		expect(second.counts.ticketStates).toBe(7);
 		expect(second.counts.leaveCodes).toBe(11);
-		expect(second.counts.modules).toBe(6);
+		expect(second.counts.modules).toBe(7);
 		expect(second.counts.roles).toBe(5);
-		expect(second.counts.permissions).toBe(32);
+		expect(second.counts.permissions).toBe(36);
 		expect(second.counts.kpiPointRules).toBe(9);
-		expect(second.counts.rolePermissions).toBe(101);
+		expect(second.counts.rolePermissions).toBe(112);
 		expect(second.counts.tasks).toBeGreaterThanOrEqual(55);
 		expect(second.counts.userNotifications).toBe(7);
+		expect(second.counts.bugReports).toBe(3);
 	});
 
 	test("the five demo accounts stay intact and staff supplement them", async () => {
@@ -502,6 +506,102 @@ describe("seedDatabase", () => {
 				),
 			);
 		expect(summary?.bonusForfeited).toBe(true);
+	});
+
+	test("bug reports cover each lifecycle state with their evidence", async () => {
+		const users = await db.select().from(user);
+		const employee = users.find((row) => row.email === "employee@mes.local");
+		const head = users.find((row) => row.email === "dept.head@mes.local");
+		const techLead = users.find(
+			(row) => row.email === "tech.lead@mes.local",
+		);
+		const staff4 = users.find((row) => row.email === "mai.le@mes.local");
+		expect(employee && head && techLead && staff4).toBeTruthy();
+
+		const reports = await db.select().from(bugReports);
+		expect(reports).toHaveLength(3);
+
+		// One report per lifecycle state: an employee's unclaimed report, a
+		// staff member's report a tech lead is fixing, and a department
+		// head's resolved report carrying its full fix record.
+		const open = reports.find((row) => row.state === "OPEN");
+		const inProgress = reports.find((row) => row.state === "IN_PROGRESS");
+		const fixed = reports.find((row) => row.state === "FIXED");
+		expect(open?.reporterId).toBe(employee?.id);
+		expect(open?.claimedBy).toBeNull();
+		expect(open?.fixedTitle).toBeNull();
+
+		expect(inProgress?.reporterId).toBe(staff4?.id);
+		expect(inProgress?.claimedBy).toBe(techLead?.id);
+		expect(inProgress?.claimedAt).toBeInstanceOf(Date);
+		expect(inProgress?.resolvedBy).toBeNull();
+
+		expect(fixed?.reporterId).toBe(head?.id);
+		expect(fixed?.claimedBy).toBe(techLead?.id);
+		expect(fixed?.resolvedBy).toBe(techLead?.id);
+		expect(fixed?.fixedTitle).toBe("Dragging a schedule bar jumps to the wrong week");
+		expect(fixed?.fixedContent).toContain("drag handler");
+		expect(fixed?.resolvedAt).toBeInstanceOf(Date);
+
+		// Every report owns its evidence image, and the fixed one also owns
+		// the after-fix image its resolution records.
+		const evidence = await db
+			.select()
+			.from(attachmentsTable)
+			.where(eq(attachmentsTable.ownerType, "BUG_REPORT"));
+		for (const report of reports) {
+			const own = evidence.filter((row) => row.ownerId === report.id);
+			expect(own.length).toBeGreaterThanOrEqual(1);
+		}
+		const afterFix = evidence.filter(
+			(row) => row.fileName === "after-fix.png",
+		);
+		expect(afterFix).toHaveLength(1);
+		expect(afterFix[0]?.ownerId).toBe(fixed?.id ?? "");
+	});
+
+	test("bug-report permissions follow the documented role matrix", async () => {
+		const roleRows = await db.select().from(roles);
+		const permissionRows = await db.select().from(permissions);
+		const grants = await db.select().from(rolePermissions);
+		const permissionIdByCode = new Map(
+			permissionRows.map((row) => [row.code, row.id]),
+		);
+		const grantCodes = (roleCode: string): Set<string> => {
+			const role = roleRows.find((row) => row.code === roleCode);
+			return new Set(
+				grants
+					.filter((row) => row.roleId === role?.id)
+					.map((row) => permissionIdByCode.get(row.permissionId) ?? ""),
+			);
+		};
+
+		// Every role may file a report.
+		for (const roleCode of [
+			"SUPER_ADMIN",
+			"TECH_LEAD",
+			"HR_MANAGER",
+			"DEPT_HEAD",
+			"EMPLOYEE",
+		]) {
+			expect(grantCodes(roleCode).has("bug-reports.report.create")).toBe(true);
+		}
+
+		// Review is reserved to the technical roles.
+		for (const roleCode of ["SUPER_ADMIN", "TECH_LEAD"]) {
+			expect(grantCodes(roleCode).has("bug-reports.review.read")).toBe(true);
+			expect(grantCodes(roleCode).has("bug-reports.review.claim")).toBe(true);
+			expect(grantCodes(roleCode).has("bug-reports.review.resolve")).toBe(
+				true,
+			);
+		}
+		for (const roleCode of ["HR_MANAGER", "DEPT_HEAD", "EMPLOYEE"]) {
+			expect(grantCodes(roleCode).has("bug-reports.review.read")).toBe(false);
+			expect(grantCodes(roleCode).has("bug-reports.review.claim")).toBe(false);
+			expect(grantCodes(roleCode).has("bug-reports.review.resolve")).toBe(
+				false,
+			);
+		}
 	});
 
 	test("the in-app inbox seeds read and unread items for the demo accounts", async () => {

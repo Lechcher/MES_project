@@ -71,6 +71,12 @@ export const MUTATION_AREAS: Record<string, readonly ChangeArea[] | null> = {
 	previewTaskImport: null,
 	commitTaskImport: ["tickets"],
 
+	// Bug reports — every write changes the reviewer's history and, for a
+	// filing, the reporter's own list.
+	fileBugReport: ["bugReports"],
+	claimBugReport: ["bugReports"],
+	resolveBugReport: ["bugReports"],
+
 	// Settings & IAM.
 	createUser: ["users"],
 	updateUser: ["users"],

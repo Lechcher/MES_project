@@ -55,6 +55,9 @@ const DOCUMENTED_QUERIES = [
 	"notifications",
 	"inboxItems",
 	"unreadInboxCount",
+	"myBugReports",
+	"bugReports",
+	"bugReport",
 	"auditLogs",
 	"moduleActivity",
 	"shoptifyStores",
@@ -141,6 +144,9 @@ const DOCUMENTED_MUTATIONS = [
 	"shoptifyExportProducts",
 	"markInboxItemRead",
 	"markAllInboxItemsRead",
+	"fileBugReport",
+	"claimBugReport",
+	"resolveBugReport",
 ] as const;
 
 function enumValues(name: string): string[] {

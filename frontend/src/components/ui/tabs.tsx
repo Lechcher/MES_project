@@ -3,6 +3,7 @@
 import { Tabs as TabsPrimitive } from "@base-ui/react/tabs";
 import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "cn";
+import { useEffect, useRef } from "react";
 
 function Tabs({
   className,
@@ -24,9 +25,15 @@ function Tabs({
 
 const tabsListVariants = cva(
   // A long row scrolls inside the list instead of pushing the page wide:
-  // `w-fit` keeps the list hugging its triggers, `max-w-full overflow-x-auto`
-  // caps it at the container when the labels do not all fit.
-  "group/tabs-list inline-flex w-fit max-w-full items-center justify-center overflow-x-auto rounded p-[3px] text-muted-foreground group-data-horizontal/tabs:h-8 group-data-vertical/tabs:h-fit group-data-vertical/tabs:flex-col data-[variant=line]:rounded-none",
+  // `w-fit` keeps the list hugging its triggers and `max-w-full
+  // overflow-x-auto` caps it at the container when the labels do not all fit —
+  // start-aligned, because `justify-center` would center the overflow itself,
+  // cutting the row on both edges and starting the scroll mid-row. The
+  // scrollbar itself is hidden (`scrollbar-width: none` keeps the row
+  // scrollable) — a scrollbar on a tab row reads as chrome noise — and each
+  // edge that still has tabs beyond it fades instead, so the row never loses
+  // its cue that it scrolls (see the `tabs-list` fade block in globals.css).
+  "group/tabs-list inline-flex w-fit max-w-full items-center justify-start overflow-x-auto [scrollbar-width:none] rounded p-[3px] text-muted-foreground group-data-horizontal/tabs:h-8 group-data-vertical/tabs:h-fit group-data-vertical/tabs:flex-col data-[variant=line]:rounded-none",
   {
     variants: {
       variant: {
@@ -45,8 +52,39 @@ function TabsList({
   variant = "default",
   ...props
 }: TabsPrimitive.List.Props & VariantProps<typeof tabsListVariants>) {
+  const listRef = useRef<HTMLDivElement | null>(null);
+
+  // Mark the edges that still have tabs beyond them. The scrollbar is hidden
+  // and the mask fade needs to know which ends are cut, so the first and last
+  // triggers are observed against the list itself: a trigger that is not fully
+  // visible means more tabs lie past that edge. Root margin keeps a
+  // sub-pixel-short edge from counting as overflow.
+  useEffect(() => {
+    const list = listRef.current;
+    if (!list) return;
+    const first = list.firstElementChild;
+    const last = list.lastElementChild;
+    if (!first || !last) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          list.toggleAttribute(
+            entry.target === first ? "data-more-start" : "data-more-end",
+            entry.intersectionRatio < 1,
+          );
+        }
+      },
+      { root: list, threshold: 1, rootMargin: "1px" },
+    );
+    observer.observe(first);
+    observer.observe(last);
+    return () => observer.disconnect();
+  }, []);
+
   return (
     <TabsPrimitive.List
+      ref={listRef}
       data-slot="tabs-list"
       data-variant={variant}
       className={cn(tabsListVariants({ variant }), className)}
