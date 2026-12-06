@@ -568,21 +568,32 @@ Compose stack. The reverse proxy is the
 only published app entry point, so the browser never talks to the API directly —
 the frontend's same-origin route handlers reach it over the compose network.
 
+The repository ships two environments that can run side by side: the
+**production** stack described in this section, and a disposable
+[**development** stack](#the-development-stack-dependency-only) — only the
+backing services (PostgreSQL, Garage, Mailpit, monitoring) — for host-run
+`bun run dev` / `bun run test`. See the dev subsection below, and
+[`DEPLOYMENT.md`](DEPLOYMENT.md) for the full matrix.
+
 Prerequisites: Docker (or Podman with the Compose provider) and a running engine.
 Images are built locally from the committed sources and lockfiles. On a host
 whose runtime cannot create bridge networks, the same stack runs as a single
 Podman pod from two tracked scripts — see
 [Run as a Podman pod](#run-as-a-podman-pod-one-shared-network-namespace) below.
+The complete deployment runbook — both environments, both paths, configuration,
+verification, backups, and troubleshooting — is
+[`DEPLOYMENT.md`](DEPLOYMENT.md).
 
 ### Bring the stack up
 
 ```bash
 cd docker
-cp .env.example .env      # then fill in the required secrets
-docker compose up -d --build
+cp .env.example .env.prod   # then fill in the required secrets
+docker compose --env-file .env.prod -f docker-compose.yml -f docker-compose.prod.yml up -d --build
 ```
 
-`.env` is gitignored; only `.env.example` is tracked. Required values:
+`docker/.env.prod` is gitignored; only `.env.example` is tracked. (The legacy
+`docker/.env` is still honored when `.env.prod` is absent.) Required values:
 
 | Variable | Purpose |
 | --- | --- |
@@ -603,11 +614,11 @@ access key once:
 ./init-garage.sh
 ```
 
-It prints `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY`; put them in `docker/.env`
+It prints `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY`; put them in `docker/.env.prod`
 and restart the backend:
 
 ```bash
-docker compose up -d backend
+docker compose --env-file .env.prod -f docker-compose.yml -f docker-compose.prod.yml up -d backend
 ```
 
 The API refuses to start in production without a complete storage group, so this
@@ -633,15 +644,19 @@ The running service is in production posture, and the seed refuses in production
 Load demo data with a one-off development override against the same database:
 
 ```bash
-docker compose exec -e NODE_ENV=development backend bun run db:seed
+docker compose --env-file .env.prod -f docker-compose.yml -f docker-compose.prod.yml \
+  exec -e NODE_ENV=development backend bun run db:seed
 ```
 
 ### Stop
 
 ```bash
-docker compose down          # keeps state (named volumes and docker/volumes)
-docker compose down -v       # also removes the named volumes and their data
-./pod-down.sh                # the pod path: same, plus --purge for the volumes
+docker compose --env-file .env.prod -f docker-compose.yml -f docker-compose.prod.yml down  # keeps state
+docker compose --env-file .env.prod -f docker-compose.yml -f docker-compose.prod.yml down -v
+# or the pod path:
+./pod-down.sh                # remove the prod pod; keep state volumes
+./pod-down.sh --purge        # also remove the state volumes
+./pod-down.sh --env dev --purge   # the dev environment and its garage-dev directory
 ```
 
 State lives in named volumes (`pgdata` for the database, `backend-data` for the
@@ -681,7 +696,7 @@ one command:
   Archives are plain copies of application data (password hashes included) —
   keep them with the same care as the database itself.
 - Not captured: Mailpit mail history and Caddy state (disposable), and
-  `docker/.env` (credentials — keep it together with your backups). The
+  `docker/.env.prod` (credentials — keep it together with your backups). The
   archive does carry the Garage access-key credentials that Garage itself
   stores in its metadata database; a restore needs them to keep attachments
   working.
@@ -706,16 +721,16 @@ Restore picks an archive and puts it back:
 ```
 
 **Fresh checkout / lost `.env`.** Clone the repo, `cd docker`, recreate
-`docker/.env` (reuse the original values so sessions and S3 keys keep working),
+`docker/.env.prod` (reuse the original values so sessions and S3 keys keep working),
 build and restore:
 
 ```bash
 cp .env.example .env          # fill in the original values
-docker compose up -d --build  # images only; the data still comes from the archive
+docker compose --env-file .env.prod -f docker-compose.yml -f docker-compose.prod.yml up -d --build  # images only; the data still comes from the archive
 ./restore.sh database/mes-backup-<timestamp>.tar.gz
 ```
 
-If `docker/.env` is lost, recreate it from `.env.example` with fresh secrets,
+If `docker/.env.prod` is lost, recreate it from `.env.example` with fresh secrets,
 restore the archive, then run `./init-garage.sh`: it is idempotent and prints
 the S3 access-key secret the restored Garage already holds. A new
 `BETTER_AUTH_SECRET` invalidates existing sessions — users sign in again.
@@ -732,28 +747,28 @@ Restore with the same or a newer checkout; migrations only run forward.
 
 The stack ships with a small monitoring tier — `prometheus` (metrics store),
 `grafana` (dashboards), `postgres_exporter` (database metrics), and `cadvisor`
-(container CPU/memory/network) — all started by the same `docker compose up -d`.
+(container CPU/memory/network) — all started by the same bring-up command.
 
 - **Open it:** <http://localhost:8080/grafana> — the same origin as the app.
   Two credentials are asked for: Caddy's HTTP basic auth (`GRAFANA_BASIC_AUTH_USER`
-  / `GRAFANA_BASIC_AUTH_HASH` from `docker/.env`), then Grafana's admin sign-in
+  / `GRAFANA_BASIC_AUTH_HASH` from `docker/.env.prod`), then Grafana's admin sign-in
   (`GRAFANA_ADMIN_USER` / `GRAFANA_ADMIN_PASSWORD`).
 - **Dashboards** (MES — Stack overview, MES — PostgreSQL) are provisioned from
   the tracked files in `docker/grafana/` — no UI setup after a deploy. The
   datasource points at `http://prometheus:9090`.
 - **What is measured:** every service's container CPU, memory, and network
   traffic; PostgreSQL connection counts, transaction rate, and buffer-cache hit
-  ratio; Garage metrics when `GARAGE_METRICS_TOKEN` is set (open `docker/.env`).
+  ratio; Garage metrics when `GARAGE_METRICS_TOKEN` is set (open `docker/.env.prod`).
 - **Retention:** 15 days in the `prometheus-data` volume. Both `prometheus-data`
-  and `grafana-data` survive `docker compose down`/`up`; only `down -v` removes
+  and `grafana-data` survive `down`/`up`; only `down -v` removes
   them.
 - **Direct access (tooling):** Prometheus's own UI at
   <http://127.0.0.1:9090> — loopback only, so the full metrics picture never
   leaves the machine. The exporters publish nothing.
-- **Rotate credentials:** edit the variables in `docker/.env` (regenerate the
+- **Rotate credentials:** edit the variables in `docker/.env.prod` (regenerate the
   basic-auth hash with `docker run --rm docker.io/library/caddy:2 caddy
   hash-password --plaintext '<new-password>'`), then
-  `docker compose up -d grafana caddy`.
+  `docker compose --env-file .env.prod -f docker-compose.yml -f docker-compose.prod.yml up -d grafana caddy`.
 - **Not included (by design):** alerting (no Alertmanager), log aggregation (no
   Loki), and request-level RED metrics from the backend. Container, database,
   and storage monitoring only — those follow-ups do not need any of this torn
@@ -763,7 +778,7 @@ The stack ships with a small monitoring tier — `prometheus` (metrics store),
 
 Use this when the host's container runtime cannot create bridge networks — on a
 Podman host where netavark intermittently fails with `Netlink error: Operation
-not supported (os error 95)`, `docker compose up -d` dies creating the project
+not supported (os error 95)`, `docker compose ... up` dies creating the project
 network. The whole stack then runs in a single Podman pod: one shared network
 namespace, peers reachable on `127.0.0.1`, and service names resolving through
 each container's `/etc/hosts` entry. A host with working bridges keeps using
@@ -773,11 +788,11 @@ Two tracked scripts bring the pod up and down:
 
 ```bash
 cd docker
-./pod-up.sh        # build what changed, create the pod, start everything, drill
-./pod-down.sh      # remove the pod; add --purge to also drop the state volumes
+./pod-up.sh --env prod   # build what changed, create pod mes-prod, start everything, drill
+./pod-down.sh --env prod # remove the pod; add --purge to also drop the state volumes
 ```
 
-`pod-up.sh` sources `docker/.env` itself — never source it by hand: its bcrypt
+`pod-up.sh` sources `docker/.env.prod` itself (falling back to the legacy `docker/.env` with a warning) — never source it by hand: its bcrypt
 hash contains `$`, which a shell `source` expands into a broken value. The
 script then checks the published ports, creates the pod, and starts the
 services in dependency order with real waits: postgres, garage and mailpit
@@ -823,9 +838,11 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/grafana/         
 curl -s 'http://127.0.0.1:9090/api/v1/targets' | grep -o '"health":"[a-z]*"'                      # up for every job
 ```
 
-Teardown is `./pod-down.sh` (add `--purge` to remove the volumes too). The
-named volumes persist, so a later `./pod-up.sh` — or `docker compose up -d` —
-reuses them.
+Teardown is `./pod-down.sh --env prod` (add `--purge` to remove the volumes too).
+The named volumes persist, so a later `./pod-up.sh --env prod` — or the Compose
+command above — reuses them. Pods created by older versions are named `mes`;
+this release renames the production pod to `mes-prod` (see
+[`DEPLOYMENT.md`](DEPLOYMENT.md) for the one-time migration).
 
 The stack runs in production posture, so the seed refuses and no demo account
 exists until an operator loads one. For a development pod, load the demo data
@@ -839,7 +856,7 @@ podman exec -e NODE_ENV=development backend bun run db:seed
 
 The `mcp` member carries no credential: it reads `MES_API_URL` (defaulting to
 `http://backend:3001` inside the pod) and `MES_AGENT_TOKEN` from the same
-`docker/.env` the rest of the stack sources, and an unset token makes it fail
+`docker/.env.prod` (or the legacy `docker/.env`) the rest of the stack sources, and an unset token makes it fail
 loudly at startup instead of running anonymously. It publishes no port; a
 client on the same host speaks MCP over stdio through the container runtime:
 
@@ -854,6 +871,68 @@ keeper rather than a server: a detached stdio server gets EOF on its stdin and
 exits cleanly, which `--restart` would turn into a restart loop. Each exec is
 one session, so a client that reconnects starts a fresh one. See `mcp/README.md`
 for the tool surface, the client configuration, and the stable failure codes.
+
+### The development stack (dependency-only)
+
+The dev stack is a disposable companion for host-run development and tests: it
+runs **only the backing services** — PostgreSQL, Garage, Mailpit, Prometheus,
+Grafana (+ the postgres exporter) — and nothing else. The API, web client and
+MCP service run on the host (`bun run dev` / `bun run test`), not in the
+stack. It exists so tests and the dev server run against real services
+without touching production state.
+
+```bash
+cd docker
+cp .env.dev.example .env.dev   # dev-only secrets; never the production ones
+./pod-up.sh --env dev          # or: docker compose --env-file .env.dev \
+                               #   -f docker-compose.yml -f docker-compose.dev.yml up -d
+```
+
+What you get, on dev-specific ports (production keeps its own on the same host):
+
+| Service | Dev endpoint | Notes |
+| --- | --- | --- |
+| PostgreSQL | `localhost:5433` | role `mes`, db `mes`; dev password from `.env.dev` |
+| Garage S3 | `http://localhost:3901` (admin `:3904`) | separate store under `docker/volumes/garage-dev/` |
+| Mailpit | SMTP `localhost:1026`, UI `http://localhost:8026` | captured mail, no real delivery |
+| Grafana | `http://localhost:3002` | dev admin from `.env.dev`; no basic-auth layer |
+| Prometheus | `http://127.0.0.1:9091` | loopback only; no cadvisor (rootless limitation) |
+
+Port `8081` is deliberately unused — dev publishes no web origin.
+
+Point the host toolchain at it (these go in `backend/.env` or the environment):
+
+```bash
+MES_DATABASE_URL=postgres://mes:<dev-password>@localhost:5433/mes
+MES_TEST_DATABASE_URL=postgres://mes:<dev-password>@localhost:5433/postgres
+S3_ENDPOINT=http://localhost:3901
+# S3_ACCESS_KEY_ID / S3_SECRET_ACCESS_KEY: from `./init-garage.sh --env dev`
+MES_SMTP_URL=smtp://localhost:1026
+```
+
+Then:
+
+```bash
+cd backend
+bun run db:migrate      # create the schema on the dev database
+bun run db:seed         # demo data (development only; refuses in production)
+bun run test            # backend suite — each file creates its own database
+cd ../frontend
+bun run test            # frontend unit tests (no services needed)
+```
+
+`MES_TEST_DATABASE_URL` targets the maintenance database (`postgres`); each
+test file creates and drops an isolated database there, so a suite run never
+touches the seeded `mes` database. Reset the whole dev stack any time:
+
+```bash
+./pod-down.sh --env dev --purge   # pod + mes-dev-* volumes + volumes/garage-dev/
+./pod-up.sh --env dev             # fresh, empty stack
+```
+
+Dev state never mixes with production: different pod (`mes-dev`), different
+volume names, a different Garage directory, and a separate env file. Dev has no
+backup — it is disposable by design.
 
 ### Bundled vs external Garage
 

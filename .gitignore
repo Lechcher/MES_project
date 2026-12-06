@@ -59,6 +59,8 @@ package-lock.json
 # docker local state and secrets
 /docker/volumes/
 /docker/.env
+/docker/.env.dev
+/docker/.env.prod
 /docker/database/
 
 # upstream source clone the vendored telegram-web build is rebuilt from

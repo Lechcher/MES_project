@@ -1,0 +1,33 @@
+# Prometheus scrape configuration for the MES DEVELOPMENT environment
+# (docs/DEPLOYMENT.md). Mounted read-only into the dev prometheus by
+# docker-compose.dev.yml / pod-up.sh --env dev.
+#
+# The dev stack has no cadvisor (it cannot watch cgroups on a rootless
+# runtime), so its job is absent here — everything else mirrors prometheus.yml.
+# The Garage token handling is identical: the entrypoint writes
+# /tmp/garage-metrics-token from GARAGE_METRICS_TOKEN and the job reads it via
+# credentials_file, so no secret appears in this tracked file.
+
+global:
+  scrape_interval: 15s
+  scrape_timeout: 10s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  # PostgreSQL internals (connections, transactions, cache effectiveness).
+  - job_name: postgres
+    static_configs:
+      - targets: ["postgres_exporter:9187"]
+
+  # Garage serves Prometheus metrics on its admin port (3903).
+  - job_name: garage
+    authorization:
+      type: Bearer
+      credentials_file: /tmp/garage-metrics-token
+    static_configs:
+      - targets: ["garage:3903"]
+    metrics_path: /metrics

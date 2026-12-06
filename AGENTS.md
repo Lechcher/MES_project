@@ -104,7 +104,7 @@ This repository uses a single-branch workflow on `main`. All changes are committ
 
 - Run unit tests before every commit; all tests must pass.
 - Playwright e2e tests require dev servers (frontend:3000, backend:3001) to be running.
-- The whole system also runs as containers from `docker/` (frontend, backend, bundled Garage S3, Mailpit, Caddy); see [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) §14 for the one-command workflow.
+- The whole system also runs as containers from `docker/`, in two environments: production (`mes-prod`, full stack) and development (`mes-dev`, backing services only — Postgres/Garage/Mailpit/monitoring — for host-run `bun run dev` / `bun run test`). Bring-up is `./pod-up.sh --env prod|dev` (Podman pod) or `docker compose --env-file .env.<env> -f docker-compose.yml -f docker-compose.<env>.yml up -d --build`; see [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
 - Sentry errors are captured automatically when `SENTRY_DSN`/`NEXT_PUBLIC_SENTRY_DSN` are configured.
 - Check Sentry for new issues after triggering errors: `make-and-change` org → `mes_project` project.
 

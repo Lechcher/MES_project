@@ -1,0 +1,180 @@
+# MES container stack — PRODUCTION override. Use with the shared base:
+#
+#   docker compose --env-file .env.prod -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+#
+# (.env falls back for compatibility with pre-split checkouts; .env.prod is the
+# documented file. Never commit either.)
+#
+# This is the full stack: the shared services from the base file plus the
+# application (API, web client), the reverse proxy that is the single public
+# origin, and cadvisor. Published ports match the pre-split stack exactly:
+# 8080 (proxy), 5432, 3900/3903, 1025/8025, 127.0.0.1:9090. Volume names match
+# the pre-split `mes_*` volumes, so existing production state carries over.
+
+name: mes-prod
+
+services:
+  postgres:
+    ports:
+      - "5432:5432" # for local tooling (psql, pgcli, etc.)
+    volumes:
+      # PostgreSQL 18+ images keep versioned data directories, so the mount is
+      # the parent /var/lib/postgresql (see docker-library/postgres#1259).
+      - pgdata:/var/lib/postgresql
+
+  garage:
+    ports:
+      - "3900:3900" # S3 API (host tooling: rclone, curl)
+      - "3903:3903" # admin API
+    volumes:
+      - ./volumes/garage/meta:/var/lib/garage/meta
+      - ./volumes/garage/data:/var/lib/garage/data
+
+  mailpit:
+    volumes:
+      - mailpit-data:/data
+    ports:
+      - "1025:1025" # SMTP
+      - "8025:8025" # web UI
+
+  backend:
+    build:
+      context: ../backend
+      dockerfile: ../docker/backend/Dockerfile
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?set BETTER_AUTH_SECRET in the environment file}
+      BETTER_AUTH_URL: ${MES_PUBLIC_ORIGIN:-http://localhost:8080}
+      MES_WEB_ORIGIN: ${MES_PUBLIC_ORIGIN:-http://localhost:8080}
+      MES_API_PORT: "3001"
+      MES_DATABASE_URL: postgres://mes:${POSTGRES_PASSWORD}@postgres:5432/mes
+      MES_EXPORT_DIR: /app/backend/data/exports
+      S3_ENDPOINT: http://garage:3900
+      S3_REGION: garage
+      S3_BUCKET: ${S3_BUCKET:-ticket-jobs-attachment-files}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-}
+      MES_SMTP_URL: ${MES_SMTP_URL:-smtp://mailpit:1025}
+      MES_RESET_EMAIL_FROM: ${MES_RESET_EMAIL_FROM:-no-reply@mes.local}
+      TELEGRAM_BOT_ENABLED: ${TELEGRAM_BOT_ENABLED:-false}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_AI_BASE_URL: ${TELEGRAM_AI_BASE_URL:-}
+      TELEGRAM_AI_API_KEY: ${TELEGRAM_AI_API_KEY:-}
+      TELEGRAM_AI_MODEL: ${TELEGRAM_AI_MODEL:-}
+    volumes:
+      # Exports are still files on disk; the database lives in PostgreSQL.
+      - backend-data:/app/backend/data/exports
+    depends_on:
+      postgres:
+        condition: service_healthy
+      garage:
+        condition: service_started
+      mailpit:
+        condition: service_started
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "bun",
+          "-e",
+          "fetch('http://127.0.0.1:3001/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 20s
+
+  frontend:
+    build:
+      context: ../frontend
+      dockerfile: ../docker/frontend/Dockerfile
+      args:
+        NEXT_PUBLIC_SENTRY_DSN: ${NEXT_PUBLIC_SENTRY_DSN:-}
+        NEXT_PUBLIC_SENTRY_ENVIRONMENT: ${NEXT_PUBLIC_SENTRY_ENVIRONMENT:-production}
+    restart: unless-stopped
+    environment:
+      # Server-only: the same-origin route handlers call the API over the network.
+      MES_API_URL: http://backend:3001
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  prometheus:
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      # Tooling access only: the full metrics picture stays on loopback.
+      - "127.0.0.1:9090:9090"
+
+  grafana:
+    environment:
+      # Served behind Caddy on the single origin at /grafana (see Caddyfile):
+      # the proxy strips the prefix (handle_path) and this URL tells Grafana the
+      # public path its generated URLs must carry.
+      GF_SERVER_ROOT_URL: ${MES_PUBLIC_ORIGIN:-http://localhost:8080}/grafana
+      # HTTP port Grafana binds inside the stack. Leave at the default for
+      # compose bring-ups; in a shared-namespace (pod) bring-up the web client
+      # owns 3000, so change it there together with GRAFANA_UPSTREAM (caddy).
+      GF_SERVER_HTTP_PORT: ${GRAFANA_HTTP_PORT:-3000}
+    volumes:
+      - grafana-data:/var/lib/grafana
+
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:v0.52.0
+    restart: unless-stopped
+    volumes:
+      - /:/rootfs:ro
+      - /sys:/sys:ro
+      # /var/run is deliberately not mounted: a read-only /run breaks this
+      # stack's container runtime, and cAdvisor reads the cgroup filesystem
+      # directly for container metrics.
+      - /var/lib/containers:/var/lib/containers:ro
+    # No healthcheck: the image is distroless, so there is no shell to run one.
+
+  caddy:
+    image: docker.io/library/caddy:2
+    restart: unless-stopped
+    environment:
+      # Read by the Caddyfile's basic_auth placeholders for the /grafana route.
+      GRAFANA_BASIC_AUTH_USER: ${GRAFANA_BASIC_AUTH_USER:?set GRAFANA_BASIC_AUTH_USER in the environment file}
+      GRAFANA_BASIC_AUTH_HASH: ${GRAFANA_BASIC_AUTH_HASH:?set GRAFANA_BASIC_AUTH_HASH in the environment file}
+      # Read by the Caddyfile's Grafana upstream placeholder; must match the
+      # port GF_SERVER_HTTP_PORT gives Grafana (in a shared namespace the web
+      # client owns 3000 and Grafana moves — set both together).
+      GRAFANA_UPSTREAM: ${GRAFANA_UPSTREAM:-grafana:3000}
+      # Read by the Caddyfile's frontend upstream placeholder. Leave at the
+      # default for compose bring-ups; in a shared namespace the web client
+      # binds the namespace's primary address, so the runbook points this at
+      # the pod's name.
+      MES_FRONTEND_UPSTREAM: ${MES_FRONTEND_UPSTREAM:-frontend:3000}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    ports:
+      - "8080:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+      frontend:
+        condition: service_started
+
+volumes:
+  # Explicit names matching the pre-split stack, so existing production state
+  # carries over unchanged.
+  pgdata:
+    name: mes_pgdata
+  backend-data:
+    name: mes_backend-data
+  mailpit-data:
+    name: mes_mailpit-data
+  caddy-data:
+    name: mes_caddy-data
+  caddy-config:
+    name: mes_caddy-config
+  prometheus-data:
+    name: mes_prometheus-data
+  grafana-data:
+    name: mes_grafana-data

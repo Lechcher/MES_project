@@ -1,0 +1,77 @@
+# MES container stack — DEVELOPMENT override (dependencies only).
+# Use with the shared base:
+#
+#   docker compose --env-file .env.dev -f docker-compose.yml -f docker-compose.dev.yml up -d
+#
+# The dev environment runs ONLY the backing services a host-run checkout
+# needs — PostgreSQL, Garage (S3), Mailpit, Prometheus and Grafana (+ the
+# exporter) — so `bun run dev` / `bun run test` on the host work against a
+# real stack. The API, web client and MCP service are deliberately absent:
+# they run on the host, against these services:
+#
+#   PostgreSQL  localhost:5433   (MES_TEST_DATABASE_URL=postgres://mes:<password>@localhost:5433/postgres)
+#   Garage S3   localhost:3901   (admin: localhost:3904)
+#   Mailpit     smtp localhost:1026 · UI http://localhost:8026
+#   Grafana     http://localhost:3002  (dev admin from .env.dev)
+#   Prometheus  http://127.0.0.1:9091
+#
+# There is no web origin on 8081 (or anywhere) — start the web client with
+# `bun run dev` instead. State lives in mes-dev-* volumes and
+# docker/volumes/garage-dev/; `docker compose ... down -v` plus deleting that
+# directory resets the environment completely. Never share these with prod.
+
+name: mes-dev
+
+services:
+  postgres:
+    ports:
+      - "5433:5432"
+    volumes:
+      # PostgreSQL 18+ images keep versioned data directories, so the mount is
+      # the parent /var/lib/postgresql (see docker-library/postgres#1259).
+      - pgdata:/var/lib/postgresql
+
+  garage:
+    ports:
+      - "3901:3900" # S3 API (host tooling, host-run backend)
+      - "3904:3903" # admin API
+    volumes:
+      # :Z relabels the host dirs for a confined container (created as
+      # user_home_t otherwise); ignored on non-SELinux hosts.
+      - ./volumes/garage-dev/meta:/var/lib/garage/meta:Z
+      - ./volumes/garage-dev/data:/var/lib/garage/data:Z
+
+  mailpit:
+    volumes:
+      - mailpit-data:/data
+    ports:
+      - "1026:1025" # SMTP
+      - "8026:8025" # web UI
+
+  prometheus:
+    volumes:
+      # Dev scrape config: no cadvisor (unusable on a rootless runtime).
+      - ./prometheus.dev.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      # Tooling access only: loopback.
+      - "127.0.0.1:9091:9090"
+
+  grafana:
+    environment:
+      GF_SERVER_HTTP_PORT: "3002"
+      GF_SERVER_ROOT_URL: http://localhost:3002
+    volumes:
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "3002:3002"
+
+volumes:
+  pgdata:
+    name: mes-dev-pgdata
+  mailpit-data:
+    name: mes-dev-mailpit-data
+  prometheus-data:
+    name: mes-dev-prometheus-data
+  grafana-data:
+    name: mes-dev-grafana-data

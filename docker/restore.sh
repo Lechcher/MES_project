@@ -121,11 +121,13 @@ if ! wait_backend_health; then
 fi
 log "backend is healthy"
 
-origin="$(sed -n 's/^MES_PUBLIC_ORIGIN=//p' "$DOCKER_DIR/.env" | tail -1 | tr -d '"\r')"
+ENV_FILE_FOR_ORIGIN="$DOCKER_DIR/.env.prod"
+[ -f "$ENV_FILE_FOR_ORIGIN" ] || ENV_FILE_FOR_ORIGIN="$DOCKER_DIR/.env"
+origin="$(sed -n 's/^MES_PUBLIC_ORIGIN=//p' "$ENV_FILE_FOR_ORIGIN" | tail -1 | tr -d '"\r')"
 if ! command -v curl >/dev/null 2>&1; then
 	warn "curl not found — skipping the origin check"
 elif [ -z "$origin" ]; then
-	warn "MES_PUBLIC_ORIGIN is not set in .env — skipping the origin check"
+	warn "MES_PUBLIC_ORIGIN is not set in ${ENV_FILE_FOR_ORIGIN##*/} — skipping the origin check"
 else
 	answered="no"
 	for _ in $(seq 1 30); do

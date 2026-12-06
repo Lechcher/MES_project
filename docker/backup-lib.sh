@@ -28,12 +28,23 @@ case "$BACKUP_DIR" in
 esac
 
 # Compose command; override with COMPOSE=... (mirrors init-garage.sh).
-COMPOSE="${COMPOSE:-docker compose}"
+# Defaults to the PRODUCTION stack (base + prod override, with the prod env
+# file) so backups keep working after the dev/prod split. Dev is disposable
+# and intentionally not a backup target.
+if [ -z "${COMPOSE:-}" ]; then
+	if [ -f "$DOCKER_DIR/.env.prod" ]; then
+		COMPOSE="docker compose --env-file .env.prod -f docker-compose.yml -f docker-compose.prod.yml"
+	elif [ -f "$DOCKER_DIR/.env" ]; then
+		COMPOSE="docker compose --env-file .env -f docker-compose.yml -f docker-compose.prod.yml"
+	else
+		COMPOSE="docker compose -f docker-compose.yml -f docker-compose.prod.yml"
+	fi
+fi
 
 ARCHIVE_MEMBERS=(database.dump exports.tar garage-meta.tar garage-data.tar)
 
 # The PostgreSQL service and database names (compose service `postgres`,
-# POSTGRES_DB from docker/.env).
+# POSTGRES_DB from the environment file).
 PG_SERVICE=postgres
 PG_DB="${POSTGRES_DB:-mes}"
 
@@ -47,8 +58,8 @@ die() {
 timestamp() { date +%Y%m%d-%H%M%S; }
 
 require_env_file() {
-	if [ ! -f "$DOCKER_DIR/.env" ]; then
-		die "docker/.env is missing — copy docker/.env.example to docker/.env and fill it in (docs/DEVELOPMENT.md §14)."
+	if [ ! -f "$DOCKER_DIR/.env.prod" ] && [ ! -f "$DOCKER_DIR/.env" ]; then
+		die "docker/.env.prod (or the legacy docker/.env) is missing — copy docker/.env.example to docker/.env.prod and fill it in (docs/DEPLOYMENT.md)."
 	fi
 }
 
@@ -60,7 +71,7 @@ compose_project() {
 			$COMPOSE config 2>/dev/null | sed -n 's/^name:[[:space:]]*//p' | head -1 || true
 		)"
 		if [ -z "$MES_COMPOSE_PROJECT" ]; then
-			MES_COMPOSE_PROJECT="mes"
+			MES_COMPOSE_PROJECT="mes-prod"
 		fi
 	fi
 	printf '%s' "$MES_COMPOSE_PROJECT"

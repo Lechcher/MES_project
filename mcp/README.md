@@ -63,7 +63,7 @@ environment:
 
 ### From the container stack
 
-When the stack runs as a Podman pod (`docker/pod-up.sh`, see
+When the stack runs as a Podman pod (`docker/pod-up.sh --env prod`, see
 `docs/DEVELOPMENT.md` §14), the service runs as the pod's `mcp` member and the
 client on the same host connects through the container runtime instead:
 
@@ -80,7 +80,7 @@ client on the same host connects through the container runtime instead:
 
 The container carries its own environment — `MES_API_URL` (the API at
 `http://backend:3001` inside the pod) and `MES_AGENT_TOKEN` from the stack's
-`docker/.env` — so the client entry passes no secret, and nothing secret goes
+`docker/.env.prod` (or the legacy `docker/.env`) — so the client entry passes no secret, and nothing secret goes
 on the command line. The service publishes no port: this exec is the only way
 in. One exec is one session, so a client that reconnects starts a fresh one.
 
