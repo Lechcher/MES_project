@@ -162,6 +162,57 @@
       "overdueMark": "Overdue",
       "generalOperations": "General Operations"
     },
+    "board": {
+      "layout": "Layout",
+      "layoutBoard": "Board",
+      "layoutList": "List",
+      "lane": {
+        "req": "To accept",
+        "active": "Active",
+        "review": "In review",
+        "returned": "Returned",
+        "done": "Done"
+      },
+      "unassigned": "Unassigned",
+      "moving": "Moving…",
+      "laneEmpty": "No tickets in this lane",
+      "dropHere": "Drop here",
+      "cancelZone": "Drop here to cancel the ticket",
+      "doneWindowLabel": "Done window",
+      "doneWindow": {
+        "7d": "Last 7 days",
+        "30d": "Last 30 days",
+        "all": "All"
+      },
+      "doneHidden": "{count} older done tickets hidden",
+      "drop": {
+        "notOnBoard": "This ticket is not shown on the board.",
+        "doneIsTerminal": "A done or cancelled ticket cannot be moved.",
+        "onlyReviewCompletes": "Only a ticket in review completes when approved.",
+        "approverOnly": "Only approver roles can approve or return this ticket.",
+        "requestReviewOnly": "Only active or returned tickets can enter review.",
+        "acceptFromReq": "Only a requested ticket can be accepted.",
+        "reviewersReturn": "Only an approver can return this ticket.",
+        "cannotCancel": "You cannot cancel this ticket.",
+        "unknown": "That move is not allowed."
+      },
+      "previewDescription": "Ticket preview",
+      "previewAssignee": "Assignee",
+      "previewDeadline": "Deadline",
+      "previewProgress": "Progress",
+      "previewOpenFull": "Open full detail",
+      "laneOverflow": "{count} more not shown — refine the filters"
+    },
+    "inspector": {
+      "panelLabel": "Ticket details",
+      "loading": "Loading ticket…",
+      "openFullPage": "Open full page",
+      "close": "Close the details panel",
+      "detailsTab": "Details",
+      "historyTab": "History",
+      "unavailableTitle": "Ticket unavailable",
+      "unavailableDescription": "This ticket may have been removed or is out of your scope."
+    },
     "detail": {
       "backToList": "Back to list",
       "fallbackTitle": "Ticket",
@@ -220,7 +271,8 @@
       "progressStagePlanned": "of {planned} planned",
       "progressStageOpenEnded": "total open-ended",
       "progressLegacyMilestone": "{label} (legacy milestone)",
-      "journeyRejectedBecause": "Rejected because:"
+      "journeyRejectedBecause": "Rejected because:",
+      "journeyOpenStage": "View stage detail"
     },
     "create": {
       "title": "Create New Ticket",
@@ -339,6 +391,16 @@
       "uploadFailed": "The files could not be uploaded. Try again.",
       "retry": "Try again",
       "unresolvedSubmit": "{name} is not stored yet. Upload it, or remove it, before submitting."
+    },
+    "journeyDialog": {
+      "description": "Stage detail: {title}",
+      "decision": "Decision",
+      "requester": "Requester",
+      "decider": "Decider",
+      "decisionReason": "Decision reason",
+      "decidedAt": "Decided at",
+      "evidence": "Evidence files",
+      "requiredFix": "Required-fix files"
     }
   },
   "planning": {

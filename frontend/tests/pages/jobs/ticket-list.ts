@@ -51,9 +51,23 @@ export class TicketListPage extends BasePage {
     await this.waitForNetworkIdle();
   }
 
-  /** Navigate to a ticket's detail page by clicking its title link. */
+  /** Switch to the classic list layout when the board is showing. */
+  async showList() {
+    await this.page.getByRole("button", { name: /^list$/i }).click();
+    await this.waitForNetworkIdle();
+  }
+
+  /**
+   * Navigate to a ticket's detail page by clicking its title link. The board
+   * is the default layout and its cards are buttons, so switch to the list
+   * first when no matching link is on screen.
+   */
   async openTicket(title: string) {
-    await this.page.getByRole("link", { name: title }).click();
+    const link = this.page.getByRole("link", { name: title });
+    if ((await link.count()) === 0) {
+      await this.showList();
+    }
+    await link.click();
     await this.waitForNetworkIdle();
   }
 

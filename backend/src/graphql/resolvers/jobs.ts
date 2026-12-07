@@ -25,6 +25,7 @@ import {
 	logTaskProgress,
 	requestExtension,
 	returnTask,
+	moveTaskBoardPosition,
 	reviewTaskCompletionRequest,
 	reviewTaskRequest,
 	submitTaskCompletionRequest,
@@ -181,6 +182,18 @@ export const jobsMutation: Record<string, Resolver> = {
 		const scope = authorize(ctx, "reviewTaskCompletionRequest");
 		return toTaskCompletionRequest(
 			await reviewTaskCompletionRequest(ctx, scope, args.input),
+		);
+	},
+
+	moveTaskBoardPosition: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		const scope = authorize(ctx, "moveTaskBoardPosition");
+		return toTask(
+			await moveTaskBoardPosition(ctx, scope, {
+				taskId: args.taskId,
+				beforeTaskId: args.beforeTaskId ?? null,
+				afterTaskId: args.afterTaskId ?? null,
+			}),
 		);
 	},
 

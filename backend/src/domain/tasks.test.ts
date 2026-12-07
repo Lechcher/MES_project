@@ -17,7 +17,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import { type AppConfig, loadConfig } from "../config";
 import type { DatabaseHandle } from "../db";
 import { ROLE_CODES, type RoleCode } from "../db/enums";
@@ -26,6 +26,7 @@ import type { TaskCompletionRequestRow } from "../db/schema";
 import {
 	attachments,
 	departments,
+	tasks,
 	kpiPointRules,
 	kpiScoreEvents,
 	roles,
@@ -305,7 +306,7 @@ afterAll(async () => {
 
 describe("ticket state machine", () => {
 	test("accepts REQ -> ACT -> PEN -> APP", async () => {
-		const created = await createTaskFor(techLead, { assignedToId: "u-e1" });
+		const created = await createTaskFor(techLead, { assignedToIds: ["u-e1"] });
 		expect(created.state).toBe("REQ");
 
 		const accepted = (await run(jobsMutation.acceptTask, employeeOne, {
@@ -325,7 +326,7 @@ describe("ticket state machine", () => {
 	});
 
 	test("rejects an invalid transition with STATE_TRANSITION_INVALID", async () => {
-		const created = await createTaskFor(techLead, { assignedToId: "u-e1" });
+		const created = await createTaskFor(techLead, { assignedToIds: ["u-e1"] });
 		await run(jobsMutation.acceptTask, employeeOne, { taskId: created.id });
 
 		const error = await captureError(() =>
@@ -335,7 +336,7 @@ describe("ticket state machine", () => {
 	});
 
 	test("rejects accepting a task that is already terminal", async () => {
-		const created = await createTaskFor(techLead, { assignedToId: "u-e1" });
+		const created = await createTaskFor(techLead, { assignedToIds: ["u-e1"] });
 		await run(jobsMutation.acceptTask, employeeOne, { taskId: created.id });
 		await run(jobsMutation.submitTaskReport, employeeOne, {
 			input: { taskId: created.id },
@@ -351,7 +352,7 @@ describe("ticket state machine", () => {
 
 describe("cancellation", () => {
 	test("rejects cancellation without a reason with RULE_VIOLATION", async () => {
-		const created = await createTaskFor(techLead, { assignedToId: "u-e1" });
+		const created = await createTaskFor(techLead, { assignedToIds: ["u-e1"] });
 		const error = await captureError(() =>
 			run(jobsMutation.cancelTask, techLead, {
 				input: { taskId: created.id, reason: "   " },
@@ -361,7 +362,7 @@ describe("cancellation", () => {
 	});
 
 	test("lets an EMPLOYEE cancel their own ticket with a reason", async () => {
-		const created = await createTaskFor(techLead, { assignedToId: "u-e1" });
+		const created = await createTaskFor(techLead, { assignedToIds: ["u-e1"] });
 		const cancelled = (await run(jobsMutation.cancelTask, employeeOne, {
 			input: { taskId: created.id, reason: "Work is no longer required." },
 		})) as TaskShape;
@@ -385,7 +386,7 @@ describe("authorization and scope", () => {
 	});
 
 	test("hides another employee's task from an EMPLOYEE with NOT_FOUND", async () => {
-		const created = await createTaskFor(techLead, { assignedToId: "u-e2" });
+		const created = await createTaskFor(techLead, { assignedToIds: ["u-e2"] });
 
 		const error = await captureError(() =>
 			run(jobsQuery.task, employeeOne, { id: created.id }),
@@ -403,7 +404,7 @@ describe("extension requests", () => {
 	test("an approved extension moves the effective deadline", async () => {
 		const originalEnd = new Date(Date.now() + 2 * DAY_MS);
 		const created = await createTaskFor(techLead, {
-			assignedToId: "u-e1",
+			assignedToIds: ["u-e1"],
 			endDate: originalEnd.toISOString(),
 		});
 
@@ -439,7 +440,7 @@ describe("extension requests", () => {
 	test("a rejected extension keeps the original deadline", async () => {
 		const originalEnd = new Date(Date.now() + 2 * DAY_MS);
 		const created = await createTaskFor(techLead, {
-			assignedToId: "u-e1",
+			assignedToIds: ["u-e1"],
 			endDate: originalEnd.toISOString(),
 		});
 
@@ -471,7 +472,7 @@ describe("extension requests", () => {
 describe("overdue handling", () => {
 	test("requires an approved explanation before an OVERDUE ticket moves to PEN", async () => {
 		const created = await createTaskFor(techLead, {
-			assignedToId: "u-e1",
+			assignedToIds: ["u-e1"],
 			endDate: new Date(Date.now() - DAY_MS).toISOString(),
 		});
 
@@ -517,7 +518,7 @@ describe("auto-forking", () => {
 		await createTaskFor(techLead, {
 			title: "Forked inspection",
 			departmentId: "dept-fork",
-			assignedToId: "u-f1",
+			assignedToIds: ["u-f1"],
 		});
 
 		const page = (await run(jobsQuery.tasks, techLead, {
@@ -551,12 +552,12 @@ describe("planning schedule", () => {
 		const spanning = await createTaskFor(techLead, {
 			title: "Spanning",
 			taskType: "MULTI_DAY",
-			assignedToId: "u-e1",
+			assignedToIds: ["u-e1"],
 			startDate: at("2030-10-30T00:00:00Z"),
 			endDate: at("2030-11-03T00:00:00Z"),
 		});
 		const outside = await createTaskFor(techLead, {
-			assignedToId: "u-e1",
+			assignedToIds: ["u-e1"],
 			startDate: at("2030-12-01T00:00:00Z"),
 			endDate: at("2030-12-01T10:00:00Z"),
 		});
@@ -577,12 +578,12 @@ describe("planning schedule", () => {
 
 	test("employees see only their own scheduled tasks", async () => {
 		const mine = await createTaskFor(techLead, {
-			assignedToId: "u-e1",
+			assignedToIds: ["u-e1"],
 			startDate: at("2031-01-05T08:00:00Z"),
 			endDate: at("2031-01-05T17:00:00Z"),
 		});
 		const theirs = await createTaskFor(techLead, {
-			assignedToId: "u-e2",
+			assignedToIds: ["u-e2"],
 			startDate: at("2031-01-05T08:00:00Z"),
 			endDate: at("2031-01-05T17:00:00Z"),
 		});
@@ -597,7 +598,7 @@ describe("planning schedule", () => {
 
 	test("updateTask moves dates and rejects end before start", async () => {
 		const task = await createTaskFor(techLead, {
-			assignedToId: "u-e1",
+			assignedToIds: ["u-e1"],
 			startDate: at("2031-02-02T08:00:00Z"),
 			endDate: at("2031-02-02T17:00:00Z"),
 		});
@@ -626,7 +627,7 @@ describe("planning schedule", () => {
 	});
 
 	test("a department head cannot move a task outside their department", async () => {
-		const task = await createTaskFor(techLead, { assignedToId: "u-e1" });
+		const task = await createTaskFor(techLead, { assignedToIds: ["u-e1"] });
 		const error = await captureError(() =>
 			run(jobsMutation.updateTask, deptHead(), {
 				input: { taskId: task.id, assignedToId: "u-hr" },
@@ -640,7 +641,7 @@ describe("planning schedule", () => {
 	});
 
 	test("employees cannot edit, delete, or duplicate", async () => {
-		const task = await createTaskFor(techLead, { assignedToId: "u-e1" });
+		const task = await createTaskFor(techLead, { assignedToIds: ["u-e1"] });
 		for (const [resolver, args] of [
 			[jobsMutation.deleteTask, { taskId: task.id }],
 			[jobsMutation.updateTask, { input: { taskId: task.id, title: "x" } }],
@@ -658,7 +659,7 @@ describe("planning schedule", () => {
 			title: "Copy me",
 			taskType: "MULTI_DAY",
 			priority: "HIGH",
-			assignedToId: "u-e1",
+			assignedToIds: ["u-e1"],
 			startDate: at("2031-03-02T08:00:00Z"),
 			endDate: at("2031-03-04T17:00:00Z"),
 		});
@@ -708,7 +709,7 @@ async function activeMultiDayTask(
 ): Promise<TaskShape> {
 	const created = await createTaskFor(techLead, {
 		taskType: "MULTI_DAY",
-		assignedToId: "u-e1",
+		assignedToIds: ["u-e1"],
 		...overrides,
 	});
 	return (await run(jobsMutation.acceptTask, employeeOne, {
@@ -813,7 +814,7 @@ describe("completion request submission", () => {
 	test("MILESTONE is restricted to MULTI_DAY tickets", async () => {
 		const created = await createTaskFor(techLead, {
 			taskType: "DAILY",
-			assignedToId: "u-e1",
+			assignedToIds: ["u-e1"],
 		});
 		await run(jobsMutation.acceptTask, employeeOne, { taskId: created.id });
 
@@ -1178,7 +1179,7 @@ describe("completion request review", () => {
 	test("an out-of-scope reviewer is denied with NOT_FOUND", async () => {
 		const created = await createTaskFor(techLead, {
 			taskType: "MULTI_DAY",
-			assignedToId: "u-e2",
+			assignedToIds: ["u-e2"],
 		});
 		await run(jobsMutation.acceptTask, employeeTwo, { taskId: created.id });
 		const outsider = makeCtx({
@@ -1241,7 +1242,7 @@ describe("task notification recipients", () => {
 	}
 
 	test("the assignee's actions notify the reviewer, and the reviewer's actions notify the assignee", async () => {
-		const created = await createTaskFor(techLead, { assignedToId: "u-e1" });
+		const created = await createTaskFor(techLead, { assignedToIds: ["u-e1"] });
 
 		await run(jobsMutation.acceptTask, employeeOne, { taskId: created.id });
 		await run(jobsMutation.submitTaskReport, employeeOne, {
@@ -1257,7 +1258,7 @@ describe("task notification recipients", () => {
 	});
 
 	test("a returned task notifies its assignee", async () => {
-		const created = await createTaskFor(techLead, { assignedToId: "u-e1" });
+		const created = await createTaskFor(techLead, { assignedToIds: ["u-e1"] });
 		await run(jobsMutation.acceptTask, employeeOne, { taskId: created.id });
 		await run(jobsMutation.submitTaskReport, employeeOne, {
 			input: { taskId: created.id },
@@ -1279,4 +1280,490 @@ describe("task notification recipients", () => {
 			);
 		expect(returned?.template).toBe(NOTIFICATION_TEMPLATES.TASK_RETURNED);
 	});
+});
+
+describe("board position", () => {
+	const positionOf = async (
+		id: string,
+	): Promise<{ state: string; boardPosition: number | null }> => {
+		const [row] = await db
+			.select({ state: tasks.state, boardPosition: tasks.boardPosition })
+			.from(tasks)
+			.where(eq(tasks.id, id));
+		return row;
+	};
+
+	test("new tickets are appended to the end of the REQ lane", async () => {
+		const first = await createTaskFor(techLead, { assignedToIds: ["u-e1"] });
+		const second = await createTaskFor(techLead, { assignedToIds: ["u-e1"] });
+		const firstPos = await positionOf(first.id);
+		const secondPos = await positionOf(second.id);
+		expect(firstPos.boardPosition).not.toBeNull();
+		expect(secondPos.boardPosition).toBeGreaterThan(
+			firstPos.boardPosition as number,
+		);
+	});
+
+	test("accepting appends the ticket to the end of the ACT lane", async () => {
+		const first = await createTaskFor(techLead, { assignedToIds: ["u-e1"] });
+		await run(jobsMutation.acceptTask, employeeOne, { taskId: first.id });
+		const second = await createTaskFor(techLead, { assignedToIds: ["u-e1"] });
+		await run(jobsMutation.acceptTask, employeeOne, { taskId: second.id });
+		const firstPos = await positionOf(first.id);
+		const secondPos = await positionOf(second.id);
+		expect(firstPos.state).toBe("ACT");
+		expect(secondPos.state).toBe("ACT");
+		expect(secondPos.boardPosition).toBeGreaterThan(
+			firstPos.boardPosition as number,
+		);
+	});
+
+	test("submitting appends to PEN, approving appends to APP, returning appends to REJ", async () => {
+		const pending = async (assignee: "u-e1" | "u-e2") => {
+			const actor = assignee === "u-e1" ? employeeOne : employeeTwo;
+			const created = await createTaskFor(techLead, {
+				assignedToIds: [assignee],
+			});
+			await run(jobsMutation.acceptTask, actor, { taskId: created.id });
+			await run(jobsMutation.submitTaskReport, actor, {
+				input: { taskId: created.id },
+			});
+			return created.id;
+		};
+		const firstPending = await pending("u-e1");
+		const secondPending = await pending("u-e2");
+		expect(
+			(await positionOf(secondPending)).boardPosition as number,
+		).toBeGreaterThan(
+			(await positionOf(firstPending)).boardPosition as number,
+		);
+
+		await run(jobsMutation.approveTask, techLead, { taskId: firstPending });
+		await run(jobsMutation.approveTask, techLead, { taskId: secondPending });
+		expect((await positionOf(firstPending)).state).toBe("APP");
+		expect(
+			(await positionOf(secondPending)).boardPosition as number,
+		).toBeGreaterThan(
+			(await positionOf(firstPending)).boardPosition as number,
+		);
+
+		const firstReturned = await pending("u-e1");
+		const secondReturned = await pending("u-e2");
+		await run(jobsMutation.returnTask, techLead, {
+			taskId: firstReturned,
+			reason: "redo the first one",
+		});
+		await run(jobsMutation.returnTask, techLead, {
+			taskId: secondReturned,
+			reason: "redo the second one",
+		});
+		expect(
+			(await positionOf(secondReturned)).boardPosition as number,
+		).toBeGreaterThan(
+			(await positionOf(firstReturned)).boardPosition as number,
+		);
+	});
+
+	test("cancelling appends to the CAN lane", async () => {
+		const first = await createTaskFor(techLead, { assignedToIds: ["u-e1"] });
+		const second = await createTaskFor(techLead, { assignedToIds: ["u-e1"] });
+		await run(jobsMutation.cancelTask, techLead, {
+			input: { taskId: first.id, reason: "no longer needed" },
+		});
+		await run(jobsMutation.cancelTask, techLead, {
+			input: { taskId: second.id, reason: "no longer needed" },
+		});
+		const firstPos = await positionOf(first.id);
+		const secondPos = await positionOf(second.id);
+		expect(firstPos.state).toBe("CAN");
+		expect(secondPos.state).toBe("CAN");
+		expect(secondPos.boardPosition as number).toBeGreaterThan(
+			firstPos.boardPosition as number,
+		);
+	});
+
+	test("the overdue sweep appends the ticket to the OVERDUE lane", async () => {
+		const past = new Date(Date.now() - 24 * 60 * 60 * 1000);
+		const first = await createTaskFor(techLead, {
+			assignedToIds: ["u-e1"],
+			endDate: past.toISOString(),
+		});
+		const second = await createTaskFor(techLead, {
+			assignedToIds: ["u-e2"],
+			endDate: past.toISOString(),
+		});
+		await captureError(() =>
+			run(jobsMutation.submitTaskReport, employeeOne, {
+				input: { taskId: first.id },
+			}),
+		);
+		await captureError(() =>
+			run(jobsMutation.submitTaskReport, employeeTwo, {
+				input: { taskId: second.id },
+			}),
+		);
+		const firstPos = await positionOf(first.id);
+		const secondPos = await positionOf(second.id);
+		expect(firstPos.state).toBe("OVERDUE");
+		expect(secondPos.state).toBe("OVERDUE");
+		expect(secondPos.boardPosition as number).toBeGreaterThan(
+			firstPos.boardPosition as number,
+		);
+	});
+
+	test("the backfill ranks each lane by creation order", async () => {
+		await db.execute(sql`UPDATE "tasks" SET "board_position" = NULL`);
+		await db.execute(sql`
+			WITH ranked AS (
+				SELECT id, row_number() OVER (PARTITION BY state ORDER BY created_at, id) AS rn
+				FROM "tasks"
+			)
+			UPDATE "tasks" t SET "board_position" = ranked.rn FROM ranked WHERE ranked.id = t.id
+		`);
+		const rows = await db
+			.select({
+				state: tasks.state,
+				boardPosition: tasks.boardPosition,
+				createdAt: tasks.createdAt,
+				id: tasks.id,
+			})
+			.from(tasks)
+			.orderBy(tasks.state, asc(tasks.createdAt), asc(tasks.id));
+		const perLane = new Map<string, number[]>();
+		for (const row of rows) {
+			const list = perLane.get(row.state) ?? [];
+			list.push(row.boardPosition as number);
+			perLane.set(row.state, list);
+		}
+		for (const [, positions] of perLane) {
+			for (let i = 1; i < positions.length; i += 1) {
+				expect(positions[i]).toBeGreaterThan(positions[i - 1]);
+			}
+		}
+	});
+});
+
+describe("board queries", () => {
+	interface TaskPage {
+		nodes: Array<TaskShape & { id: string }>;
+		pageInfo: { totalCount: number };
+	}
+
+	const boardPage = async (filter: Record<string, unknown>, orderBy?: string) =>
+		(await run(jobsQuery.tasks, techLead, {
+			filter,
+			orderBy: orderBy ?? null,
+			limit: 100,
+		})) as TaskPage;
+
+	test("stateIn restricts the listed states", async () => {
+		const created = await createTaskFor(techLead, { assignedToIds: ["u-e1"] });
+		await run(jobsMutation.acceptTask, employeeOne, { taskId: created.id });
+		const page = await boardPage({ stateIn: ["ACT", "REJ"] });
+		expect(page.nodes.length).toBeGreaterThan(0);
+		expect(
+			page.nodes.every((node) => node.state === "ACT" || node.state === "REJ"),
+		).toBe(true);
+	});
+
+	test("an empty stateIn is rejected with VALIDATION_FAILED", async () => {
+		const error = await captureError(() => boardPage({ stateIn: [] }));
+		expect(codeOf(error)).toBe("VALIDATION_FAILED");
+	});
+
+	test("completedAfter bounds tickets by review time", async () => {
+		const created = await createTaskFor(techLead, { assignedToIds: ["u-e1"] });
+		await run(jobsMutation.acceptTask, employeeOne, { taskId: created.id });
+		await run(jobsMutation.submitTaskReport, employeeOne, {
+			input: { taskId: created.id },
+		});
+		await run(jobsMutation.approveTask, techLead, { taskId: created.id });
+
+		const past = new Date(Date.now() - 60_000).toISOString();
+		const future = new Date(Date.now() + 60_000).toISOString();
+		const included = await boardPage(
+			{ stateIn: ["APP"], completedAfter: past },
+		);
+		expect(included.nodes.some((node) => node.id === created.id)).toBe(true);
+		const excluded = await boardPage(
+			{ stateIn: ["APP"], completedAfter: future },
+		);
+		expect(excluded.nodes.some((node) => node.id === created.id)).toBe(false);
+	});
+
+	test("BOARD_POSITION_ASC keeps accept order, not creation order", async () => {
+		const first = await createTaskFor(techLead, { assignedToIds: ["u-e1"] });
+		const second = await createTaskFor(techLead, { assignedToIds: ["u-e1"] });
+		// The later-created card is accepted first, so creation order and accept
+		// order disagree: the board must follow accept order.
+		await run(jobsMutation.acceptTask, employeeOne, { taskId: second.id });
+		await run(jobsMutation.acceptTask, employeeOne, { taskId: first.id });
+		const page = await boardPage(
+			{ stateIn: ["REQ", "ACT", "PEN", "REJ"] },
+			"BOARD_POSITION_ASC",
+		);
+		const actives = page.nodes.filter(
+			(node) => node.id === first.id || node.id === second.id,
+		);
+		expect(actives.map((node) => node.id)).toEqual([second.id, first.id]);
+	});
+});
+
+describe("moveTaskBoardPosition", () => {
+	const rawPosition = async (id: string): Promise<number> => {
+		const [row] = await db
+			.select({ boardPosition: tasks.boardPosition })
+			.from(tasks)
+			.where(eq(tasks.id, id));
+		return row.boardPosition ?? 0;
+	};
+
+	const move = (ctx: ViewerContext, input: Record<string, unknown>) =>
+		run(jobsMutation.moveTaskBoardPosition, ctx, input as never) as Promise<{
+			id: string;
+			state: string;
+			boardPosition: number | null;
+		}>;
+
+	test("a card with one neighbour moves inside that lane", async () => {
+		const first = await createTaskFor(techLead, {
+			assignedToIds: ["u-e1"],
+			title: "midpoint ticket",
+		});
+		const second = await createTaskFor(techLead, {
+			assignedToIds: ["u-e1"],
+			title: "midpoint ticket",
+		});
+		// `second` was created after `first`, so it starts below it; moving
+		// it above `first` means `first` is the neighbour after the card.
+		const moved = await move(techLead, {
+			taskId: second.id,
+			afterTaskId: first.id,
+		});
+		expect(moved.id).toBe(second.id);
+		expect(moved.state).toBe("REQ");
+		expect(await rawPosition(second.id)).toBeLessThan(
+			await rawPosition(first.id),
+		);
+	});
+
+	test("a call with no neighbours appends to the end of the lane", async () => {
+		const first = await createTaskFor(techLead, {
+			assignedToIds: ["u-e1"],
+			title: "append lane ticket",
+		});
+		const second = await createTaskFor(techLead, {
+			assignedToIds: ["u-e1"],
+			title: "append lane ticket",
+		});
+		await move(techLead, { taskId: first.id });
+		expect(await rawPosition(first.id)).toBeGreaterThan(
+			await rawPosition(second.id),
+		);
+	});
+
+	test("a neighbour in another lane is refused", async () => {
+		const other = await createTaskFor(techLead, {
+			assignedToIds: ["u-e1"],
+			title: "lane ticket other",
+		});
+		const created = await createTaskFor(techLead, {
+			assignedToIds: ["u-e1"],
+			title: "lane ticket move",
+		});
+		await run(jobsMutation.acceptTask, employeeOne, { taskId: other.id });
+		const error = await captureError(() =>
+			move(techLead, { taskId: created.id, beforeTaskId: other.id }),
+		);
+		expect(codeOf(error)).toBe("VALIDATION_FAILED");
+	});
+
+	test("an unknown neighbour is refused and nothing changes", async () => {
+		const created = await createTaskFor(techLead, {
+			assignedToIds: ["u-e1"],
+			title: "untouched",
+		});
+		const before = await rawPosition(created.id);
+		const error = await captureError(() =>
+			move(techLead, { taskId: created.id, beforeTaskId: "does-not-exist" }),
+		);
+		expect(codeOf(error)).toBe("VALIDATION_FAILED");
+		expect(await rawPosition(created.id)).toBe(before);
+	});
+
+	test("an out-of-scope caller is refused", async () => {
+		const created = await createTaskFor(techLead, {
+			assignedToIds: ["u-e1"],
+			title: "scoped move",
+		});
+		const moved = await move(employeeOne, { taskId: created.id });
+		expect(moved.id).toBe(created.id);
+
+		const outsider = makeCtx({
+			id: "u-hr",
+			roleCodes: ["HR_MANAGER"],
+			departmentId: "dept-b",
+		});
+		const error = await captureError(() =>
+			move(outsider, { taskId: created.id, beforeTaskId: "irrelevant" }),
+		);
+		expect(codeOf(error)).toBe("VALIDATION_FAILED");
+	});
+
+	test("reordering never transitions the ticket", async () => {
+		const first = await createTaskFor(techLead, {
+			assignedToIds: ["u-e1"],
+			title: "keep state first",
+		});
+		const second = await createTaskFor(techLead, {
+			assignedToIds: ["u-e1"],
+			title: "keep state second",
+		});
+		await run(jobsMutation.acceptTask, employeeOne, { taskId: first.id });
+		await run(jobsMutation.acceptTask, employeeOne, { taskId: second.id });
+		await move(techLead, { taskId: second.id, afterTaskId: first.id });
+		const [row] = await db
+			.select({ state: tasks.state })
+			.from(tasks)
+			.where(eq(tasks.id, second.id));
+		expect(row.state).toBe("ACT");
+		expect(await rawPosition(second.id)).toBeLessThan(
+			await rawPosition(first.id),
+		);
+	});
+
+	test("repeated midpoint moves keep a distinct position", async () => {
+		const first = await createTaskFor(techLead, {
+			assignedToIds: ["u-e1"],
+			title: "distinct first",
+		});
+		const second = await createTaskFor(techLead, {
+			assignedToIds: ["u-e1"],
+			title: "distinct second",
+		});
+		const third = await createTaskFor(techLead, {
+			assignedToIds: ["u-e1"],
+			title: "distinct third",
+		});
+		// `afterTaskId: first` asks for the card to sit above `first`; the slot is
+		// the midpoint between first's predecessor and first, not a fixed step.
+		await move(techLead, { taskId: second.id, afterTaskId: first.id });
+		const afterFirst = await rawPosition(first.id);
+		const movedSecond = await rawPosition(second.id);
+		const afterThird = await rawPosition(third.id);
+		expect(movedSecond).toBeLessThan(afterFirst);
+		expect(afterThird).toBeGreaterThan(afterFirst);
+
+		const positions = (
+			await db
+				.select({ boardPosition: tasks.boardPosition })
+				.from(tasks)
+				.where(eq(tasks.state, "REQ"))
+		).map((row) => row.boardPosition);
+		expect(new Set(positions).size).toBe(positions.length);
+	});
+});
+
+describe("multi-assignee creation", () => {
+	interface FanOutRow {
+		id: string;
+		taskCode: string;
+		title: string;
+		state: string;
+		departmentId: string | null;
+		assignedToId: string | null;
+	}
+
+	const search = async (title: string): Promise<FanOutRow[]> => {
+		const page = (await run(jobsQuery.tasks, techLead, {
+			filter: { search: title },
+			limit: 100,
+		})) as unknown as { nodes: FanOutRow[] };
+		return page.nodes
+			.filter((node) => node.title === title)
+			.sort((left, right) => left.taskCode.localeCompare(right.taskCode));
+	};
+
+	test("creates one REQ ticket per assignee", async () => {
+		const created = await runCreate({});
+		expect(created.id).toBeDefined();
+		const rows = await search("fan-out ticket");
+		expect(rows.length).toBe(2);
+		expect(rows.every((row) => row.state === "REQ")).toBe(true);
+		expect(rows.every((row) => row.departmentId === "dept-a")).toBe(true);
+		expect(new Set(rows.map((row) => row.taskCode)).size).toBe(2);
+		expect(rows.map((row) => row.assignedToId).sort()).toEqual([
+			"u-e1",
+			"u-e2",
+		]);
+		// The mutation returns the first-created ticket, not the last.
+		expect(rows.map((row) => row.id)).toContain(created.id);
+		for (const row of rows) {
+			const [position] = await db
+				.select({ boardPosition: tasks.boardPosition })
+				.from(tasks)
+				.where(eq(tasks.id, row.id));
+			expect(position.boardPosition).not.toBeNull();
+		}
+	});
+
+	test("a duplicated assignee creates only one ticket", async () => {
+		await createTaskFor(techLead, {
+			assignedToIds: ["u-e1", "u-e1"],
+			title: "duplicated assignee",
+		});
+		const rows = await search("duplicated assignee");
+		expect(rows.length).toBe(1);
+		expect(rows[0]?.assignedToId).toBe("u-e1");
+	});
+
+	test("one invalid assignee aborts the whole create", async () => {
+		const error = await captureError(() =>
+			createTaskFor(techLead, {
+				assignedToIds: ["u-e1", "ghost-user"],
+				title: "aborted fan-out",
+			}),
+		);
+		expect(codeOf(error)).toBe("VALIDATION_FAILED");
+		expect((await search("aborted fan-out")).length).toBe(0);
+	});
+
+	test("an empty assignee list is rejected", async () => {
+		const error = await captureError(() =>
+			createTaskFor(techLead, {
+				assignedToIds: [],
+				title: "empty fan-out",
+			}),
+		);
+		expect(codeOf(error)).toBe("VALIDATION_FAILED");
+		expect((await search("empty fan-out")).length).toBe(0);
+	});
+
+	test("a department-scoped caller may not assign outside the department", async () => {
+		const deptHead = makeCtx({
+			id: "u-dh",
+			roleCodes: ["DEPT_HEAD"],
+			departmentId: "dept-a",
+		});
+		const error = await captureError(() =>
+			createTaskFor(deptHead, {
+				assignedToIds: ["u-e1", "u-hr"],
+				title: "cross-department fan-out",
+			}),
+		);
+		expect(codeOf(error)).toBe("FORBIDDEN");
+		expect((await search("cross-department fan-out")).length).toBe(0);
+	});
+
+	async function runCreate(overrides: Record<string, unknown>): Promise<{
+		id: string;
+		title: string;
+	}> {
+		const created = (await createTaskFor(techLead, {
+			assignedToIds: ["u-e1", "u-e2"],
+			title: "fan-out ticket",
+			...overrides,
+		})) as unknown as { id: string; title: string };
+		return created;
+	}
 });

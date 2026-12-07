@@ -14,6 +14,7 @@ export const TASK_SUMMARY_FIELDS = /* GraphQL */ `
   priority
   state
   progressPercentage
+  boardPosition
   plannedStageCount
   isUrgentHourly
   isExtensionRequested
@@ -54,6 +55,54 @@ export const TASKS_QUERY = /* GraphQL */ `
         totalCount
         hasNextPage
       }
+    }
+  }
+`;
+
+export const TASKS_BOARD_QUERY = /* GraphQL */ `
+  query TasksBoard(
+    $filter: TaskFilter
+    $orderBy: TaskOrderBy
+    $offset: Int
+    $limit: Int
+  ) {
+    tasks(filter: $filter, orderBy: $orderBy, offset: $offset, limit: $limit) {
+      nodes {
+        ${TASK_SUMMARY_FIELDS}
+      }
+      pageInfo {
+        offset
+        limit
+        totalCount
+        hasNextPage
+      }
+    }
+  }
+`;
+
+/** Done-lane count without a window bound, for the "N older hidden" note. */
+export const APP_LANE_TOTAL_QUERY = /* GraphQL */ `
+  query AppLaneTotal($filter: TaskFilter) {
+    tasks(filter: $filter, offset: 0, limit: 1) {
+      pageInfo {
+        totalCount
+      }
+    }
+  }
+`;
+
+export const MOVE_TASK_BOARD_POSITION_MUTATION = /* GraphQL */ `
+  mutation MoveTaskBoardPosition(
+    $taskId: ID!
+    $beforeTaskId: ID
+    $afterTaskId: ID
+  ) {
+    moveTaskBoardPosition(
+      taskId: $taskId
+      beforeTaskId: $beforeTaskId
+      afterTaskId: $afterTaskId
+    ) {
+      ${TASK_SUMMARY_FIELDS}
     }
   }
 `;

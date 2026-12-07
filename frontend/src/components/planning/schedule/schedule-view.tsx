@@ -348,7 +348,7 @@ function ScheduleViewInner({ role }: { role: RoleCode | null }) {
           description: input.description ?? undefined,
           taskType: input.taskType,
           priority: input.priority,
-          assignedToId: input.assignedToId ?? undefined,
+          assignedToIds: input.assignedToId ? [input.assignedToId] : [],
           departmentId: input.departmentId ?? undefined,
           startDate: input.startDate ?? undefined,
           endDate: input.endDate ?? undefined,

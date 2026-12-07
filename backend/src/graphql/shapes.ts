@@ -328,6 +328,7 @@ export function toTask(row: TaskRow) {
 		endDate: row.endDate ?? null,
 		extendedDeadline: row.extendedDeadline ?? null,
 		progressPercentage: row.progressPercentage,
+		boardPosition: row.boardPosition ?? 0,
 		isUrgentHourly: row.isUrgentHourly,
 		isExtensionRequested: row.isExtensionRequested,
 		isOverdue: row.isOverdue,

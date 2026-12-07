@@ -535,6 +535,10 @@ type Task {
   endDate: DateTime
   extendedDeadline: DateTime
   progressPercentage: Int!
+  # Fractional ordering key within the ticket's state lane (the Jobs board).
+  # Populated by the server; clients only read it, writes go through
+  # `moveTaskBoardPosition`.
+  boardPosition: Float!
   isUrgentHourly: Boolean!
   isExtensionRequested: Boolean!
   isOverdue: Boolean!
@@ -681,6 +685,11 @@ input TaskFilter {
   departmentId: ID
   assignedToId: ID
   state: TicketStateCode
+  # Restrict to a set of states (a board lane set); intersects with `state` when
+  # both are given. An empty list is rejected with `VALIDATION_FAILED`.
+  stateIn: [TicketStateCode!]
+  # Tickets in `APP` whose review (or last-update) time is at/after this instant.
+  completedAfter: DateTime
   taskType: TaskType
   priority: Priority
   isOverdue: Boolean
@@ -695,6 +704,8 @@ enum TaskOrderBy {
   END_DATE_ASC
   PRIORITY_DESC
   STATE_ASC
+  # The persisted board position; ties break by `createdAt` then `id`.
+  BOARD_POSITION_ASC
 }
 
 input CreateTaskInput {
@@ -790,6 +801,7 @@ input CancelTaskInput {
 | `reviewTaskRequest` | mutation | `(input: ReviewTaskRequestInput!): TaskRequest!` | SA, TL, HR, DH | approve updates the deadline; reject keeps it |
 | `submitTaskCompletionRequest` | mutation | `(input: SubmitTaskCompletionRequestInput!): TaskCompletionRequest!` | all roles | `ACT → PEN` (and `REJ → PEN`, or the next stage of an open multi-day ticket); records a journey entry |
 | `reviewTaskCompletionRequest` | mutation | `(input: ReviewTaskCompletionRequestInput!): TaskCompletionRequest!` | SA, TL, HR, DH | `FULL_JOB` approval → `APP`; `MILESTONE` approval keeps `PEN`; rejection → `REJ` with a mandatory reason |
+| `moveTaskBoardPosition` | mutation | `(taskId: ID!, beforeTaskId: ID, afterTaskId: ID): Task!` | all roles | reorder within the ticket's own lane: both neighbours → their midpoint, one → that lane edge, none → the lane end; cross-lane neighbours refused; no state change |
 
 ```graphql
 extend type Query {
@@ -812,6 +824,7 @@ extend type Mutation {
   reviewTaskRequest(input: ReviewTaskRequestInput!): TaskRequest!
   submitTaskCompletionRequest(input: SubmitTaskCompletionRequestInput!): TaskCompletionRequest!
   reviewTaskCompletionRequest(input: ReviewTaskCompletionRequestInput!): TaskCompletionRequest!
+  moveTaskBoardPosition(taskId: ID!, beforeTaskId: ID, afterTaskId: ID): Task!
 }
 ```
 

@@ -284,6 +284,10 @@ CREATE TABLE IF NOT EXISTS tasks (
     reviewed_by         UUID REFERENCES users(id) ON DELETE SET NULL,
     reviewed_at         TIMESTAMPTZ,
 
+    -- Jobs board ordering (fractional key within the state lane; maintained by
+    -- triggers: inserts append to the lane end, state changes re-append).
+    board_position      DOUBLE PRECISION,
+
     deleted_at          TIMESTAMPTZ,
     created_at          TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at          TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -667,6 +671,7 @@ CREATE INDEX IF NOT EXISTS idx_audit_module_created      ON system_audit_logs(mo
 CREATE INDEX IF NOT EXISTS idx_projects_department    ON projects(department_id);
 CREATE INDEX IF NOT EXISTS idx_tasks_project          ON tasks(project_id);
 CREATE INDEX IF NOT EXISTS idx_tasks_state            ON tasks(state);
+CREATE INDEX IF NOT EXISTS idx_tasks_state_position   ON tasks(state, board_position);
 CREATE INDEX IF NOT EXISTS idx_tasks_assigned         ON tasks(assigned_to);
 CREATE INDEX IF NOT EXISTS idx_tasks_created_by       ON tasks(created_by);
 CREATE INDEX IF NOT EXISTS idx_tasks_department       ON tasks(department_id);

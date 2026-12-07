@@ -58,6 +58,7 @@ export const MUTATION_AREAS: Record<string, readonly ChangeArea[] | null> = {
 	reviewTaskRequest: ["tickets"],
 	submitTaskCompletionRequest: ["tickets", "notifications"],
 	reviewTaskCompletionRequest: ["tickets", "notifications"],
+	moveTaskBoardPosition: ["tickets"],
 
 	// Planning & Attendance.
 	registerLeave: ["leave", "notifications"],

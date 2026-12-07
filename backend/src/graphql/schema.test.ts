@@ -89,6 +89,7 @@ const DOCUMENTED_MUTATIONS = [
 	"reviewTaskRequest",
 	"submitTaskCompletionRequest",
 	"reviewTaskCompletionRequest",
+	"moveTaskBoardPosition",
 	"registerLeave",
 	"reviewLeave",
 	"assignPenaltyLeave",

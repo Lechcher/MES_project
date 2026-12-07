@@ -138,6 +138,14 @@ async function ignoreErrors(run: () => Promise<unknown>) {
 export const dataFixtures: DataFixtureFns = {
   createTicket: async ({ page }, use) => {
     const create = async (overrides: TicketOverrides = {}): Promise<Ticket> => {
+      // The create contract requires at least one assignee; without an
+      // explicit one the ticket belongs to the calling viewer, which is what
+      // the create form defaults to as well.
+      const viewer = overrides.assignedToId
+        ? null
+        : ((await graphql(page, `query Viewer { viewer { user { id } } }`))
+            .viewer as { user: { id: string } });
+      const assigneeId = overrides.assignedToId ?? viewer?.user.id;
       const data = await graphql(
         page,
         `
@@ -150,7 +158,7 @@ export const dataFixtures: DataFixtureFns = {
             title: overrides.title ?? `E2E ticket ${Date.now()}`,
             taskType: overrides.taskType ?? "MULTI_DAY",
             priority: overrides.priority ?? "MEDIUM",
-            assignedToId: overrides.assignedToId,
+            assignedToIds: assigneeId ? [assigneeId] : [],
             projectId: overrides.projectId,
           },
         },

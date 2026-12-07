@@ -388,6 +388,15 @@ export const tasks = pgTable(
 		}),
 		reviewedAt: timestampMs("reviewed_at"),
 		deletedAt: timestampMs("deleted_at"),
+		/**
+		 * Fractional sort key for ordering a ticket within its state lane on the
+		 * Jobs board. Maintained by migration triggers: inserts append to the end of
+		 * the lane, and any state change re-appends to the target lane. Reorders
+		 * between neighbours write midpoints (see `moveTaskBoardPosition`).
+		 * Always non-null in practice (backfilled, then maintained by triggers);
+		 * nullable at the type level so inserts can omit it.
+		 */
+		boardPosition: doublePrecision("board_position"),
 		createdAt: createdAt(),
 		updatedAt: updatedAt(),
 	},
@@ -407,6 +416,7 @@ export const tasks = pgTable(
 		check("ck_tasks_progress", sql`progress_percentage between 0 and 100`),
 		index("idx_tasks_project").on(table.projectId),
 		index("idx_tasks_state").on(table.state),
+		index("idx_tasks_state_position").on(table.state, table.boardPosition),
 		index("idx_tasks_assigned").on(table.assignedTo),
 		index("idx_tasks_created_by").on(table.createdBy),
 		index("idx_tasks_department").on(table.departmentId),

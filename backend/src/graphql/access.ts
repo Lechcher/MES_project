@@ -110,6 +110,7 @@ export const OPERATIONS = {
 	reviewTaskRequest: { roles: APPROVERS, scope: APP_SCOPE },
 	submitTaskCompletionRequest: { roles: ALL_ROLES, scope: APP_SCOPE },
 	reviewTaskCompletionRequest: { roles: APPROVERS, scope: APP_SCOPE },
+	moveTaskBoardPosition: { roles: ALL_ROLES, scope: APP_SCOPE },
 
 	// Planning
 	matrixCalendar: { roles: ALL_ROLES, scope: APP_SCOPE },

@@ -154,6 +154,7 @@ export const typeDefs = /* GraphQL */ `
     END_DATE_ASC
     PRIORITY_DESC
     STATE_ASC
+    BOARD_POSITION_ASC
   }
 
   enum KpiAuditOrderBy {
@@ -334,6 +335,7 @@ export const typeDefs = /* GraphQL */ `
     endDate: DateTime
     extendedDeadline: DateTime
     progressPercentage: Int!
+    boardPosition: Float!
     isUrgentHourly: Boolean!
     isExtensionRequested: Boolean!
     isOverdue: Boolean!
@@ -440,6 +442,8 @@ export const typeDefs = /* GraphQL */ `
     departmentId: ID
     assignedToId: ID
     state: TicketStateCode
+    stateIn: [TicketStateCode!]
+    completedAfter: DateTime
     taskType: TaskType
     priority: Priority
     isOverdue: Boolean
@@ -455,7 +459,8 @@ export const typeDefs = /* GraphQL */ `
     projectId: ID
     taskType: TaskType!
     priority: Priority!
-    assignedToId: ID
+    # One ticket is created per listed assignee; at least one is required.
+    assignedToIds: [ID!]!
     departmentId: ID
     startDate: DateTime
     endDate: DateTime
@@ -1661,6 +1666,11 @@ export const typeDefs = /* GraphQL */ `
     reviewTaskCompletionRequest(
       input: ReviewTaskCompletionRequestInput!
     ): TaskCompletionRequest!
+    moveTaskBoardPosition(
+      taskId: ID!
+      beforeTaskId: ID
+      afterTaskId: ID
+    ): Task!
 
     # Planning & Attendance
     registerLeave(input: RegisterLeaveInput!): LeaveRequest!

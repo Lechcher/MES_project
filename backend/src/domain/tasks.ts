@@ -27,10 +27,12 @@ import {
 	desc,
 	eq,
 	gt,
+	gte,
 	inArray,
 	isNull,
 	like,
 	lt,
+	max,
 	or,
 	sql,
 } from "drizzle-orm";
@@ -41,6 +43,7 @@ import type {
 	TaskTypeValue,
 	TicketStateCode,
 } from "../db/enums";
+import type { DatabaseHandle } from "../db";
 import type {
 	ProjectRow,
 	TaskCompletionRequestRow,
@@ -99,6 +102,8 @@ export interface TaskFilterInput {
 	departmentId?: string | null;
 	assignedToId?: string | null;
 	state?: TicketStateCode | null;
+	stateIn?: readonly TicketStateCode[] | null;
+	completedAfter?: string | Date | null;
 	taskType?: TaskTypeValue | null;
 	priority?: Priority | null;
 	isOverdue?: boolean | null;
@@ -112,7 +117,8 @@ export type TaskOrderByValue =
 	| "CREATED_AT_DESC"
 	| "END_DATE_ASC"
 	| "PRIORITY_DESC"
-	| "STATE_ASC";
+	| "STATE_ASC"
+	| "BOARD_POSITION_ASC";
 
 export interface ProjectListArgs {
 	filter?: ProjectFilterInput | null;
@@ -134,7 +140,7 @@ export interface CreateTaskInput {
 	projectId?: string | null;
 	taskType: TaskTypeValue;
 	priority: Priority;
-	assignedToId?: string | null;
+	assignedToIds: string[];
 	departmentId?: string | null;
 	startDate?: string | Date | null;
 	endDate?: string | Date | null;
@@ -356,6 +362,30 @@ function buildTaskFilter(filter?: TaskFilterInput | null): SQL[] {
 	if (filter.assignedToId)
 		conditions.push(eq(tasks.assignedTo, filter.assignedToId));
 	if (filter.state) conditions.push(eq(tasks.state, filter.state));
+	if (filter.stateIn != null) {
+		if (filter.stateIn.length === 0) {
+			throw new DomainError(
+				"VALIDATION_FAILED",
+				"stateIn must not be empty.",
+			);
+		}
+		conditions.push(inArray(tasks.state, [...filter.stateIn]));
+	}
+	if (filter.completedAfter) {
+		const since = parseDate(filter.completedAfter);
+		if (!since) {
+			throw new DomainError(
+				"VALIDATION_FAILED",
+				"completedAfter must be a valid datetime.",
+			);
+		}
+		conditions.push(
+			gte(
+				sql`coalesce(${tasks.reviewedAt}, ${tasks.updatedAt})`,
+				since,
+			),
+		);
+	}
 	if (filter.taskType) conditions.push(eq(tasks.taskType, filter.taskType));
 	if (filter.priority) conditions.push(eq(tasks.priority, filter.priority));
 	if (filter.isOverdue !== null && filter.isOverdue !== undefined) {
@@ -386,6 +416,8 @@ function taskOrder(orderBy?: TaskOrderByValue | null) {
 			return [desc(priorityRank), desc(tasks.createdAt)];
 		case "STATE_ASC":
 			return [asc(tasks.state), desc(tasks.createdAt)];
+		case "BOARD_POSITION_ASC":
+			return [asc(tasks.boardPosition), asc(tasks.createdAt), asc(tasks.id)];
 		default:
 			return [desc(tasks.createdAt)];
 	}
@@ -419,6 +451,170 @@ export async function listTasks(
 		.offset(offset);
 
 	return { nodes, pageInfo: pagination(offset, limit, totalCount) };
+}
+
+export interface MoveTaskBoardPositionInput {
+	taskId: string;
+	beforeTaskId?: string | null;
+	afterTaskId?: string | null;
+}
+
+const BOARD_POSITION_GAP = 1e-9;
+
+/**
+ * Rewrite a lane's positions to the integers 1..n in the lane's current order.
+ * Used when neighbouring positions have collapsed to a gap too small for a
+ * midpoint; runs inside the caller's transaction.
+ */
+/** A transaction runner, used for the lane renumber's transaction scope. */
+type BoardTransaction = Parameters<
+	Parameters<DatabaseHandle["transaction"]>[0]
+>[0];
+
+async function renumberLane(
+	tx: BoardTransaction,
+	state: TicketStateCode,
+): Promise<void> {
+	const rows = await tx
+		.select({ id: tasks.id })
+		.from(tasks)
+		.where(and(eq(tasks.state, state), isNull(tasks.deletedAt)))
+		.orderBy(asc(tasks.boardPosition), asc(tasks.createdAt), asc(tasks.id));
+	for (const [index, row] of rows.entries()) {
+		await tx
+			.update(tasks)
+			.set({ boardPosition: index + 1 })
+			.where(eq(tasks.id, row.id));
+	}
+}
+
+/**
+ * Place a ticket at a new slot inside its own lane (its state). The slot comes
+ * from the given neighbours: both neighbours → the midpoint; one neighbour →
+ * just inside that edge; none → the end of the lane. A gap that has collapsed
+ * between two neighbours is widened by renumbering the lane first. Cross-lane
+ * neighbours and unknown ids are refused, and the ticket's state never changes —
+ * moving between lanes is a lifecycle action, not a board operation.
+ */
+export async function moveTaskBoardPosition(
+	ctx: ViewerContext,
+	scope: DataScope,
+	input: MoveTaskBoardPositionInput,
+): Promise<TaskRow> {
+	const task = await requireTaskRow(ctx, scope, input.taskId);
+
+	const loadNeighbour = async (id: string) => {
+		const row = await loadTaskRow(ctx, id);
+		if (!row || !taskInScope(ctx, scope, row)) {
+			throw new DomainError(
+				"VALIDATION_FAILED",
+				"Board neighbours must be tickets the caller can read.",
+			);
+		}
+		if (row.state !== task.state) {
+			throw new DomainError(
+				"VALIDATION_FAILED",
+				"Board neighbours must sit in the ticket's own lane.",
+			);
+		}
+		return row;
+	};
+
+	const before = input.beforeTaskId
+		? await loadNeighbour(input.beforeTaskId)
+		: null;
+	const after = input.afterTaskId
+		? await loadNeighbour(input.afterTaskId)
+		: null;
+
+	// The lane's current visual order. A single given neighbour is completed
+	// with its on-screen successor/predecessor so the slot lands between cards
+	// rather than one step away, where the next card already sits.
+	const ordered = await laneOrder(ctx, task.state as TicketStateCode);
+
+	if (!before && !after) {
+		const last = ordered[ordered.length - 1]?.boardPosition ?? 0;
+		return writeBoardPosition(ctx, task.id, last + 1);
+	}
+
+	const indexOf = (id: string) => ordered.findIndex((card) => card.id === id);
+	let above = before ? (before.boardPosition ?? 0) : null;
+	let below = after ? (after.boardPosition ?? 0) : null;
+
+	if (before && below === null) {
+		const next = ordered[indexOf(before.id) + 1];
+		below = next && next.id !== task.id ? (next.boardPosition ?? null) : null;
+	}
+	if (after && above === null) {
+		const previous = ordered[indexOf(after.id) - 1];
+		above =
+			previous && previous.id !== task.id
+				? (previous.boardPosition ?? null)
+				: null;
+	}
+
+	if (above !== null && below !== null) {
+		if (Math.abs(above - below) < BOARD_POSITION_GAP) {
+			// The neighbours have no room left between them: rewrite the lane's
+			// positions as 1..n in one transaction, then re-read them.
+			await ctx.db.transaction(async (tx) => {
+				await renumberLane(tx, task.state as TicketStateCode);
+			});
+			const fresh = await laneOrder(ctx, task.state as TicketStateCode);
+			const freshBefore = before
+				? fresh.find((card) => card.id === before.id)
+				: undefined;
+			const freshAfter = after
+				? fresh.find((card) => card.id === after.id)
+				: undefined;
+			if (before && !freshBefore) {
+				throw new DomainError("NOT_FOUND", "A board neighbour disappeared.");
+			}
+			if (after && !freshAfter) {
+				throw new DomainError("NOT_FOUND", "A board neighbour disappeared.");
+			}
+			const freshAbove = freshBefore
+				? (freshBefore.boardPosition ?? 0)
+				: fresh[0]
+					? (fresh[0].boardPosition ?? 0) - 1
+					: 1;
+			const freshBelow = freshAfter
+				? (freshAfter.boardPosition ?? 0)
+				: (fresh[fresh.length - 1]?.boardPosition ?? 0) + 1;
+			return writeBoardPosition(ctx, task.id, (freshAbove + freshBelow) / 2);
+		}
+		return writeBoardPosition(ctx, task.id, (above + below) / 2);
+	}
+	if (above !== null) return writeBoardPosition(ctx, task.id, above + 1);
+	return writeBoardPosition(ctx, task.id, (below ?? 0) - 1);
+}
+
+/** The lane's cards in visual order (position, then creation, then id). */
+async function laneOrder(
+	ctx: ViewerContext,
+	state: TicketStateCode,
+): Promise<{ id: string; boardPosition: number | null }[]> {
+	const rows = await ctx.db
+		.select({ id: tasks.id, boardPosition: tasks.boardPosition })
+		.from(tasks)
+		.where(and(eq(tasks.state, state), isNull(tasks.deletedAt)))
+		.orderBy(asc(tasks.boardPosition), asc(tasks.createdAt), asc(tasks.id));
+	return rows;
+}
+
+async function writeBoardPosition(
+	ctx: ViewerContext,
+	taskId: string,
+	position: number,
+): Promise<TaskRow> {
+	const now = new Date();
+	await ctx.db
+		.update(tasks)
+		.set({ boardPosition: position, updatedAt: now })
+		.where(eq(tasks.id, taskId));
+	const row = await loadTaskRow(ctx, taskId);
+	if (!row) throw notFoundTask(taskId);
+	return row;
 }
 
 export async function loadTaskRow(
@@ -786,9 +982,18 @@ export async function createTask(
 		);
 	}
 
-	const assigneeId = input.assignedToId ?? null;
-	if (assigneeId) {
-		const assignee = await requireActiveUser(ctx, assigneeId);
+	// One ticket is created per listed assignee; every entry is validated
+	// before the first ticket is written, so a single invalid assignee aborts
+	// the whole create and nothing is persisted.
+	const assigneeIds = [...new Set(input.assignedToIds ?? [])];
+	if (assigneeIds.length === 0) {
+		throw new DomainError(
+			"VALIDATION_FAILED",
+			"Choose at least one assignee.",
+		);
+	}
+	for (const id of assigneeIds) {
+		const assignee = await requireActiveUser(ctx, id);
 		if (
 			scopedDepartmentIdValue &&
 			assignee.departmentId !== scopedDepartmentIdValue
@@ -814,41 +1019,45 @@ export async function createTask(
 	const isUrgentHourly =
 		input.taskType === "HOURLY" && input.isUrgentHourly === true;
 
-	const primary = await insertTask(ctx, {
-		taskCode: await nextTaskCode(ctx),
-		title,
-		description: input.description?.trim() || null,
-		projectId: project?.id ?? null,
-		taskType: input.taskType,
-		priority: input.priority,
-		createdBy: actor.id,
-		assignedTo: assigneeId,
-		departmentId,
-		startDate,
-		endDate,
-		isUrgentHourly,
-	});
-
-	await writeTransition(ctx, {
-		taskId: primary.id,
-		from: null,
-		to: "REQ",
-		actorId: actor.id,
-		reason: "Task created.",
-	});
-	await recordAuditEvent(ctx, {
-		action: "task.create",
-		moduleCode: MODULE,
-		resourceType: "Task",
-		resourceId: primary.id,
-		newData: {
-			taskCode: primary.taskCode,
-			title: primary.title,
-			state: "REQ",
+	const created: TaskRow[] = [];
+	for (const assigneeId of assigneeIds) {
+		const task = await insertTask(ctx, {
+			taskCode: await nextTaskCode(ctx),
+			title,
+			description: input.description?.trim() || null,
+			projectId: project?.id ?? null,
+			taskType: input.taskType,
+			priority: input.priority,
+			createdBy: actor.id,
 			assignedTo: assigneeId,
 			departmentId,
-		},
-	});
+			startDate,
+			endDate,
+			isUrgentHourly,
+		});
+		await writeTransition(ctx, {
+			taskId: task.id,
+			from: null,
+			to: "REQ",
+			actorId: actor.id,
+			reason: "Task created.",
+		});
+		await recordAuditEvent(ctx, {
+			action: "task.create",
+			moduleCode: MODULE,
+			resourceType: "Task",
+			resourceId: task.id,
+			newData: {
+				taskCode: task.taskCode,
+				title: task.title,
+				state: "REQ",
+				assignedTo: assigneeId,
+				departmentId,
+			},
+		});
+		created.push(task);
+	}
+	const primary = created[0] as TaskRow;
 
 	if (departmentRow?.autoForkingEnabled) {
 		const members = await ctx.db
@@ -862,7 +1071,12 @@ export async function createTask(
 				),
 			);
 		for (const member of members) {
-			if (member.id === assigneeId || member.id === actor.id) continue;
+			if (
+				assigneeIds.includes(member.id) ||
+				member.id === actor.id
+			) {
+				continue;
+			}
 			const fork = await insertTask(ctx, {
 				taskCode: await nextTaskCode(ctx),
 				title,

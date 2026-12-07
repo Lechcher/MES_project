@@ -216,7 +216,7 @@ describe("completion-request flow over HTTP", () => {
 					description: "Delivered in stages",
 					taskType: "MULTI_DAY",
 					priority: "HIGH",
-					assignedToId: ASSIGNEE,
+					assignedToIds: [ASSIGNEE],
 					startDate: new Date().toISOString(),
 					endDate: new Date(Date.now() + 7 * 86_400_000).toISOString(),
 				},

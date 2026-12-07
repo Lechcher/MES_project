@@ -181,6 +181,8 @@ export interface TaskSummary {
   endDate: DateTime | null;
   extendedDeadline: DateTime | null;
   progressPercentage: number;
+  /** Fractional ordering key within the ticket's state lane (Jobs board). */
+  boardPosition: number;
   isUrgentHourly: boolean;
   isExtensionRequested: boolean;
   isOverdue: boolean;
@@ -276,6 +278,10 @@ export interface TaskFilter {
   departmentId?: string;
   assignedToId?: string;
   state?: TicketStateCode;
+  /** Restrict to a set of states (the Jobs board's lane sets). */
+  stateIn?: TicketStateCode[];
+  /** Tickets in APP whose review (or last-update) time is at/after this. */
+  completedAfter?: DateTime;
   taskType?: TaskType;
   priority?: Priority;
   isOverdue?: boolean;
@@ -289,7 +295,8 @@ export type TaskOrderBy =
   | "CREATED_AT_DESC"
   | "END_DATE_ASC"
   | "PRIORITY_DESC"
-  | "STATE_ASC";
+  | "STATE_ASC"
+  | "BOARD_POSITION_ASC";
 
 export interface CreateTaskInput {
   title: string;
@@ -297,7 +304,8 @@ export interface CreateTaskInput {
   projectId?: string;
   taskType: TaskType;
   priority: Priority;
-  assignedToId?: string;
+  /** One ticket is created per listed assignee; at least one is required. */
+  assignedToIds: string[];
   departmentId?: string;
   startDate?: string;
   endDate?: string;

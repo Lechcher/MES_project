@@ -1,22 +1,25 @@
 /**
  * Job ticket detail page object.
  *
- * Interacts with a ticket's detail page at `/jobs/tasks/:id`. Supports
+ * Interacts with a ticket's detail page at `/jobs/tasks/:id`. Supports the
  * lifecycle actions (accept, log progress, complete, report late, request
- * extension, cancel), viewing the journey, progress log, transitions, and
- * attachments.
+ * extension, cancel) and the journey list, whose entries open the stage
+ * dialogs carrying the history sections the page no longer renders.
  */
 
 import { BasePage } from "../base";
 
 export class TicketDetailPage extends BasePage {
   readonly stateBadge = this.page.getByText(/REQ|ACT|PEN|APP|REJ|CAN|OVERDUE/);
-  readonly acceptButton = this.page.getByRole("button", { name: /^accept$/i });
+  // The action buttons carry their transition, e.g. "Accept (REQ → ACT)".
+  readonly acceptButton = this.page.getByRole("button", {
+    name: /^accept\b/i,
+  });
   readonly logProgressButton = this.page.getByRole("button", {
     name: /log progress/i,
   });
   readonly completeButton = this.page.getByRole("button", {
-    name: /^complete$/i,
+    name: /^complete\b/i,
   });
   readonly reportLateButton = this.page.getByRole("button", {
     name: /report late/i,
@@ -30,6 +33,17 @@ export class TicketDetailPage extends BasePage {
 
   async goto(taskId: string) {
     await this.gotoAndWait(`/jobs/tasks/${taskId}`);
+  }
+
+  /** Open the stage dialog of the nth journey entry (oldest is 0). */
+  async openJourneyStage(index: number) {
+    await this.page
+      .getByRole("button", { name: /view stage detail/i })
+      .nth(index)
+      .click();
+    await this.page
+      .getByTestId("journey-entry-dialog")
+      .waitFor({ state: "visible" });
   }
 
   /** Accept a task (REQ → ACT). */
