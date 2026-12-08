@@ -757,12 +757,25 @@ export async function linkAttachments(
 export async function nextTaskCode(ctx: ViewerContext): Promise<string> {
 	const now = new Date();
 	const prefix = `T${now.getUTCFullYear()}${String(now.getUTCMonth() + 1).padStart(2, "0")}`;
+	// The sequence follows the highest code the month still stores, live rows
+	// and soft-deleted rows alike: a soft-deleted row keeps occupying its code,
+	// so it must never be handed out again. `length` leads the ordering so the
+	// comparison stays numeric past 9999 (`T202612-10000` sorts before
+	// `T202612-9999` as plain text).
 	const [row] = await ctx.db
-		.select({ value: count() })
+		.select({ taskCode: tasks.taskCode })
 		.from(tasks)
-		.where(like(tasks.taskCode, `${prefix}%`));
-	const sequence = (row?.value ?? 0) + 1;
+		.where(like(tasks.taskCode, `${prefix}%`))
+		.orderBy(asc(sql`length(${tasks.taskCode})`), desc(tasks.taskCode))
+		.limit(1);
+	const sequence = taskCodeSequence(row?.taskCode) + 1;
 	return `${prefix}-${String(sequence).padStart(4, "0")}`;
+}
+
+/** The numeric suffix of a `T<YYYY><MM>-<sequence>` code, 0 when unparseable. */
+function taskCodeSequence(taskCode: string | undefined): number {
+	const sequence = Number.parseInt(taskCode?.split("-")[1] ?? "", 10);
+	return Number.isFinite(sequence) && sequence > 0 ? sequence : 0;
 }
 
 function atLocalTime(base: Date, hhmm: string): Date {
@@ -939,6 +952,47 @@ export async function insertTask(
 	return row;
 }
 
+/** How many times a creation retries before a code collision surfaces. */
+const CODE_ALLOCATION_ATTEMPTS = 3;
+
+/**
+ * Insert a ticket under a freshly allocated code, retrying when a concurrent
+ * creation took the code this one computed. Bounded: a collision that persists
+ * still surfaces instead of looping.
+ */
+export async function insertTaskWithFreshCode(
+	ctx: ViewerContext,
+	input: Omit<Parameters<typeof insertTask>[1], "taskCode">,
+): Promise<TaskRow> {
+	for (let attempt = 0; ; attempt += 1) {
+		try {
+			return await insertTask(ctx, {
+				...input,
+				taskCode: await nextTaskCode(ctx),
+			});
+		} catch (error) {
+			if (attempt >= CODE_ALLOCATION_ATTEMPTS - 1 || !isCodeTaken(error)) {
+				throw error;
+			}
+		}
+	}
+}
+
+/** Whether a failed insert lost the task-code unique index. */
+function isCodeTaken(error: unknown): boolean {
+	// A driver error reaches this point wrapped — Drizzle rethrows the original
+	// as the `cause` — so the code is looked for along the whole chain.
+	for (
+		let current: unknown = error;
+		current && typeof current === "object";
+		current = (current as { cause?: unknown }).cause
+	) {
+		const { code } = current as { code?: unknown };
+		if (code === "23505" || code === "SQLITE_CONSTRAINT_UNIQUE") return true;
+	}
+	return false;
+}
+
 /**
  * Create a `REQ` ticket. Employees are denied by the resolver's authorization
  * gate. When the target department has Auto-forking enabled, the ticket is
@@ -1021,8 +1075,7 @@ export async function createTask(
 
 	const created: TaskRow[] = [];
 	for (const assigneeId of assigneeIds) {
-		const task = await insertTask(ctx, {
-			taskCode: await nextTaskCode(ctx),
+		const task = await insertTaskWithFreshCode(ctx, {
 			title,
 			description: input.description?.trim() || null,
 			projectId: project?.id ?? null,
@@ -1077,8 +1130,7 @@ export async function createTask(
 			) {
 				continue;
 			}
-			const fork = await insertTask(ctx, {
-				taskCode: await nextTaskCode(ctx),
+			const fork = await insertTaskWithFreshCode(ctx, {
 				title,
 				description: input.description?.trim() || null,
 				projectId: project?.id ?? null,

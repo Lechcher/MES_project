@@ -28,9 +28,8 @@ import { parseDate } from "../graphql/shapes";
 import { recordAuditEvent } from "./audit";
 import {
 	appendScope,
-	insertTask,
+	insertTaskWithFreshCode,
 	loadTaskRow,
-	nextTaskCode,
 	requireActiveUser,
 	requireActor,
 	requireDepartment,
@@ -367,8 +366,7 @@ export async function duplicateTask(
 		}
 	}
 
-	const copy = await insertTask(ctx, {
-		taskCode: await nextTaskCode(ctx),
+	const copy = await insertTaskWithFreshCode(ctx, {
 		title: row.title,
 		description: row.description,
 		projectId: row.projectId,

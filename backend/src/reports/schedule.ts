@@ -479,6 +479,9 @@ export async function commitTaskImport(
 	const fileName = file.fileName;
 
 	return ctx.db.transaction(async (tx) => {
+		// Each imported row allocates its code once: a collision here cannot be
+		// retried, because a failed statement leaves this transaction aborted.
+		// The window is one admin action, and the unique index still guards it.
 		const txCtx = { ...ctx, db: tx } as unknown as ViewerContext;
 		const ids: string[] = [];
 		for (const row of rows) {

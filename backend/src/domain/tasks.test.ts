@@ -39,6 +39,7 @@ import { createTestDatabase, type TestDatabase } from "../db/test-db";
 import { createContext, type ViewerContext } from "../graphql/context";
 import { jobsMutation, jobsQuery } from "../graphql/resolvers/jobs";
 import { NOTIFICATION_TEMPLATES } from "./notifications";
+import { insertTask, nextTaskCode } from "./tasks";
 
 const PREFERRED_TMP = tmpdir();
 
@@ -1766,4 +1767,148 @@ describe("multi-assignee creation", () => {
 		})) as unknown as { id: string; title: string };
 		return created;
 	}
+});
+
+describe("task code allocation", () => {
+	/** The code the allocator would hand out right now, read through it. */
+	const nextCode = () => nextTaskCode(techLead);
+
+	/** The month prefix a code belongs to, `T<YYYY><MM>`. */
+	const monthPrefix = () => {
+		const now = new Date();
+		return `T${now.getUTCFullYear()}${String(now.getUTCMonth() + 1).padStart(2, "0")}`;
+	};
+
+	/** The numeric suffix of a `T<YYYY><MM>-<sequence>` code. */
+	const sequenceOf = (taskCode: string) =>
+		Number.parseInt(taskCode.split("-")[1] ?? "", 10);
+
+	/** Insert a bare row carrying an explicit code, as a raw seed would. */
+	const insertRaw = (taskCode: string, title: string) =>
+		insertTask(techLead, {
+			taskCode,
+			title,
+			description: null,
+			projectId: null,
+			taskType: "DAILY",
+			priority: "MEDIUM",
+			createdBy: "u-tl",
+			assignedTo: "u-e1",
+			departmentId: "dept-a",
+			startDate: null,
+			endDate: null,
+			isUrgentHourly: false,
+		});
+
+	test("consecutive creations ascend the sequence", async () => {
+		const firstExpected = await nextCode();
+		const first = await createTaskFor(techLead, {
+			assignedToIds: ["u-e1"],
+			title: "allocation ascend first",
+		});
+		const second = await createTaskFor(techLead, {
+			assignedToIds: ["u-e1"],
+			title: "allocation ascend second",
+		});
+		expect(first.taskCode).toBe(firstExpected);
+		expect(sequenceOf(second.taskCode)).toBe(
+			sequenceOf(first.taskCode) + 1,
+		);
+	});
+
+	test("a hard-deleted gap is not refilled", async () => {
+		const first = await createTaskFor(techLead, {
+			assignedToIds: ["u-e1"],
+			title: "allocation gap first",
+		});
+		const middle = await createTaskFor(techLead, {
+			assignedToIds: ["u-e1"],
+			title: "allocation gap middle",
+		});
+		const last = await createTaskFor(techLead, {
+			assignedToIds: ["u-e1"],
+			title: "allocation gap last",
+		});
+		// Remove the middle row entirely: the count falls below the maximum,
+		// which is what a count-based allocator would trip over.
+		await db.delete(tasks).where(eq(tasks.id, middle.id));
+		const after = await createTaskFor(techLead, {
+			assignedToIds: ["u-e1"],
+			title: "allocation gap after",
+		});
+		expect(after.taskCode > last.taskCode).toBe(true);
+		expect(after.taskCode > first.taskCode).toBe(true);
+		expect(after.taskCode).not.toBe(middle.taskCode);
+	});
+
+	test("the allocation survives a hard-deleted top ticket", async () => {
+		const top = await createTaskFor(techLead, {
+			assignedToIds: ["u-e1"],
+			title: "allocation top ticket",
+		});
+		await db.delete(tasks).where(eq(tasks.id, top.id));
+		const after = await createTaskFor(techLead, {
+			assignedToIds: ["u-e1"],
+			title: "allocation after top",
+		});
+		const stored = await db.select({ taskCode: tasks.taskCode }).from(tasks);
+		const codes = stored.map((row) => row.taskCode);
+		// The creation succeeded, and the unique index proves the code it got
+		// was free — the freed top number may be reissued, but never twice.
+		expect(codes.filter((code) => code === after.taskCode)).toHaveLength(1);
+	});
+
+	test("the previous month's codes do not carry over", async () => {
+		const now = new Date();
+		const previous = new Date(
+			Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1),
+		);
+		const previousPrefix = `T${previous.getUTCFullYear()}${String(
+			previous.getUTCMonth() + 1,
+		).padStart(2, "0")}`;
+		await insertRaw(`${previousPrefix}-0042`, "allocation older month row");
+		const expected = await nextCode();
+		const created = await createTaskFor(techLead, {
+			assignedToIds: ["u-e1"],
+			title: "allocation current month",
+		});
+		expect(created.taskCode.startsWith(monthPrefix())).toBe(true);
+		expect(created.taskCode).toBe(expected);
+		expect(sequenceOf(created.taskCode)).not.toBe(43);
+	});
+
+	test("a creation that loses the race retries with a fresh code", async () => {
+		const taken = await nextCode();
+		// A concurrent creation occupies the code this one is about to read.
+		await insertRaw(taken, "allocation race taker");
+		const created = await createTaskFor(techLead, {
+			assignedToIds: ["u-e1"],
+			title: "allocation race winner",
+		});
+		expect(created.taskCode).not.toBe(taken);
+		const stored = await db.select({ taskCode: tasks.taskCode }).from(tasks);
+		const codes = stored.map((row) => row.taskCode);
+		expect(codes.filter((code) => code === created.taskCode)).toHaveLength(1);
+	});
+
+	test("two creations racing on one code both succeed", async () => {
+		// Both creations read the month's maximum before either has inserted,
+		// which is the race the retry exists for: one of them must lose the
+		// computed code, recompute, and still succeed.
+		const [first, second] = await Promise.all([
+			createTaskFor(techLead, {
+				assignedToIds: ["u-e1"],
+				title: "allocation race first",
+			}),
+			createTaskFor(techLead, {
+				assignedToIds: ["u-e1"],
+				title: "allocation race second",
+			}),
+		]);
+		expect(first.taskCode).not.toBe(second.taskCode);
+		const stored = await db.select({ taskCode: tasks.taskCode }).from(tasks);
+		const codes = stored.map((row) => row.taskCode);
+		expect(codes.filter((code) => code === first.taskCode)).toHaveLength(1);
+		expect(codes.filter((code) => code === second.taskCode)).toHaveLength(1);
+	});
 });
