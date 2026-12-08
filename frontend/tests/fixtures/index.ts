@@ -6,12 +6,14 @@
  */
 
 import { test as authTest } from "./auth";
-import { type DataFixtures, dataFixtures } from "./data";
+import { type DataFixtures, dataFixtures, deleteTicketsByTitle } from "./data";
 import { type TestDataFixtures, testDataFixtures } from "./test-data";
 
 export const test = authTest.extend<DataFixtures & TestDataFixtures>({
   ...dataFixtures,
   ...testDataFixtures,
 });
+
+export { deleteTicketsByTitle };
 
 export { expect } from "@playwright/test";

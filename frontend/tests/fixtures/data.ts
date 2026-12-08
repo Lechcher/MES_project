@@ -122,9 +122,20 @@ async function graphql(
   return body.data;
 }
 
-/** The rows a test created, so the fixtures can remove them afterwards. */
-const createdTickets: string[] = [];
+/** The tickets a test created, so the fixtures can remove them afterwards. */
+const createdTickets: { id: string; title: string }[] = [];
 const createdUsers: string[] = [];
+
+/**
+ * A per-call title token: two calls never share a title, within one run or
+ * across runs, so a crashed run's leftovers cannot answer a later run's
+ * title-based matchers.
+ */
+let titleToken = 0;
+function uniqueTitleToken(): string {
+	titleToken += 1;
+	return `${Date.now()}-${titleToken}`;
+}
 
 /** Best-effort removal: a failed cleanup must not fail the test it follows. */
 async function ignoreErrors(run: () => Promise<unknown>) {
@@ -146,6 +157,15 @@ export const dataFixtures: DataFixtureFns = {
         : ((await graphql(page, `query Viewer { viewer { user { id } } }`))
             .viewer as { user: { id: string } });
       const assigneeId = overrides.assignedToId ?? viewer?.user.id;
+      // Auto-forking copies one create into several tickets — the primary
+      // plus a copy per other active department member — and the mutation
+      // returns only the primary's id, so the title is what ties the family
+      // together at teardown. An explicit title keeps its meaning behind a
+      // per-call token, and the returned ticket carries the full title the
+      // specs match against.
+      const title = overrides.title
+        ? `${overrides.title} ${uniqueTitleToken()}`
+        : `E2E ticket ${uniqueTitleToken()}`;
       const data = await graphql(
         page,
         `
@@ -155,7 +175,7 @@ export const dataFixtures: DataFixtureFns = {
         `,
         {
           input: {
-            title: overrides.title ?? `E2E ticket ${Date.now()}`,
+            title,
             taskType: overrides.taskType ?? "MULTI_DAY",
             priority: overrides.priority ?? "MEDIUM",
             assignedToIds: assigneeId ? [assigneeId] : [],
@@ -164,22 +184,48 @@ export const dataFixtures: DataFixtureFns = {
         },
       );
       const ticket = data.createTask as Ticket;
-      createdTickets.push(ticket.id);
+      createdTickets.push({ id: ticket.id, title });
       return ticket;
     };
     await use(create);
     // `deleteTask` removes the row and its attachments, which is the cleanup
     // the audit trail still records but the ticket table no longer shows.
-    for (const id of createdTickets) {
-      await ignoreErrors(() =>
-        graphql(
+    // The forked copies carry the same title and a different id, so each
+    // created ticket's teardown reads every ticket sharing its title and
+    // deletes them all — which also clears a crashed earlier run's rows.
+    for (const created of createdTickets) {
+      const ids = new Set<string>([created.id]);
+      try {
+        const data = await graphql(
           page,
-          `mutation Delete($taskId: ID!) { deleteTask(taskId: $taskId) }`,
-          {
-            taskId: id,
-          },
-        ),
-      );
+          `
+            query Tickets($filter: TaskFilter) {
+              tasks(filter: $filter, limit: 100) { nodes { id title } }
+            }
+          `,
+          { filter: { search: created.title } },
+        );
+        const nodes =
+          (data.tasks as { nodes?: { id: string; title: string }[] } | undefined)
+            ?.nodes ?? [];
+        for (const node of nodes) {
+          // Search matches on a substring; only the exact title is ours.
+          if (node.title === created.title) ids.add(node.id);
+        }
+      } catch {
+        /* the read failed; the recorded id is still deleted below */
+      }
+      for (const id of ids) {
+        await ignoreErrors(() =>
+          graphql(
+            page,
+            `mutation Delete($taskId: ID!) { deleteTask(taskId: $taskId) }`,
+            {
+              taskId: id,
+            },
+          ),
+        );
+      }
     }
     createdTickets.length = 0;
   },
@@ -312,6 +358,39 @@ function today(): string {
   const date = new Date();
   const pad = (value: number) => String(value).padStart(2, "0");
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+/**
+ * Delete every ticket sharing a title — the cleanup for a create a spec
+ * drives through the UI, where the mutation's response is not at hand and
+ * auto-forking's copies are not in it anyway.
+ */
+export async function deleteTicketsByTitle(
+	page: Page,
+	title: string,
+): Promise<void> {
+	const data = await graphql(
+		page,
+		`
+      query Tickets($filter: TaskFilter) {
+        tasks(filter: $filter, limit: 100) { nodes { id title } }
+      }
+    `,
+		{ filter: { search: title } },
+	);
+	const nodes =
+		(data.tasks as { nodes?: { id: string; title: string }[] } | undefined)
+			?.nodes ?? [];
+	for (const node of nodes) {
+		if (node.title !== title) continue;
+		await ignoreErrors(() =>
+			graphql(
+				page,
+				`mutation Delete($taskId: ID!) { deleteTask(taskId: $taskId) }`,
+				{ taskId: node.id },
+			),
+		);
+	}
 }
 
 /** Extend the base test with data fixtures. */
