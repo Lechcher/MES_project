@@ -27,8 +27,14 @@ function localDay(offsetDays = 0): string {
 
 /** Pick a day in one of the form's calendar pickers, by its `YYYY-MM-DD`. */
 async function pickDay(page: Page, triggerId: string, isoDay: string) {
+  // A picked day leaves its picker open — the next trigger's popover joins
+  // it in the DOM while the first one unmounts — so the previous picker is
+  // dismissed first and the popover is scoped to the open one.
+  await page.keyboard.press("Escape");
   await page.locator(`#${triggerId}`).click();
-  const popover = page.locator("[data-slot=popover-content]");
+  const popover = page.locator(
+    '[data-slot=popover-content][data-open]',
+  );
   await expect(popover).toBeVisible();
   const [year, month, day] = isoDay.split("-");
   const dayButton = popover.locator(
@@ -58,9 +64,11 @@ test("navigate to leave board and view requests", async ({
   await expect(
     leavePage.page.getByRole("tab", { name: /leave/i }),
   ).toHaveAttribute("aria-selected", "true");
-  // A seeded pending request is on the board.
+  // A seeded pending request is on the board. The seed holds two
+  // Compassionate Leave rows, so the matcher names the employee whose
+  // request this check means.
   await expect(
-    page.getByRole("row", { name: /compassionate leave/i }),
+    page.getByRole("row", { name: /mina park compassionate leave/i }),
   ).toBeVisible();
 });
 
@@ -85,7 +93,10 @@ test("register, approve, and read the leave balance", async ({
   await pickDay(page, "leave-end", localDay(1));
   await leavePage.reasonInput.fill(reason);
   await leavePage.registerButton.click();
-  await expect(leavePage.registeredConfirmation).toBeVisible();
+  // A successful registration confirms itself by returning to the board:
+  // the inline status it posts is a flash the route change replaces, so the
+  // durable proof is the request the board shows below.
+  await page.waitForURL(/\/planning$/);
 
   // Approve the request from the board: its row shows the decision.
   await leavePage.goto();

@@ -6,6 +6,7 @@
  * approvers) approving or rejecting one.
  */
 
+import { expect } from "@playwright/test";
 import { BasePage } from "../base";
 
 /** The new-leave form's fields, labeled in the form they are edited in. */
@@ -33,7 +34,9 @@ export class LeaveBoardPage extends BasePage {
   readonly rejectButton = this.page.getByRole("button", { name: /^reject$/i });
 
   /** The new leave request form's controls. */
-  readonly codeSelect = this.page.getByLabel(/leave code/i);
+  // Scoped by id: the leave board's own "Leave code" filter answers the same
+  // accessible name and lingers in the DOM while the create form navigates in.
+  readonly codeSelect = this.page.locator("#leave-code");
   readonly startDateInput = this.page.getByLabel(/start date/i);
   readonly endDateInput = this.page.getByLabel(/end date/i);
   readonly reasonInput = this.page.getByLabel(/reason/i);
@@ -57,6 +60,10 @@ export class LeaveBoardPage extends BasePage {
   async createLeave() {
     await this.createLeaveButton.click();
     await this.waitForNetworkIdle();
+    // The form mounts after the navigation settles, and every control a
+    // caller drives next lives in it — waiting for one keeps the clicks that
+    // follow from landing on a page that is still rendering.
+    await this.codeSelect.waitFor({ state: "visible" });
   }
 
   /**
@@ -78,8 +85,17 @@ export class LeaveBoardPage extends BasePage {
 
   /** Pick a leave code in the form's select, by the label it shows. */
   async selectLeaveCode(label: string | RegExp) {
+    // The form opens on the first leave code (`AL`), so a caller asking for
+    // the code already shown leaves the select alone: toggling a portaled
+    // listbox that is already right is a race with no payoff.
+    const current = (await this.codeSelect.textContent())?.trim() ?? "";
+    if (typeof label === "string" && current.includes(label)) return;
     await this.codeSelect.click();
-    await this.page.getByRole("option", { name: label }).first().click();
+    // The option is portaled with the listbox, so it must be on screen
+    // before the click is taken.
+    const option = this.page.getByRole("option", { name: label }).first();
+    await expect(option).toBeVisible();
+    await option.click();
   }
 
   /** Approve a leave request. */

@@ -31,7 +31,10 @@ export class SchedulePage extends BasePage {
 
   constructor(page: Page) {
     super(page);
-    this.dialog = this.page.getByRole("dialog");
+    // The editor's dialog, scoped by slot: a date picker's popover also
+    // answers role=dialog, and it stays mounted while it closes, so an
+    // unscoped dialog locator resolves to both.
+    this.dialog = this.page.locator('[data-slot="dialog-content"]');
     this.ticketBars = this.page.locator("[data-task-type][role=button]");
     // The category renders exactly one of these, so the id is the selector.
     this.dayOnlyInput = this.page.locator("#task-day");
@@ -96,18 +99,52 @@ export class SchedulePage extends BasePage {
         if ((await day.count()) > 0) break;
         await popover.getByRole("button", { name: nav }).click();
       }
+      const before = this.rangeParams();
       await day.first().click();
+      // Each endpoint click commits through the picker's onChange, which
+      // navigates the URL a beat later: waiting for the URL to move keeps
+      // the second pick from racing the first pick's commit, which would
+      // leave the picker holding a half-picked range it cannot complete.
+      await expect
+        .poll(() => this.rangeParams(), { timeout: 15_000 })
+        .not.toBe(before);
     };
     await pickDay(fromDmy);
     await pickDay(toDmy);
     await this.page.keyboard.press("Escape");
     // The applied range round-trips through the URL before the grid re-reads.
-    await this.page.waitForURL(
-      new RegExp(`[?&]from=${toIsoDay(fromDmy)}(&|$)`),
-    );
-    await this.page.waitForURL(new RegExp(`[?&]to=${toIsoDay(toDmy)}(&|$)`));
+    await expect
+      .poll(() => this.rangeApplied(fromDmy, toDmy), { timeout: 15_000 })
+      .toBe(true);
     await this.ticketBars.first().waitFor({ state: "attached" });
     await this.waitForGridToSettle();
+  }
+
+  /** The `from`/`to` range params the toolbar's navigation writes to the URL. */
+  rangeParams(): string {
+    const search = new URL(this.page.url()).searchParams;
+    return `${search.get("from") ?? ""}/${search.get("to") ?? ""}`;
+  }
+
+  /**
+   * Whether the URL carries the applied range.
+   *
+   * A range that is exactly a calendar month window is written as `from` plus
+   * the `MONTH` scale alone — the toolbar omits `to` for a canonical window —
+   * so the wanted `to` is expected absent for that shape, not any range.
+   */
+  rangeApplied(fromDmy: string, toDmy: string): boolean {
+    const from = new Date(`${toIsoDay(fromDmy)}T00:00:00`);
+    const to = new Date(`${toIsoDay(toDmy)}T00:00:00`);
+    const monthEnd = new Date(from.getFullYear(), from.getMonth() + 1, 0);
+    const isMonthWindow =
+      from.getDate() === 1 && to.getTime() === monthEnd.getTime();
+    const search = new URL(this.page.url()).searchParams;
+    const urlTo = search.get("to");
+    return (
+      search.get("from") === toIsoDay(fromDmy) &&
+      (isMonthWindow ? urlTo === null : urlTo === toIsoDay(toDmy))
+    );
   }
 
   /**

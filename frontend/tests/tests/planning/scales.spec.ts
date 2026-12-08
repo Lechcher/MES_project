@@ -19,9 +19,23 @@ test.beforeEach(async ({ loginPage }) => {
   await loginPage.login(PLANNER.email, PLANNER.password);
 });
 
-// The week the seeded multi-lane tickets live in (02–20/11/2026 in the dev
-// data); the default view follows "today", which drifts past them.
-const BUSY_WEEK = { from: "09/11/2026", to: "15/11/2026" };
+// The seed spreads its schedule tickets across -14…+5 days around today, so
+// the week holding today is always populated — a fixed calendar week stops
+// being populated as "today" drifts past it.
+const BUSY_WEEK = weekAround();
+
+/** The Monday–Sunday week that holds today, as `DD/MM/YYYY`. */
+function weekAround(offsetDays = 0): { from: string; to: string } {
+  const date = new Date();
+  date.setDate(date.getDate() + offsetDays);
+  const monday = new Date(date);
+  monday.setDate(date.getDate() - ((date.getDay() + 6) % 7));
+  const sunday = new Date(monday);
+  sunday.setDate(monday.getDate() + 6);
+  const dmy = (day: Date) =>
+    `${String(day.getDate()).padStart(2, "0")}/${String(day.getMonth() + 1).padStart(2, "0")}/${day.getFullYear()}`;
+  return { from: dmy(monday), to: dmy(sunday) };
+}
 
 for (const scale of ["Day", "Week", "Month", "Year"] as const) {
   test(`${scale} scale keeps every bar inside its interval`, async ({
@@ -68,10 +82,22 @@ test("a custom month range renders its bars", async ({ page }) => {
   const schedule = new SchedulePage(page);
   await schedule.goto();
 
-  // The whole seeded month of November 2026, picked on the toolbar calendar.
-  await schedule.openRange("01/11/2026", "30/11/2026");
+  // The month that holds today, picked on the toolbar calendar: the seed
+  // spreads its tickets across -14…+5 days around today, so a fixed calendar
+  // month stops being populated as "today" drifts past it.
+  await schedule.openRange(monthAround().from, monthAround().to);
   await page.waitForTimeout(2500);
 
   await expect(schedule.ticketBars.first()).toBeVisible();
   expect(await schedule.ticketBars.count()).toBeGreaterThan(0);
 });
+
+/** The first through last day of the month that holds today, `DD/MM/YYYY`. */
+function monthAround(): { from: string; to: string } {
+  const now = new Date();
+  const first = new Date(now.getFullYear(), now.getMonth(), 1);
+  const last = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+  const dmy = (day: Date) =>
+    `${String(day.getDate()).padStart(2, "0")}/${String(day.getMonth() + 1).padStart(2, "0")}/${day.getFullYear()}`;
+  return { from: dmy(first), to: dmy(last) };
+}

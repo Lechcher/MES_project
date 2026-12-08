@@ -6,7 +6,7 @@
  */
 
 import type { Page } from "@playwright/test";
-import { expect, test } from "../../fixtures";
+import { deleteTicketsByTitle, expect, test } from "../../fixtures";
 import { PlanningCalendarPage } from "../../pages/planning/calendar";
 import { SchedulePage } from "../../pages/planning/schedule";
 
@@ -19,11 +19,41 @@ const PLANNER = {
 
 // The week the seeded multi-lane tickets live in (02–20/11/2026 in the dev
 // data); the default view follows "today", which drifts past them.
-const BUSY_WEEK = { from: "09/11/2026", to: "15/11/2026" };
+// The seed's schedule tickets span -14…+5 days around today, so the week
+// holding today is the populated one — a fixed calendar week stops being
+// populated as "today" drifts past it.
+const THIS_WEEK = weekAround();
 
 /** The `from` range param the toolbar's navigation writes to the URL. */
 function rangeFrom(page: Page): string | null {
   return new URL(page.url()).searchParams.get("from");
+}
+
+/** Local `YYYY-MM-DD`, the date-only shape the form's pickers take. */
+function localDay(offsetDays = 0): string {
+  const date = new Date();
+  date.setDate(date.getDate() + offsetDays);
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+/**
+ * The Monday–Sunday week that holds `offsetDays` from today, as `DD/MM/YYYY`.
+ *
+ * The seed spreads its schedule tickets across -14…+5 days around today, so
+ * the week that holds today is always populated — a fixed calendar week stops
+ * being populated as "today" drifts past it.
+ */
+function weekAround(offsetDays = 0): { from: string; to: string } {
+  const date = new Date();
+  date.setDate(date.getDate() + offsetDays);
+  const monday = new Date(date);
+  monday.setDate(date.getDate() - ((date.getDay() + 6) % 7));
+  const sunday = new Date(monday);
+  sunday.setDate(monday.getDate() + 6);
+  const dmy = (day: Date) =>
+    `${String(day.getDate()).padStart(2, "0")}/${String(day.getMonth() + 1).padStart(2, "0")}/${day.getFullYear()}`;
+  return { from: dmy(monday), to: dmy(sunday) };
 }
 
 /** Whole days between two `YYYY-MM-DD` values. */
@@ -36,7 +66,7 @@ function daysBetween(fromIso: string, toIso: string): number {
 /** Pick a day in one of the form's calendar pickers, by its `YYYY-MM-DD`. */
 async function pickDay(page: Page, triggerId: string, isoDay: string) {
   await page.locator(`#${triggerId}`).click();
-  const popover = page.locator("[data-slot=popover-content]");
+  const popover = page.locator('[data-slot="popover-content"][data-open]');
   await expect(popover).toBeVisible();
   const [year, month, day] = isoDay.split("-");
   const dayButton = popover.locator(
@@ -52,6 +82,9 @@ async function pickDay(page: Page, triggerId: string, isoDay: string) {
     await popover.getByRole("button", { name: nav }).click();
   }
   await dayButton.first().click();
+  // The picker stays open after the pick, and its closing popover keeps
+  // answering role=dialog — dismissing it leaves the editor's dialog alone.
+  await page.keyboard.press("Escape");
 }
 
 test("navigate between calendar tabs", async ({ page, loginPage }) => {
@@ -110,12 +143,15 @@ test("the schedule draws the seeded tickets in the chosen week", async ({
   await calendarPage.goto();
   await calendarPage.openCalendar();
 
-  // Open the seeded week through the toolbar's calendar picker: the grid
+  // Open the populated week through the toolbar's calendar picker: the grid
   // schedules every ticket whose dates the window covers.
-  await schedule.openRange(BUSY_WEEK.from, BUSY_WEEK.to);
+  await schedule.openRange(THIS_WEEK.from, THIS_WEEK.to);
   const codes = await calendarPage.scheduledTaskCodes();
-  expect(codes.length).toBeGreaterThan(0);
-  expect(codes).toContain("T-0120");
+  // A bar carries its task code in the monospace span; the seed's codes follow
+  // the same shape as the app's, so the check is on a code being drawn, not
+  // on a fixed number that a re-seed or a renumber moves.
+  const taskCodes = codes.filter((code) => /^T/.test(code));
+  expect(taskCodes.length).toBeGreaterThan(0);
 });
 
 test("a task created from the calendar lands on the grid", async ({
@@ -129,18 +165,34 @@ test("a task created from the calendar lands on the grid", async ({
   const schedule = new SchedulePage(page);
   await calendarPage.goto();
   await calendarPage.openCalendar();
-  await schedule.openRange(BUSY_WEEK.from, BUSY_WEEK.to);
 
-  // Create a one-day task inside the week through the toolbar's editor.
+  // Create a one-day task for today through the toolbar's editor: the
+  // default window follows today, so the bar lands in view without a range
+  // change — a fixed calendar day drifts out of the default window.
   await schedule.openEditorFromNew();
   await schedule.selectCategory("DAILY");
-  await pickDay(page, "task-day", "2026-11-12");
+  // The editor refuses a ticket with no assignee, and the picker's list opens
+  // on an "Unassigned" placeholder — the first real member is enough for a
+  // bar to land.
+  await page.locator("#task-assignee").click();
+  await page
+    .getByRole("option")
+    .filter({ hasNotText: /unassigned/i })
+    .first()
+    .click();
+  await pickDay(page, "task-day", localDay());
   await schedule.dialog.getByLabel(/title/i).fill("E2E calendar task");
   await schedule.save();
 
-  // The new task is scheduled as a bar carrying its title.
+  // The new task is scheduled as a bar carrying its title. Auto-forking
+  // copies it to the department's other members, so one bar per copy is
+  // drawn and the check is on the first of them.
   const bar = page.locator(
     '[data-task-type][role=button][title*="E2E calendar task"]',
   );
-  await expect(bar).toBeVisible();
+  await expect(bar.first()).toBeVisible();
+
+  // The editor's create fans out like any other, and this one is driven
+  // through the UI, so its copies are removed by title afterwards.
+  await deleteTicketsByTitle(page, "E2E calendar task");
 });

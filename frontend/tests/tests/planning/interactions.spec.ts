@@ -23,7 +23,10 @@ test("the overflow menu still opens on a light bar", async ({ page }) => {
   const bar = schedule.ticketBars.first();
   await bar.hover();
   await bar.getByRole("button", { name: /task actions/i }).click();
-  await expect(page.getByRole("menuitem", { name: /^open$/i })).toBeVisible();
+  // The rework turned the menu's first item from "Open" into "Move…" — the
+  // editor holds the dates and the assignee, so moving is how a bar opens
+  // without a pointer.
+  await expect(page.getByRole("menuitem", { name: /^move/i })).toBeVisible();
   await expect(
     page.getByRole("menuitem", { name: /^duplicate$/i }),
   ).toBeVisible();

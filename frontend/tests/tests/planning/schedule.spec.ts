@@ -20,7 +20,23 @@ const PLANNER = {
 // The week the seeded overlapping and out-of-shape tickets live in. The
 // default view follows "today", which eventually drifts past them: the
 // seeded tickets span 02–20/11/2026, and 09–15/11 is their densest week.
-const BUSY_WEEK = { from: "09/11/2026", to: "15/11/2026" };
+// The seed spreads its schedule tickets across -14…+5 days around today, so
+// the week holding today is always populated — a fixed calendar week stops
+// being populated as "today" drifts past it.
+const BUSY_WEEK = weekAround();
+
+/** The Monday–Sunday week that holds today, as `DD/MM/YYYY`. */
+function weekAround(offsetDays = 0): { from: string; to: string } {
+  const date = new Date();
+  date.setDate(date.getDate() + offsetDays);
+  const monday = new Date(date);
+  monday.setDate(date.getDate() - ((date.getDay() + 6) % 7));
+  const sunday = new Date(monday);
+  sunday.setDate(monday.getDate() + 6);
+  const dmy = (day: Date) =>
+    `${String(day.getDate()).padStart(2, "0")}/${String(day.getMonth() + 1).padStart(2, "0")}/${day.getFullYear()}`;
+  return { from: dmy(monday), to: dmy(sunday) };
+}
 
 test.beforeEach(async ({ loginPage }) => {
   // `LoginPage.login` fills the form without navigating, so the sign-in page
@@ -286,9 +302,15 @@ test("a daily ticket is drawn on its due day, one column wide", async ({
   await schedule.goto();
   await schedule.openRange(BUSY_WEEK.from, BUSY_WEEK.to);
 
-  // A seeded DAILY ticket of the week (T-0120, due Thursday 12/11).
-  const bar = await schedule.findBar("T-0120");
+  // A seeded DAILY ticket of the week: its code is read from the bar, since a
+  // re-seed or a renumber moves the fixed number a literal would pin.
+  const bar = page.locator('[data-task-type="DAILY"][role="button"]').first();
   await expect(bar).toBeVisible();
+  // A bar carries its code in the first monospace span and its day in a
+  // second one, so the code is the first of them.
+  const code =
+    (await bar.locator(".font-mono").first().textContent())?.trim() ?? "";
+  expect(code).not.toBe("");
 
   // The placement is a single column of the row's grid.
   const gridColumn = await bar.evaluate(
@@ -298,7 +320,7 @@ test("a daily ticket is drawn on its due day, one column wide", async ({
 
   // Exactly one bar carries the ticket: it is drawn on its due day only.
   const barsInRow = await schedule.barsInRow();
-  const self = barsInRow.filter((bar) => bar.code === "T-0120");
+  const self = barsInRow.filter((entry) => entry.code === code);
   expect(self).toHaveLength(1);
 });
 
@@ -358,7 +380,10 @@ test("a drag of one lane lands on the employee of the row under the pointer", as
   expect(after?.index, "the ticket moved to the row under the pointer").toBe(
     expectedIndex,
   );
-  expect(after?.label).toBe(expectedLabel);
+  // The row's label carries its live lane count, which the drop itself
+  // changes, so the comparison is on the employee identity it leads with.
+  const employeeOf = (label: string) => label.replace(/V\d+.*$/, "").trim();
+  expect(employeeOf(after?.label ?? "")).toBe(employeeOf(expectedLabel));
 
   // Nothing overlaps after the drop, in any row.
   const rowCount = await schedule.allRows().count();
