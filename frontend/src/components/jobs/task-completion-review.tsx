@@ -21,6 +21,17 @@ import type { TaskCompletionRequest } from "@/lib/mes/queries/types";
 import { useMutation } from "@/lib/mes/session";
 
 /**
+ * The minimum a pending completion request must carry for a review: the
+ * component reads the request id, its `PEN` state gate, and the task id the
+ * required-fix upload hangs off. A full `TaskCompletionRequest` — and the
+ * work-approval queue's projected journey entry — both satisfy it.
+ */
+export type CompletionReviewTarget = Pick<
+  TaskCompletionRequest,
+  "id" | "state" | "task"
+>;
+
+/**
  * Decide a ticket's pending completion request.
  *
  * Approving keeps the journey moving: a `MILESTONE` approval approves one stage
@@ -33,7 +44,7 @@ export function TaskCompletionReview({
   onChanged,
   compact = false,
 }: {
-  request: TaskCompletionRequest;
+  request: CompletionReviewTarget;
   onChanged: () => void;
   compact?: boolean;
 }) {

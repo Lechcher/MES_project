@@ -591,6 +591,7 @@
       "workApprovalDescription": "Báo cáo ở PEN: Duyệt chuyển sang APP và cộng điểm KPI; Trả lại chuyển sang REJ và trừ điểm.",
       "approvedMsg": "Đã duyệt phiếu việc — điểm KPI tích cực được ghi lại.",
       "returnedMsg": "Đã trả lại phiếu việc.",
+      "pendingStage": "Giai đoạn chờ duyệt: {scope} — {title}",
       "emptyWorkTitle": "Không có báo cáo nào chờ duyệt",
       "emptyWorkDescription": "Không có phiếu việc nào ở PEN trong phạm vi của bạn.",
       "colTitle": "Tiêu đề",

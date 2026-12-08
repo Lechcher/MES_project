@@ -279,6 +279,44 @@ export const TASKS_WITH_REQUESTS_QUERY = /* GraphQL */ `
 
 /* ──────────────────────────── Mutations ─────────────────────────── */
 
+/**
+ * The work-approval queue's read: the summary fields plus the ticket's
+ * completion-request journey, so a row can tell whether its `PEN` state
+ * carries a request awaiting review — which the board decides through the
+ * completion review instead of the direct approve/return. The `journey`
+ * field already exists on `Task` and the shape layer primes it per page.
+ */
+export const TASKS_WORK_QUEUE_QUERY = /* GraphQL */ `
+  query TasksWorkQueue(
+    $filter: TaskFilter
+    $orderBy: TaskOrderBy
+    $offset: Int
+    $limit: Int
+  ) {
+    tasks(filter: $filter, orderBy: $orderBy, offset: $offset, limit: $limit) {
+      nodes {
+        ${TASK_SUMMARY_FIELDS}
+        journey {
+          id
+          state
+          scope
+          title
+          task {
+            id
+            taskCode
+          }
+        }
+      }
+      pageInfo {
+        offset
+        limit
+        totalCount
+        hasNextPage
+      }
+    }
+  }
+`;
+
 export const CREATE_TASK_MUTATION = /* GraphQL */ `
   mutation CreateTask($input: CreateTaskInput!) {
     createTask(input: $input) {

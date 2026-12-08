@@ -2,6 +2,7 @@
 
 import { useTranslations } from "next-intl";
 import { useState } from "react";
+import { TaskCompletionReview } from "@/components/jobs/task-completion-review";
 import { TaskRequestReview } from "@/components/jobs/task-request-review";
 import { LeaveRequestsSection } from "@/components/planning/leave-requests";
 import { PenaltyLeaveSection } from "@/components/planning/penalty-leave";
@@ -32,8 +33,8 @@ import {
   APPROVE_TASK_MUTATION,
   PRINT_TASK_SLIP_MUTATION,
   RETURN_TASK_MUTATION,
-  TASKS_QUERY,
   TASKS_WITH_REQUESTS_QUERY,
+  TASKS_WORK_QUEUE_QUERY,
 } from "@/lib/mes/queries/jobs";
 import type {
   Connection,
@@ -43,9 +44,22 @@ import type {
 } from "@/lib/mes/queries/types";
 import { useApiQuery } from "@/lib/mes/queries/use-api";
 import { useMutation } from "@/lib/mes/session";
+import {
+  type PendingCompletionEntry,
+  pendingCompletionRequest,
+} from "./pending-completion-request";
 
 interface ApprovalTask extends TaskSummary {
   requests: TaskRequest[];
+}
+
+/**
+ * One work-approval queue row: the ticket summary plus the journey projection
+ * the routing reads to tell a completion request awaiting review from a
+ * legacy `PEN` ticket.
+ */
+interface ApprovalWorkTask extends TaskSummary {
+  journey: PendingCompletionEntry[];
 }
 
 /**
@@ -74,8 +88,8 @@ export function ApprovalBoard({
   const approve = useMutation<unknown>(APPROVE_TASK_MUTATION);
   const returnTask = useMutation<unknown>(RETURN_TASK_MUTATION);
 
-  const workQueue = useApiQuery<{ tasks: Connection<TaskSummary> }>(
-    TASKS_QUERY,
+  const workQueue = useApiQuery<{ tasks: Connection<ApprovalWorkTask> }>(
+    TASKS_WORK_QUEUE_QUERY,
     {
       filter: { state: "PEN" },
       orderBy: "END_DATE_ASC",
@@ -171,47 +185,72 @@ export function ApprovalBoard({
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {workQueue.data?.tasks.nodes.map((task) => (
-                  <TableRow key={task.id}>
-                    <TableCell className="text-sm">{task.title}</TableCell>
-                    <TableCell className="text-xs">
-                      {task.assignedTo?.fullName ?? "—"}
-                    </TableCell>
-                    <TableCell className="text-xs">
-                      {task.department?.name ?? "—"}
-                    </TableCell>
-                    <TableCell className="font-mono text-xs">
-                      {fmt.dateTime(task.updatedAt)}
-                    </TableCell>
-                    <TableCell>
-                      <StateBadge code={task.state} compact />
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex flex-wrap items-center gap-1">
-                        <Button
-                          size="xs"
-                          disabled={approve.loading}
-                          onClick={() => approveTicket(task)}
-                        >
-                          {t("approve")}
-                        </Button>
-                        <Button
-                          size="xs"
-                          variant="outline"
-                          onClick={() => setReturning(task)}
-                        >
-                          {t("return")}
-                        </Button>
-                        <ExportButton
-                          mutation={PRINT_TASK_SLIP_MUTATION}
-                          resultKey="printTaskSlip"
-                          label={t("print")}
-                          variables={{ taskId: task.id }}
-                        />
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                ))}
+                {workQueue.data?.tasks.nodes.map((task) => {
+                  // A `PEN` row is decided through the completion review
+                  // when the ticket's journey holds a request awaiting
+                  // review, and through the direct approve/return when it
+                  // does not — both paths take the same outcome.
+                  const pending = pendingCompletionRequest(task.journey);
+                  return (
+                    <TableRow key={task.id}>
+                      <TableCell className="text-sm">{task.title}</TableCell>
+                      <TableCell className="text-xs">
+                        {task.assignedTo?.fullName ?? "—"}
+                      </TableCell>
+                      <TableCell className="text-xs">
+                        {task.department?.name ?? "—"}
+                      </TableCell>
+                      <TableCell className="font-mono text-xs">
+                        {fmt.dateTime(task.updatedAt)}
+                      </TableCell>
+                      <TableCell>
+                        <StateBadge code={task.state} compact />
+                      </TableCell>
+                      <TableCell>
+                        <div className="flex flex-wrap items-center gap-1">
+                          {pending ? (
+                            <TaskCompletionReview
+                              request={pending}
+                              onChanged={refreshWork}
+                              compact
+                            />
+                          ) : (
+                            <>
+                              <Button
+                                size="xs"
+                                disabled={approve.loading}
+                                onClick={() => approveTicket(task)}
+                              >
+                                {t("approve")}
+                              </Button>
+                              <Button
+                                size="xs"
+                                variant="outline"
+                                onClick={() => setReturning(task)}
+                              >
+                                {t("return")}
+                              </Button>
+                            </>
+                          )}
+                          <ExportButton
+                            mutation={PRINT_TASK_SLIP_MUTATION}
+                            resultKey="printTaskSlip"
+                            label={t("print")}
+                            variables={{ taskId: task.id }}
+                          />
+                        </div>
+                        {pending ? (
+                          <p className="mt-1 text-xs text-muted-foreground">
+                            {t("pendingStage", {
+                              scope: labels.completionScope(pending.scope),
+                              title: pending.title,
+                            })}
+                          </p>
+                        ) : null}
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
               </TableBody>
             </Table>
           )}

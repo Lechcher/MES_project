@@ -591,6 +591,7 @@
       "workApprovalDescription": "Reports in PEN: Approve moves to APP and awards KPI points; Return moves to REJ and deducts points.",
       "approvedMsg": "Ticket approved — positive KPI recorded.",
       "returnedMsg": "Ticket returned.",
+      "pendingStage": "Stage awaiting review: {scope} — {title}",
       "emptyWorkTitle": "No reports awaiting approval",
       "emptyWorkDescription": "No tickets in PEN fall within your scope.",
       "colTitle": "Title",
