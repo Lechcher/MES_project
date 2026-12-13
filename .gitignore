@@ -70,6 +70,15 @@ package-lock.json
 # e2e artifacts (junit output, reports, saved auth state, browser traces)
 /frontend/tests/e2e/
 /frontend/tests/.auth/
+# manual QA screenshots saved by Playwright MCP sessions (25 MB of baselines
+# no spec references) and the runner's report/result output
+/frontend/tests/images/
+/frontend/test-results/
+/frontend/playwright-report/
+# one-off verification script kept beside the dev server, not part of the app
+/frontend/verify-telegram-origin.mjs
+# Odoo planning dumps from a read-only analysis, not product source
+/odoo rea/
 
 # generated report exports (dev runs of the export menu)
 /backend/data/exports/
