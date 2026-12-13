@@ -10,6 +10,7 @@
 
 import { expect, type Locator, type Page } from "@playwright/test";
 import { BasePage } from "../base";
+import { ShellPage } from "../shell";
 
 export class CreateTicketPage extends BasePage {
   readonly titleInput: Locator;
@@ -32,10 +33,10 @@ export class CreateTicketPage extends BasePage {
    * navigation in a development browser.
    */
   async goto() {
-    const nav = this.page.getByRole("link", { name: /^jobs$/i }).first();
-    await nav.waitFor({ state: "visible" });
-    await nav.click();
-    await this.page.getByRole("button", { name: /create new/i }).click();
+    const shell = new ShellPage(this.page);
+    await shell.openAppSwitcher();
+    await shell.openModule("Jobs");
+    await shell.navLink("Create New Ticket").click();
     await this.titleInput.waitFor({ state: "visible" });
   }
 
@@ -66,9 +67,29 @@ export class CreateTicketPage extends BasePage {
       .click();
   }
 
-  /** Fill a day control, as the browser's date input expects it. */
+  /** Pick a day in the DatePicker popover, by its `YYYY-MM-DD`. */
   async fillDay(id: string, day: string) {
-    await this.page.locator(id).fill(day);
+    await this.page.locator(id).click();
+    const popover = this.page.locator(
+      '[data-slot="popover-content"][data-open]',
+    );
+    await expect(popover).toBeVisible();
+    const [year, month, dayNumber] = day.split("-");
+    const dayButton = popover.locator(
+      `button[data-day="${Number(month)}/${Number(dayNumber)}/${year}"]`,
+    );
+    const target = new Date(Number(year), Number(month) - 1, 1);
+    const current = new Date();
+    const nav =
+      target < new Date(current.getFullYear(), current.getMonth(), 1)
+        ? /previous month/i
+        : /next month/i;
+    for (let guard = 0; guard < 24; guard += 1) {
+      if ((await dayButton.count()) > 0) break;
+      await popover.getByRole("button", { name: nav }).click();
+    }
+    await dayButton.first().click();
+    await this.page.keyboard.press("Escape");
   }
 
   async submit() {

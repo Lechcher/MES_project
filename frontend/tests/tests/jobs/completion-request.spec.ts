@@ -5,7 +5,7 @@
  * resubmission after rejection.
  */
 
-import { expect, test } from "../../fixtures";
+import { test } from "../../fixtures";
 import { TicketCompletionPage } from "../../pages/jobs/ticket-completion";
 import { TicketDetailPage } from "../../pages/jobs/ticket-detail";
 import { TicketListPage } from "../../pages/jobs/ticket-list";
@@ -46,11 +46,11 @@ test("submit and approve a milestone completion request", async ({
   await completionPage.fillStages(4);
   await completionPage.submit();
 
-  await expect(detailPage.state()).resolves.toContain("PEN");
+  await detailPage.waitForState("PEN");
 
   // Approve the milestone (keeps ticket PEN)
   await completionPage.approve();
-  await expect(detailPage.state()).resolves.toContain("PEN");
+  await detailPage.waitForState("PEN");
 });
 
 test("submit, reject, and resubmit a full-job completion request", async ({
@@ -76,16 +76,16 @@ test("submit, reject, and resubmit a full-job completion request", async ({
   await completionPage.fillTitle("All work delivered");
   await completionPage.submit();
 
-  await expect(detailPage.state()).resolves.toContain("PEN");
+  await detailPage.waitForState("PEN");
 
   // Reject with a reason
   await completionPage.reject("The deliverable is missing the final report.");
-  await expect(detailPage.state()).resolves.toContain("REJ");
+  await detailPage.waitForState("REJ");
 
   // Resubmit after the rejection: the same completion flow reopens the request
   await detailPage.complete();
   await completionPage.selectFullJob();
   await completionPage.fillTitle("Final report attached");
   await completionPage.submit();
-  await expect(detailPage.state()).resolves.toContain("PEN");
+  await detailPage.waitForState("PEN");
 });

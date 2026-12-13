@@ -32,16 +32,26 @@ test("filtering narrows the recorded stream", async ({ page, loginPage }) => {
 
   const before = await auditPage.logEntries();
   expect(before.length).toBeGreaterThan(0);
+  // The unfiltered stream holds at least one event the filter will drop; the
+  // seeded stream is paginated, so the narrower read cannot assume a smaller
+  // page than the unfiltered one.
+  expect(before.some((entry) => !entry.includes("system.migrate"))).toBe(true);
 
   // The action filter narrows the stream to the matching events: every row
-  // left carries the action, and fewer rows remain. `system.migrate` is a
-  // seeded action the operational writes never repeat.
+  // left carries the action, and no other action survives. `system.migrate` is
+  // a seeded action the operational writes never repeat.
   await page.getByLabel(/action/i).fill("system.migrate");
   await expect(auditPage.eventRows.first()).toBeVisible();
+  await expect
+    .poll(async () => {
+      const entries = await auditPage.logEntries();
+      return (
+        entries.length > 0 &&
+        entries.every((entry) => entry.includes("system.migrate"))
+      );
+    })
+    .toBe(true);
   const after = await auditPage.logEntries();
   expect(after.length).toBeGreaterThan(0);
-  expect(after.length).toBeLessThan(before.length);
-  for (const entry of after) {
-    expect(entry).toContain("system.migrate");
-  }
+  expect(after.length).toBeLessThanOrEqual(before.length);
 });

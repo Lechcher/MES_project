@@ -1,55 +1,73 @@
 /**
  * Shell navigation page object.
  *
- * Drives the authenticated shell's top navigation at both layouts — the inline
- * row from the medium breakpoint up and the drawer below it — and reads back
- * the state the specs pin: which apps the drawer offers, which screen is
- * current, that the panel dismisses, and that the header fits a phone.
+ * Drives the authenticated shell's single app-name dropdown: its trigger, the
+ * direct destination items, the module submenus, and the state the specs pin —
+ * which apps a role is offered, which destination is current, that the menu
+ * dismisses, and that the header fits a phone.
  */
 
 import { expect, type Locator, type Page } from "@playwright/test";
 import { BasePage } from "./base";
-
-/** The drawer's side panel, as the Sheet primitive marks it. */
-const DRAWER = '[data-slot="sheet-content"]';
 
 export class ShellPage extends BasePage {
   constructor(page: Page) {
     super(page);
   }
 
-  /** The collapsed-navigation trigger, addressed by its accessible name. */
-  mobileNavTrigger(locale: "en" | "vi" = "en") {
+  /** The app switcher trigger, addressed by its localized accessible name. */
+  appSwitcherTrigger(locale: "en" | "vi" = "en") {
     return this.page.getByLabel(locale === "en" ? "Menu" : "Trình đơn");
   }
 
-  /** The drawer panel, once open. */
-  drawer(): Locator {
-    return this.page.locator(DRAWER);
+  /** The open app switcher's top-level content. */
+  appSwitcher(): Locator {
+    return this.page.locator('[data-slot="dropdown-menu-content"]').first();
   }
 
-  /** Open the collapsed navigation drawer. */
-  async openMobileNav() {
-    await this.mobileNavTrigger().click();
-    await expect(this.drawer()).toBeVisible();
+  /** Open the app switcher with a pointer. */
+  async openAppSwitcher(locale: "en" | "vi" = "en") {
+    await this.appSwitcherTrigger(locale).click();
+    await expect(this.appSwitcher()).toBeVisible();
   }
 
-  /** Close the drawer with the keyboard. */
-  async closeMobileNavWithKeyboard() {
+  /** Close the app switcher with the keyboard. */
+  async closeAppSwitcherWithKeyboard() {
     await this.page.keyboard.press("Escape");
-    await expect(this.drawer()).toBeHidden();
+    await expect(this.appSwitcher()).toBeHidden();
   }
 
-  /** Every link the drawer offers, as visible names. */
-  async drawerLinkNames(): Promise<string[]> {
-    const links = this.drawer().getByRole("link");
-    return (await links.allTextContents()).map((text) => text.trim());
+  /** Close only the open submenu, leaving the app switcher itself open. */
+  async closeActiveSubmenuWithKeyboard() {
+    await this.page.keyboard.press("Escape");
+    await expect(this.appSwitcher()).toBeVisible();
+    // The closed submenu stays mounted through its exit animation, and while
+    // it collapses, the root menu's items keep moving — a hover sent at the
+    // next trigger retries against a box that has not settled and can even
+    // hit the remounted item. Waiting for the submenu to leave the DOM is
+    // what lets the walk's next step see one stable menu.
+    await expect(this.openSubmenu()).toHaveCount(0);
   }
 
-  /** Choose an app from the drawer and wait for its screen to open. */
-  async openAppFromDrawer(name: string) {
-    await this.drawer().getByRole("link", { name }).click();
-    await this.page.waitForLoadState("networkidle");
+  /** A module submenu's content, while one is open or closing. */
+  openSubmenu(): Locator {
+    return this.page.locator('[data-slot="dropdown-menu-sub-content"]');
+  }
+
+  /** A destination item in the app switcher or one of its submenus. */
+  navLink(name: string): Locator {
+    return this.page.getByRole("menuitem", { name, exact: true });
+  }
+
+  /** A module submenu trigger inside the app switcher. */
+  moduleTrigger(name: string): Locator {
+    return this.page.getByRole("menuitem", { name, exact: true });
+  }
+
+  /** Open a module's submenu by pointer hover, as Base UI previews it. */
+  async openModule(name: string) {
+    await this.moduleTrigger(name).hover();
+    await expect(this.navLink(name).or(this.moduleTrigger(name))).toBeVisible();
   }
 
   /** The link the navigation marks as the current screen, if any. */

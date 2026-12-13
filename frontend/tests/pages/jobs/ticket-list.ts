@@ -65,9 +65,21 @@ export class TicketListPage extends BasePage {
   async openTicket(title: string) {
     const link = this.page.getByRole("link", { name: title });
     if ((await link.count()) === 0) {
+      // A record created through the API can sit outside the screen's default
+      // day filter, so widen the day context before searching its exact title.
+      await this.page.getByRole("button", { name: /all days/i }).click();
+      await this.search(title);
+    }
+    if ((await link.count()) === 0) {
       await this.showList();
     }
-    await link.click();
+    // Auto-forking can return several rows with one title; the primary copy is the
+    // first row the list shows.
+    // A sticky table header can overlap the click point in some browsers; the
+    // anchor's own click keeps Next's client-side navigation.
+    await link.first().evaluate((node) => {
+      (node as HTMLElement).click();
+    });
     await this.waitForNetworkIdle();
   }
 

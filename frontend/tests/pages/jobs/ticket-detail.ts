@@ -7,16 +7,26 @@
  * dialogs carrying the history sections the page no longer renders.
  */
 
+import { expect } from "@playwright/test";
 import { BasePage } from "../base";
 
 export class TicketDetailPage extends BasePage {
-  readonly stateBadge = this.page.getByText(/REQ|ACT|PEN|APP|REJ|CAN|OVERDUE/);
+  // The header's state badge carries its documented code token in `data-state`;
+  // the visible label is localized, so the token is the stable contract.
+  readonly stateBadge = this.page
+    .locator('header [data-slot="badge"][data-state]')
+    .first();
   // The action buttons carry their transition, e.g. "Accept (REQ → ACT)".
   readonly acceptButton = this.page.getByRole("button", {
     name: /^accept\b/i,
   });
   readonly logProgressButton = this.page.getByRole("button", {
     name: /log progress/i,
+  });
+  readonly progressPercentageInput =
+    this.page.getByLabel(/progress percentage/i);
+  readonly saveProgressButton = this.page.getByRole("button", {
+    name: /save progress/i,
   });
   readonly completeButton = this.page.getByRole("button", {
     name: /^complete\b/i,
@@ -49,12 +59,14 @@ export class TicketDetailPage extends BasePage {
   /** Accept a task (REQ → ACT). */
   async accept() {
     await this.acceptButton.click();
-    await this.waitForNetworkIdle();
+    await this.waitForState("ACT");
   }
 
   /** Log progress for an ACT ticket. */
   async logProgress() {
     await this.logProgressButton.click();
+    await this.progressPercentageInput.fill("25");
+    await this.saveProgressButton.click();
     await this.waitForNetworkIdle();
   }
 
@@ -82,13 +94,18 @@ export class TicketDetailPage extends BasePage {
     await this.waitForNetworkIdle();
   }
 
-  /** Get the current ticket state badge text. */
+  /** Get the current ticket state badge's documented code token. */
   async state(): Promise<string> {
-    return (await this.stateBadge.textContent()) ?? "";
+    return (await this.stateBadge.getAttribute("data-state")) ?? "";
   }
 
   /** Get the progress percentage text. */
   async progress(): Promise<string> {
     return (await this.page.getByText(/%/).first().textContent()) ?? "";
+  }
+
+  /** Wait for the detail screen's state token to settle after an action. */
+  async waitForState(code: string) {
+    await expect.poll(() => this.state(), { timeout: 15_000 }).toBe(code);
   }
 }

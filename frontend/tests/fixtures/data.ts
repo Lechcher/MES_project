@@ -133,8 +133,8 @@ const createdUsers: string[] = [];
  */
 let titleToken = 0;
 function uniqueTitleToken(): string {
-	titleToken += 1;
-	return `${Date.now()}-${titleToken}`;
+  titleToken += 1;
+  return `${Date.now()}-${titleToken}`;
 }
 
 /** Best-effort removal: a failed cleanup must not fail the test it follows. */
@@ -206,8 +206,11 @@ export const dataFixtures: DataFixtureFns = {
           { filter: { search: created.title } },
         );
         const nodes =
-          (data.tasks as { nodes?: { id: string; title: string }[] } | undefined)
-            ?.nodes ?? [];
+          (
+            data.tasks as
+              | { nodes?: { id: string; title: string }[] }
+              | undefined
+          )?.nodes ?? [];
         for (const node of nodes) {
           // Search matches on a substring; only the exact title is ours.
           if (node.title === created.title) ids.add(node.id);
@@ -232,6 +235,24 @@ export const dataFixtures: DataFixtureFns = {
 
   createUser: async ({ page }, use) => {
     const create = async (overrides: UserOverrides = {}): Promise<User> => {
+      // Every account carries a department, so the factory seeds one first
+      // and creates the account inside it.
+      const seeded = await graphql(
+        page,
+        `
+          mutation CreateDepartment($input: CreateDepartmentInput!) {
+            createDepartment(input: $input) { id code name }
+          }
+        `,
+        {
+          input: {
+            code: `E2E-USER-${Date.now()}`,
+            name: `E2E User Department ${Date.now()}`,
+            departmentType: "DEPARTMENT",
+          },
+        },
+      );
+      const department = seeded.createDepartment as Department;
       const data = await graphql(
         page,
         `
@@ -242,9 +263,11 @@ export const dataFixtures: DataFixtureFns = {
         {
           input: {
             userCode: overrides.userCode ?? `e2e-${Date.now()}`,
+            fullName: "E2E Test User",
             email: overrides.email ?? `e2e-${Date.now()}@test.local`,
-            name: "E2E Test User",
-            isActive: true,
+            password: "e2e-password-2026!",
+            departmentId: department.id,
+            roleCodes: ["EMPLOYEE"],
           },
         },
       );
@@ -366,31 +389,31 @@ function today(): string {
  * auto-forking's copies are not in it anyway.
  */
 export async function deleteTicketsByTitle(
-	page: Page,
-	title: string,
+  page: Page,
+  title: string,
 ): Promise<void> {
-	const data = await graphql(
-		page,
-		`
+  const data = await graphql(
+    page,
+    `
       query Tickets($filter: TaskFilter) {
         tasks(filter: $filter, limit: 100) { nodes { id title } }
       }
     `,
-		{ filter: { search: title } },
-	);
-	const nodes =
-		(data.tasks as { nodes?: { id: string; title: string }[] } | undefined)
-			?.nodes ?? [];
-	for (const node of nodes) {
-		if (node.title !== title) continue;
-		await ignoreErrors(() =>
-			graphql(
-				page,
-				`mutation Delete($taskId: ID!) { deleteTask(taskId: $taskId) }`,
-				{ taskId: node.id },
-			),
-		);
-	}
+    { filter: { search: title } },
+  );
+  const nodes =
+    (data.tasks as { nodes?: { id: string; title: string }[] } | undefined)
+      ?.nodes ?? [];
+  for (const node of nodes) {
+    if (node.title !== title) continue;
+    await ignoreErrors(() =>
+      graphql(
+        page,
+        `mutation Delete($taskId: ID!) { deleteTask(taskId: $taskId) }`,
+        { taskId: node.id },
+      ),
+    );
+  }
 }
 
 /** Extend the base test with data fixtures. */

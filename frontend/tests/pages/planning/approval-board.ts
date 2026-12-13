@@ -13,11 +13,9 @@ import { BasePage } from "../base";
 
 export class ApprovalBoardPage extends BasePage {
   /** The work-approval section, scoped by its section heading. */
-  readonly workQueue = this.page
-    .locator("section")
-    .filter({
-      has: this.page.getByRole("heading", { name: /work approval/i }),
-    });
+  readonly workQueue = this.page.locator("section").filter({
+    has: this.page.getByRole("heading", { name: /work approval/i }),
+  });
 
   /** One queue row, addressed by the ticket title it shows. */
   row(title: string) {
@@ -125,9 +123,9 @@ export class ApprovalBoardPage extends BasePage {
       `,
       { id: taskId },
     );
-    const task = data.task as
-      | { journey: { state: string; reviewComment: string | null }[] }
-      | null;
+    const task = data.task as {
+      journey: { state: string; reviewComment: string | null }[];
+    } | null;
     if (!task) throw new Error(`Ticket ${taskId} was not found`);
     return task.journey;
   }

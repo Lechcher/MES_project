@@ -93,6 +93,17 @@ export class BoardPage extends BasePage {
   }
 
   /**
+   * Narrow the board to a title with the toolbar search. A lane renders at most
+   * its capped page of cards in board-position order, and a freshly created
+   * ticket sits at the lane's tail, so a lane holding a full page hides it
+   * until the search narrows every lane's query to the ticket.
+   */
+  async search(title: string) {
+    await this.page.getByPlaceholder(/task code, title/i).fill(title);
+    await this.waitForNetworkIdle();
+  }
+
+  /**
    * Drag a card to a lane with pointer events — down on the card, move over
    * the lane, up. The move in steps so the board's pointer-tracking sees the
    * pointer travel, as a real drag does.

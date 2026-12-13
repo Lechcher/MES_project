@@ -253,6 +253,11 @@ test("the editor scrolls horizontally inside the dialog", async ({ page }) => {
 test("no two bars overlap on any scale, and the row grows for its lanes", async ({
   page,
 }) => {
+  // Four scales over every employee row, each bar pair checked for overlap
+  // and each row read back for its lane geometry — over forty seconds on an
+  // idle machine, and more once the dev servers carry a full suite's load,
+  // so the default per-test budget is too small for the sweep.
+  test.setTimeout(180_000);
   const schedule = new SchedulePage(page);
   await schedule.goto();
   await schedule.openRange(BUSY_WEEK.from, BUSY_WEEK.to);
@@ -318,9 +323,16 @@ test("a daily ticket is drawn on its due day, one column wide", async ({
   );
   expect(gridColumn).toMatch(/\/ span 1$/);
 
-  // Exactly one bar carries the ticket: it is drawn on its due day only.
-  const barsInRow = await schedule.barsInRow();
-  const self = barsInRow.filter((entry) => entry.code === code);
+  // Exactly one bar carries the ticket: it is drawn on its due day only, on its
+  // own resource row — not necessarily the first row of the grid.
+  const allBars = await page
+    .locator("[data-task-type][role=button]")
+    .evaluateAll((nodes) =>
+      nodes.map((node) => ({
+        code: node.querySelector(".font-mono")?.textContent ?? "",
+      })),
+    );
+  const self = allBars.filter((entry) => entry.code === code);
   expect(self).toHaveLength(1);
 });
 
@@ -382,7 +394,13 @@ test("a drag of one lane lands on the employee of the row under the pointer", as
   );
   // The row's label carries its live lane count, which the drop itself
   // changes, so the comparison is on the employee identity it leads with.
-  const employeeOf = (label: string) => label.replace(/V\d+.*$/, "").trim();
+  // Seeded users carry a `V…` code; the e2e-created accounts have no code,
+  // so their lane-count suffix is stripped explicitly as well.
+  const employeeOf = (label: string) =>
+    label
+      .replace(/V\d+.*$/, "")
+      .replace(/\d+\s+lanes?$/, "")
+      .trim();
   expect(employeeOf(after?.label ?? "")).toBe(employeeOf(expectedLabel));
 
   // Nothing overlaps after the drop, in any row.

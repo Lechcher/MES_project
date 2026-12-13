@@ -23,6 +23,36 @@ async function createAccount(
   request: import("@playwright/test").APIRequestContext,
   email: string,
 ): Promise<void> {
+  // Every account carries a department: seed one and create the account
+  // inside it.
+  const departmentResponse = await request.post("/api/mes/graphql", {
+    headers: { "Content-Type": "application/json" },
+    data: JSON.stringify({
+      query: /* GraphQL */ `
+        mutation CreateDepartment($input: CreateDepartmentInput!) {
+          createDepartment(input: $input) { id code name }
+        }
+      `,
+      variables: {
+        input: {
+          code: `E2E-ACCT-${Date.now()}`,
+          name: `E2E Account Department ${Date.now()}`,
+          departmentType: "DEPARTMENT",
+        },
+      },
+    }),
+  });
+  const departmentBody = (await departmentResponse.json()) as {
+    data?: { createDepartment: { id: string } } | null;
+    errors?: { message: string }[];
+  };
+  const departmentId = departmentBody.data?.createDepartment?.id;
+  if (!departmentId) {
+    throw new Error(
+      `createDepartment failed: ${JSON.stringify(departmentBody.errors)}`,
+    );
+  }
+
   const response = await request.post("/api/mes/graphql", {
     headers: { "Content-Type": "application/json" },
     data: JSON.stringify({
@@ -41,6 +71,7 @@ async function createAccount(
           fullName: "E2E Account",
           email,
           password: START_PASSWORD,
+          departmentId,
           roleCodes: ["EMPLOYEE"],
         },
       },

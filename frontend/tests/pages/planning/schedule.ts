@@ -283,7 +283,10 @@ export class SchedulePage extends BasePage {
   /** Save the editor's form and wait for the dialog to close. */
   async save() {
     await this.saveButton.click();
-    await expect(this.dialog).toBeHidden();
+    // A create with auto-forking fans the ticket out to the department's
+    // members on the server, which can take longer than the default 5s
+    // expect timeout — the mutation finished in ~6s when this was measured.
+    await expect(this.dialog).toBeHidden({ timeout: 20_000 });
   }
 
   /** Switch the scale through the toolbar and wait for the grid to settle. */

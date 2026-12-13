@@ -10,9 +10,14 @@ import { BasePage } from "../base";
 export class ShoptifyPage extends BasePage {
   readonly heading = this.page.getByRole("heading", { level: 1 });
   readonly storeRows = this.page.getByRole("row");
-  readonly connectHeading = this.page.getByRole("heading", {
-    name: /connect a store/i,
+  readonly addStoreButton = this.page.getByRole("button", {
+    name: /add store/i,
   });
+
+  async openAddStore() {
+    await this.addStoreButton.click();
+    await this.page.getByRole("dialog").waitFor();
+  }
 
   async gotoStores() {
     await this.gotoAndWait("/shoptify");
@@ -24,6 +29,18 @@ export class ShoptifyPage extends BasePage {
 
   async gotoC() {
     await this.gotoAndWait("/shoptify/catalog");
+  }
+
+  async gotoProducts() {
+    await this.gotoAndWait("/shoptify/catalog");
+  }
+
+  async gotoDiscounts() {
+    await this.gotoAndWait("/shoptify/discounts");
+  }
+
+  async gotoAnalytics() {
+    await this.gotoAndWait("/shoptify/analytics");
   }
 
   async gotoCustomers() {

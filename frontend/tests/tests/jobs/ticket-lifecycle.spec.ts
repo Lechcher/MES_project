@@ -5,7 +5,7 @@
  * ticket.
  */
 
-import { expect, test } from "../../fixtures";
+import { test } from "../../fixtures";
 import { TicketCompletionPage } from "../../pages/jobs/ticket-completion";
 import { TicketDetailPage } from "../../pages/jobs/ticket-detail";
 import { TicketListPage } from "../../pages/jobs/ticket-list";
@@ -23,6 +23,7 @@ test("create, accept, log progress, complete, and approve a ticket", async ({
   loginPage,
   createTicket,
 }) => {
+  test.slow();
   await loginPage.goto();
   await loginPage.login(MANAGER.email, MANAGER.password);
 
@@ -34,11 +35,11 @@ test("create, accept, log progress, complete, and approve a ticket", async ({
   await listPage.openTicket(ticket.title);
 
   const detailPage = new TicketDetailPage(page);
-  await expect(detailPage.state()).resolves.toContain("REQ");
+  await detailPage.waitForState("REQ");
 
   // Accept the ticket (REQ → ACT)
   await detailPage.accept();
-  await expect(detailPage.state()).resolves.toContain("ACT");
+  await detailPage.waitForState("ACT");
 
   // Log progress
   await detailPage.logProgress();
@@ -50,9 +51,9 @@ test("create, accept, log progress, complete, and approve a ticket", async ({
   await completionPage.selectFullJob();
   await completionPage.fillTitle("Lifecycle work delivered");
   await completionPage.submit();
-  await expect(detailPage.state()).resolves.toContain("PEN");
+  await detailPage.waitForState("PEN");
 
   // Approve the completion request (PEN → APP)
   await completionPage.approve();
-  await expect(detailPage.state()).resolves.toContain("APP");
+  await detailPage.waitForState("APP");
 });

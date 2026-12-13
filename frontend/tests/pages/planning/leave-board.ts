@@ -47,8 +47,10 @@ export class LeaveBoardPage extends BasePage {
   readonly registeredConfirmation = this.page.getByText(/request registered/i);
 
   async goto() {
-    await this.gotoAndWait("/planning");
-    await this.openLeave();
+    // First-level tabs are deep-linked, so open the leave tab by URL and wait
+    // for its selected state rather than racing the search-param boundary.
+    await this.gotoAndWait("/planning?tab=leave");
+    await expect(this.leaveTab).toHaveAttribute("aria-selected", "true");
   }
 
   async openLeave() {

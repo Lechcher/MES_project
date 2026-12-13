@@ -4,6 +4,13 @@
  * Covers the kanban surface: the five lifecycle lanes, a new ticket in the
  * request lane, the persisted layout toggle, drag-to-accept through the same
  * guarded action as the Accept button, a refused drop, and the preview dialog.
+ *
+ * The dev database is not reset between runs, so the request lane routinely
+ * holds more tickets than the board renders per lane: a fresh ticket lands at
+ * the lane's tail and is only reachable once the toolbar search narrows every
+ * lane's query to it. The card assertions therefore carry an explicit timeout —
+ * the search-narrowed lane query runs against a database that has accumulated
+ * every earlier run's tickets, which the default five seconds does not cover.
  */
 
 import { expect, test } from "../../fixtures";
@@ -45,7 +52,8 @@ test.describe("jobs board", () => {
     await board.showAllDays();
 
     const ticket = await createTicket({ title: "Board lane placement" });
-    await expect(board.cardById(ticket.id)).toBeVisible();
+    await board.search(ticket.title);
+    await expect(board.cardById(ticket.id)).toBeVisible({ timeout: 15_000 });
     await expect(board.cardById(ticket.id)).toHaveAttribute(
       "data-task-state",
       "REQ",
@@ -81,12 +89,13 @@ test.describe("jobs board", () => {
     await board.showAllDays();
 
     const ticket = await createTicket({ title: "Drag to accept" });
-    await expect(board.cardById(ticket.id)).toBeVisible();
+    await board.search(ticket.title);
+    await expect(board.cardById(ticket.id)).toBeVisible({ timeout: 15_000 });
 
     await board.dragCardToLane(ticket.id, ticket.title, "ACTIVE");
     await page.waitForLoadState("networkidle");
 
-    await expect(board.cardById(ticket.id)).toBeVisible();
+    await expect(board.cardById(ticket.id)).toBeVisible({ timeout: 15_000 });
     await expect(board.cardById(ticket.id)).toHaveAttribute(
       "data-task-state",
       "ACT",
@@ -102,7 +111,8 @@ test.describe("jobs board", () => {
     await board.showAllDays();
 
     const ticket = await createTicket({ title: "Refused drop" });
-    await expect(board.cardById(ticket.id)).toBeVisible();
+    await board.search(ticket.title);
+    await expect(board.cardById(ticket.id)).toBeVisible({ timeout: 15_000 });
 
     await board.dragCardToLane(ticket.id, ticket.title, "REVIEW");
     await expect(
@@ -125,7 +135,8 @@ test.describe("jobs board", () => {
     await board.showAllDays();
 
     const ticket = await createTicket({ title: "Preview dialog smoke" });
-    await expect(board.cardById(ticket.id)).toBeVisible();
+    await board.search(ticket.title);
+    await expect(board.cardById(ticket.id)).toBeVisible({ timeout: 15_000 });
 
     await board.openCard(ticket.id);
 

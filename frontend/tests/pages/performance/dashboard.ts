@@ -6,7 +6,7 @@
  * pickers, the personal score-by-month chart, and the detail table.
  */
 
-import type { Locator, Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 import { BasePage } from "../base";
 
 /** The audit row grain the combined table and chart describe. */
@@ -84,7 +84,9 @@ export class PerformanceDashboardPage extends BasePage {
   readonly scopeSelect = this.page.getByLabel(/ranking scope/i);
   readonly timeFrameSelect = this.page.getByLabel(/time frame/i);
   /** The department selector, present only in the per-department scope. */
-  readonly departmentSelect = this.page.getByLabel(/department/i);
+  // The account menu also announces a role containing "Department"; the audit
+  // selector's own id is the unambiguous handle.
+  readonly departmentSelect = this.page.locator("#audit-department");
 
   /**
    * The multi-select period picker, in the page header.
@@ -157,12 +159,20 @@ export class PerformanceDashboardPage extends BasePage {
   /** Open the Personal KPI Dashboard tab. */
   async openPersonal() {
     await this.personalTab.click();
+    await expect(this.personalTab).toHaveAttribute("aria-selected", "true");
+    await expect
+      .poll(() => new URL(this.page.url()).searchParams.get("tab"))
+      .toBe("personal");
     await this.waitForNetworkIdle();
   }
 
   /** Open the Audit chart and table tab. */
   async openAudit() {
     await this.auditTab.click();
+    await expect(this.auditTab).toHaveAttribute("aria-selected", "true");
+    await expect
+      .poll(() => new URL(this.page.url()).searchParams.get("tab"))
+      .toBe("audit");
     await this.waitForNetworkIdle();
   }
 

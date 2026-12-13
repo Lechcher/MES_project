@@ -284,6 +284,9 @@ test.describe("Audit chart and table", () => {
     expect(companyHeaders).not.toMatch(/total employees/i);
 
     await perf.selectScope("department");
+    await expect
+      .poll(() => headers(perf))
+      .toMatch(/department\/division name/i);
     const departmentHeaders = await headers(perf);
     expect(departmentHeaders).toMatch(/department\/division name/i);
     expect(departmentHeaders).toMatch(/total employees/i);
@@ -407,9 +410,9 @@ test.describe("Role dimension", () => {
     const afterPixels = await perf.chartPixels(perf.rankingChart);
     expect(afterPixels).not.toBe(beforePixels);
 
-    // A second role widens the selection again.
-    await perf.selectRoles([roles[1]]);
-    await expect(perf.roleChips).toHaveCount(2);
+    // Selecting every offered role widens the filter back to the table it started from.
+    await perf.selectRoles(roles.slice(1));
+    await expect(perf.roleChips).toHaveCount(roles.length);
     await expect(perf.detailRows()).toHaveCount(before);
   });
 });

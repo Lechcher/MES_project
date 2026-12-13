@@ -6,7 +6,7 @@
  * palette rather than on the selector's own state.
  */
 
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { BasePage } from "../base";
 
 /** The three modes the selector offers, in the order they are offered. */
@@ -38,10 +38,22 @@ export class AppearancePage extends BasePage {
     return classes.includes("dark") ? "dark" : "light";
   }
 
+  /** The theme selector's own open select content. */
+  themePopup(): Locator {
+    return this.page.locator('[data-slot="select-content"]').last();
+  }
+
+  /** The theme selector's own options, scoped to its open select content. */
+  themeOptions(): Locator {
+    return this.themePopup().getByRole("option");
+  }
+
   /** Choose a theme mode through the selector. */
   async selectTheme(mode: (typeof THEME_MODES)[number]) {
     await this.themeTrigger().click();
-    await this.page.getByRole("option", { name: mode, exact: true }).click();
+    await this.themePopup()
+      .getByRole("option", { name: mode, exact: true })
+      .click();
     await this.waitForNetworkIdle();
   }
 

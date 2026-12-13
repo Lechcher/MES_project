@@ -153,6 +153,27 @@ export class BugReportsPage extends BasePage {
   }
 
   /**
+   * Turn to the next page, and report whether there was one.
+   *
+   * The history keeps the previous page's rows on screen while the next page
+   * answers, and the pagination bar flips to its disabled state the moment
+   * the new page lands — so a walk that re-checks straight after clicking
+   * reads a half-updated page and can click a control that has just gone
+   * disabled. Waiting for the summary to name the new page first is what
+   * makes the walk's guards see one consistent state.
+   */
+  private async turnPage(): Promise<boolean> {
+    const summary = this.paginationSummary();
+    const before = (await summary.textContent()) ?? "";
+    const next = this.nextPage();
+    if (!(await next.isEnabled())) return false;
+    await next.click();
+    await expect(summary).not.toHaveText(before);
+    await this.waitForNetworkIdle();
+    return true;
+  }
+
+  /**
    * The row texts of every page, up to a bound.
    *
    * A long-lived dev database accumulates filed reports, so a seeded report
@@ -164,10 +185,7 @@ export class BugReportsPage extends BasePage {
     const collected: string[] = [];
     for (let page = 0; page < maxPages; page += 1) {
       collected.push(...(await this.rowTexts()));
-      const next = this.nextPage();
-      if (!(await next.isEnabled())) break;
-      await next.click();
-      await this.waitForNetworkIdle();
+      if (!(await this.turnPage())) break;
     }
     return collected;
   }
@@ -201,10 +219,7 @@ export class BugReportsPage extends BasePage {
     for (let page = 0; page < maxPages; page += 1) {
       const row = this.row(title);
       if ((await row.count()) > 0) return row;
-      const next = this.nextPage();
-      if (!(await next.isEnabled())) break;
-      await next.click();
-      await this.waitForNetworkIdle();
+      if (!(await this.turnPage())) break;
     }
     throw new Error(`No row for "${title}" within ${maxPages} pages.`);
   }

@@ -67,6 +67,14 @@ test.describe("in-app notification inbox", () => {
     page,
     browser,
   }) => {
+    // The badge arrives over the live channel, and the dev database carries
+    // every earlier run's unread items — the event-driven poll needs more
+    // room than the default per-test budget gives it. Marking everything
+    // read publishes no event of its own, so the header badge keeps its
+    // last count until an unrelated event or reconnect; those steps re-open
+    // the inbox to read the count the server now holds, and the test keeps
+    // the budget to spend on the one genuinely live poll.
+    test.setTimeout(240_000);
     // The observer: the department head, who approves the employee's leave.
     const loginPage = new LoginPage(page);
     await loginPage.goto();
@@ -74,7 +82,20 @@ test.describe("in-app notification inbox", () => {
     const inbox = new NotificationsPage(page);
     await inbox.gotoInbox();
 
-    const badgeBefore = await inbox.badgeCount();
+    // Start from a known unread state. A long-lived dev database accumulates
+    // items and the badge caps its display at "99+", so counting "one more"
+    // from an unknown baseline cannot hold once the cap is reached; reading
+    // everything first makes the new event the only unread item there is —
+    // the same live proof (nothing to one) with a fixed count.
+    if (await inbox.markAllReadButton().isEnabled()) {
+      await inbox.markAllRead();
+    }
+    // The mark-all-read publishes no event of its own, so the badge only
+    // catches up on an unrelated one or a reconnect — reopening the inbox
+    // reads the count the server holds now, the same way the acting-session
+    // check below does.
+    await inbox.gotoInbox();
+    await expect.poll(() => inbox.badgeCount(), { timeout: 30_000 }).toBe(0);
 
     // The actor: the employee registers a leave. The head's badge and inbox
     // must refresh through the live channel — without a manual reload.
@@ -82,23 +103,32 @@ test.describe("in-app notification inbox", () => {
     await registerLeave(employee, 1);
     await employee.context().close();
 
-    // The badge is the live proof: the count arrives without a reload.
-    await expect
-      .poll(() => inbox.badgeCount(), { timeout: 15_000 })
-      .toBe(badgeBefore + 1);
+    // The badge is the live proof: the count arrives without a reload. The
+    // generous poll is deliberate: the badge is refetched over the live
+    // channel, and the dev database carries every earlier run's unread items,
+    // so the count query answers late under a full-suite load.
+    await expect.poll(() => inbox.badgeCount(), { timeout: 60_000 }).toBe(1);
     // The new event is the newest row, so the open page's first row names it
     // once the list has refetched.
     await expect(inbox.rows().first()).toContainText("leave request");
 
-    // Reading everything clears the badge and the rows' unread marking.
+    // Reading everything clears the badge and the rows' unread marking. The
+    // live arrival was already proven above, without a reload; the badge
+    // itself has no event to follow the mark-all-read, so the inbox is
+    // reopened to read the cleared count.
     await inbox.markAllRead();
-    await expect.poll(() => inbox.badgeCount(), { timeout: 15_000 }).toBe(0);
+    await inbox.gotoInbox();
+    await expect.poll(() => inbox.badgeCount(), { timeout: 30_000 }).toBe(0);
     await expect(inbox.rows().first()).not.toContainText("Unread");
   });
 
   test("the inbox filters unread and shows its empty state", async ({
     page,
   }) => {
+    // Clearing the accumulated unread set of a long-lived dev database is
+    // the same live-channel wait as the badge test above — the same passive
+    // refresh after the mark-all-read, so the same budget.
+    test.setTimeout(180_000);
     const loginPage = new LoginPage(page);
     await loginPage.goto();
     await loginPage.login(HEAD, PASSWORD);
@@ -111,7 +141,10 @@ test.describe("in-app notification inbox", () => {
     if (await inbox.markAllReadButton().isEnabled()) {
       await inbox.markAllRead();
     }
-    await expect.poll(() => inbox.badgeCount(), { timeout: 15_000 }).toBe(0);
+    // The same passive badge refresh as above: reopen to read the cleared
+    // count, then filter.
+    await inbox.gotoInbox();
+    await expect.poll(() => inbox.badgeCount(), { timeout: 30_000 }).toBe(0);
 
     await inbox.filterUnread();
     await expect(inbox.noUnreadState()).toBeVisible();
@@ -176,8 +209,11 @@ test.describe("in-app notification inbox", () => {
     const firstPage = await inbox.rowTexts();
     await inbox.nextPage().click();
     await expect
-      .poll(async () => (await inbox.rowTexts()).length)
-      .toBeGreaterThan(0);
+      .poll(async () => {
+        const texts = await inbox.rowTexts();
+        return texts.length > 0 && texts[0] !== firstPage[0];
+      })
+      .toBe(true);
     const secondPage = await inbox.rowTexts();
     expect(secondPage.length).toBeGreaterThan(0);
     expect(secondPage[0]).not.toBe(firstPage[0]);

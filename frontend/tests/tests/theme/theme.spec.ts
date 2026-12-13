@@ -51,7 +51,7 @@ test.describe("Theme selector", () => {
     await theme.waitForNetworkIdle();
 
     await theme.themeTrigger().click();
-    const options = await page.getByRole("option").allTextContents();
+    const options = await theme.themeOptions().allTextContents();
     expect(options).toEqual([...THEME_MODES]);
   });
 

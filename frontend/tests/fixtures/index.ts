@@ -14,6 +14,5 @@ export const test = authTest.extend<DataFixtures & TestDataFixtures>({
   ...testDataFixtures,
 });
 
-export { deleteTicketsByTitle };
-
 export { expect } from "@playwright/test";
+export { deleteTicketsByTitle };

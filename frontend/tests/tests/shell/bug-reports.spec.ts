@@ -137,6 +137,10 @@ test.describe("bug reports", () => {
   test("the review history lists every report newest first, paginated", async ({
     page,
   }) => {
+    // The history walks its pages to find the seeded reports, and a
+    // long-lived dev database accumulates filed reports, so the walk is
+    // bound by a generous budget rather than the default test timeout.
+    test.setTimeout(180_000);
     const loginPage = new LoginPage(page);
     await loginPage.goto();
     await loginPage.login(TECH_LEAD, PASSWORD);
@@ -253,6 +257,9 @@ test.describe("bug reports", () => {
     await bugReports.uploadImages([IMAGE]);
     await bugReports.submitButton().click();
     await expect(bugReports.filedFeedback()).toBeVisible();
+    await expect
+      .poll(() => new URL(page.url()).searchParams.get("tab"))
+      .toBe("mine");
 
     // The filed report leads the reporter's own list.
     await bugReports.showMine();

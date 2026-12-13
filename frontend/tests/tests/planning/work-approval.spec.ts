@@ -25,6 +25,40 @@ const MANAGER = {
   password: "MES-dev-seed-2026!",
 };
 
+/** An active assignee other than the signed-in approver, so the direct approve is legitimate. */
+async function otherAssigneeId(page: Page): Promise<string> {
+  const response = await page.request.post("/api/mes/graphql", {
+    headers: { "Content-Type": "application/json" },
+    data: JSON.stringify({
+      query: /* GraphQL */ `
+        query Users($filter: UserFilter, $offset: Int, $limit: Int) {
+          users(filter: $filter, offset: $offset, limit: $limit) {
+            nodes { id fullName }
+          }
+        }
+      `,
+      variables: { filter: { isActive: true }, offset: 0, limit: 50 },
+    }),
+  });
+  const body = (await response.json()) as {
+    data?: { users?: { nodes?: { id: string; fullName: string }[] } };
+    errors?: { message: string }[];
+  };
+  if (!response.ok() || body.errors?.length) {
+    throw new Error(
+      `Could not read an assignee: ${
+        body.errors?.map((error) => error.message).join("; ") ??
+        response.status()
+      }`,
+    );
+  }
+  const assignee = (body.data?.users?.nodes ?? []).find(
+    (user) => user.fullName !== "Hana Suzuki",
+  );
+  if (!assignee) throw new Error("No other active assignee is seeded.");
+  return assignee.id;
+}
+
 /** Drive a fresh ticket to `PEN` with a completion request awaiting review. */
 async function submitForApproval(
   page: Page,
@@ -122,7 +156,10 @@ test.describe("work approval queue", () => {
     page,
     createTicket,
   }) => {
-    const ticket = await createTicket({ title: "Board legacy report" });
+    const ticket = await createTicket({
+      title: "Board legacy report",
+      assignedToId: await otherAssigneeId(page),
+    });
     const detail = new TicketDetailPage(page);
     const board = new ApprovalBoardPage(page);
     await detail.goto(ticket.id);

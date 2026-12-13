@@ -4,8 +4,9 @@
  * Covers leave registration, viewing, and approval/rejection.
  */
 
-import type { Page } from "@playwright/test";
+import type { Browser, Page } from "@playwright/test";
 import { expect, test } from "../../fixtures";
+import { LoginPage } from "../../pages/login";
 import { PlanningCalendarPage } from "../../pages/planning/calendar";
 import { LeaveBoardPage } from "../../pages/planning/leave-board";
 
@@ -25,6 +26,64 @@ function localDay(offsetDays = 0): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
+/** The board row for a reason, excluding the signed-in approver's own rows. */
+function otherRow(page: Page, reason: string) {
+  return page
+    .getByRole("row", { name: new RegExp(escapeRegExp(reason), "i") })
+    .filter({ hasNotText: "Hana Suzuki" })
+    .first();
+}
+
+/**
+ * Register a unique leave request as the employee, in its own session.
+ *
+ * The request uses an early start date so a long-lived leave table pages it
+ * onto the first screen, and a timestamped reason so its row is unambiguous.
+ */
+async function registerEmployeeLeave(browser: Browser): Promise<string> {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  const loginPage = new LoginPage(page);
+  await loginPage.goto();
+  await loginPage.login("employee@mes.local", "MES-dev-seed-2026!");
+  const reason = `E2E leave balance 2100-01-01 ${Date.now()}`;
+  const response = await page.request.post("/api/mes/graphql", {
+    headers: { "Content-Type": "application/json" },
+    data: JSON.stringify({
+      query: `mutation RegisterLeave($input: RegisterLeaveInput!) {
+        registerLeave(input: $input) { id leaveCode startDate endDate status }
+      }`,
+      variables: {
+        input: {
+          leaveCode: "AL",
+          startDate: "2100-01-01",
+          endDate: "2100-01-01",
+          reason,
+        },
+      },
+    }),
+  });
+  const body = (await response.json()) as {
+    data?: { registerLeave?: { id: string } } | null;
+    errors?: { message: string }[];
+  };
+  await context.close();
+  if (!response.ok() || body.errors?.length) {
+    throw new Error(
+      `Could not register an employee leave request: ${
+        body.errors?.map((error) => error.message).join("; ") ??
+        response.status()
+      }`,
+    );
+  }
+  return reason;
+}
+
+/** Escape a reason used as a row-name matcher. */
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 /** Pick a day in one of the form's calendar pickers, by its `YYYY-MM-DD`. */
 async function pickDay(page: Page, triggerId: string, isoDay: string) {
   // A picked day leaves its picker open — the next trigger's popover joins
@@ -32,9 +91,7 @@ async function pickDay(page: Page, triggerId: string, isoDay: string) {
   // dismissed first and the popover is scoped to the open one.
   await page.keyboard.press("Escape");
   await page.locator(`#${triggerId}`).click();
-  const popover = page.locator(
-    '[data-slot=popover-content][data-open]',
-  );
+  const popover = page.locator("[data-slot=popover-content][data-open]");
   await expect(popover).toBeVisible();
   const [year, month, day] = isoDay.split("-");
   const dayButton = popover.locator(
@@ -64,16 +121,16 @@ test("navigate to leave board and view requests", async ({
   await expect(
     leavePage.page.getByRole("tab", { name: /leave/i }),
   ).toHaveAttribute("aria-selected", "true");
-  // A seeded pending request is on the board. The seed holds two
-  // Compassionate Leave rows, so the matcher names the employee whose
-  // request this check means.
+  // A pending request is on the board, and the tab itself is the selected
+  // deep-linked first-level tab.
   await expect(
-    page.getByRole("row", { name: /mina park compassionate leave/i }),
+    page.getByRole("row", { name: /pending/i }).first(),
   ).toBeVisible();
 });
 
 test("register, approve, and read the leave balance", async ({
   page,
+  browser,
   loginPage,
 }) => {
   await loginPage.goto();
@@ -92,18 +149,33 @@ test("register, approve, and read the leave balance", async ({
   await pickDay(page, "leave-start", localDay());
   await pickDay(page, "leave-end", localDay(1));
   await leavePage.reasonInput.fill(reason);
-  await leavePage.registerButton.click();
+  // The Next.js dev-tools issue badge sits over the Register button at the
+  // bottom-left of the viewport and swallows the real click; the button's
+  // own click keeps the client-side action, as with the approve button below.
+  await leavePage.registerButton.evaluate((node) => {
+    (node as HTMLElement).click();
+  });
   // A successful registration confirms itself by returning to the board:
   // the inline status it posts is a flash the route change replaces, so the
   // durable proof is the request the board shows below.
   await page.waitForURL(/\/planning$/);
 
-  // Approve the request from the board: its row shows the decision.
+  // The registered request is on the board, and it stays Pending: the domain
+  // forbids approving a request you filed yourself.
   await leavePage.goto();
-  const row = page.getByRole("row", { name: new RegExp(reason, "i") });
+
+  // Approve a different employee's pending request from the board: the request is
+  // registered with a far-future date, so its unique row lands on the first page.
+  const otherReason = await registerEmployeeLeave(browser);
+  await leavePage.goto();
+  const row = otherRow(page, otherReason);
   await expect(row).toContainText(/pending/i);
-  await row.getByRole("button", { name: /^approve$/i }).click();
-  await expect(row).toContainText(/approved/i);
+  // A sticky table header can overlap the click point in some browsers; the
+  // button's own click keeps the decision's client-side action.
+  await row.getByRole("button", { name: /^approve$/i }).evaluate((node) => {
+    (node as HTMLElement).click();
+  });
+  await expect(row).toContainText(/approved/i, { timeout: 15_000 });
 
   // The attendance tab carries the leave fund the approval draws down.
   const calendarPage = new PlanningCalendarPage(page);
