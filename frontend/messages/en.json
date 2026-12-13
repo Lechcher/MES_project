@@ -18,6 +18,7 @@
   "shell": {
     "nav": {
       "home": "Home",
+      "jobsOverview": "Jobs Overview",
       "noDepartment": "No department",
       "noRole": "No role",
       "signOut": "Sign out",
@@ -175,6 +176,7 @@
       },
       "unassigned": "Unassigned",
       "moving": "Moving…",
+      "moveLabel": "Move ticket",
       "laneEmpty": "No tickets in this lane",
       "dropHere": "Drop here",
       "cancelZone": "Drop here to cancel the ticket",
@@ -856,6 +858,7 @@
       "no": "No",
       "edit": "Edit",
       "resetPassword": "Reset password",
+      "permissions": "Permissions",
       "deactivate": "Deactivate",
       "created": "User created; audit entry recorded.",
       "updated": "User updated; audit entry recorded.",
@@ -866,7 +869,8 @@
       "fieldEmail": "Email",
       "fieldInitialPassword": "Initial password",
       "fieldDepartment": "Department",
-      "noDepartment": "No department",
+      "departmentPlaceholder": "Select a department",
+      "departmentRequired": "A department is required for every user.",
       "fieldRole": "Role",
       "fieldActive": "Active",
       "createTitle": "Create user",
@@ -925,7 +929,55 @@
       "emptyDescription": "No roles are registered.",
       "grantedCount": "{count} permission(s) granted",
       "grantedMsg": "{permission} granted to {role}.",
-      "revokedMsg": "{permission} revoked from {role}."
+      "revokedMsg": "{permission} revoked from {role}.",
+      "searchLabel": "Search the permission matrix",
+      "searchPlaceholder": "Permission code, name, or description",
+      "showingCount": "{shown} of {total} shown",
+      "permissionColumn": "Permission",
+      "systemBadge": "System",
+      "customBadge": "Custom",
+      "createRole": "New custom role",
+      "deleteRole": "Delete",
+      "editRole": "Edit",
+      "scopeLabel": "Scope: {scope}",
+      "memberCount": "{count, plural, one {# member} other {# members}}",
+      "bulkGrant": "Grant",
+      "bulkGrantVisible": "Grant the {count} shown",
+      "bulkRevoke": "Revoke",
+      "bulkRevokeVisible": "Revoke the {count} shown",
+      "bulkGrantAll": "Grant all to {role}",
+      "bulkGrantModule": "Grant {module} ({count}) to {role}",
+      "cancel": "Cancel",
+      "confirmTitle": "Confirm the permission change",
+      "confirmApply": "Apply",
+      "roleDeletedMsg": "Role {role} deleted.",
+      "systemRolesFixed": "System roles keep their documented permissions: {roles}.",
+      "noCustomRoles": "No custom roles yet.",
+      "customRolesTitle": "Custom roles",
+      "customRolesDescription": "Create a role, then grant or revoke its permissions per module. Custom roles can be edited or deleted; system roles are fixed.",
+      "openOverrides": "Open overrides",
+      "createRoleTitle": "New role",
+      "editRoleTitle": "Edit role",
+      "roleDialogDescription": "Give the role a code, name, and data scope. Permissions are granted afterwards, per module.",
+      "roleNameLabel": "Name",
+      "roleDescriptionLabel": "Description",
+      "roleCodeLabel": "Role code",
+      "roleScopeLabel": "Data scope",
+      "scopeOption": "{scope}",
+      "saveRole": "Save role",
+      "roleCreatedMsg": "Role {role} created.",
+      "roleUpdatedMsg": "Role {role} updated.",
+      "userIdLabel": "User ID",
+      "userOverridesTitle": "Per-user overrides",
+      "userOverridesDescription": "Enter a user ID, then set grant or deny per permission. A deny always beats a role grant.",
+      "denyLabel": "Deny",
+      "grantLabel": "Grant",
+      "effectiveBadge": "Effective",
+      "effectiveCount": "{count, plural, one {# permission} other {# permissions}}",
+      "overridesSavedMsg": "Overrides saved.",
+      "saveOverrides": "Save overrides",
+      "grantedManyMsg": "{count} permissions granted to {role}.",
+      "revokedManyMsg": "{count} permissions revoked from {role}."
     },
     "telegram": {
       "title": "Telegram Webhook",
@@ -961,7 +1013,8 @@
       "colOld": "Old value",
       "colNew": "New value",
       "colIp": "IP address",
-      "systemActor": "system"
+      "systemActor": "system",
+      "details": "Details"
     },
     "telegramBot": {
       "title": "Telegram Bot",
@@ -1040,7 +1093,8 @@
       "colResourceId": "Resource ID",
       "colNew": "New value",
       "colIp": "IP address",
-      "systemActor": "system"
+      "systemActor": "system",
+      "details": "Details"
     },
     "summary": {
       "loading": "Loading module activity…",
@@ -1142,7 +1196,8 @@
       "KPI_OVERDUE_TICKET": "Overdue ticket",
       "KPI_RETURNED_TICKET": "Instance returned",
       "KPI_EXTENSION_REQUEST": "Extension request",
-      "KPI_UNAPPROVED_LEAVE": "Late, early, or unapproved leave"
+      "KPI_UNAPPROVED_LEAVE": "Late, early, or unapproved leave",
+      "KPI_VIOLATION_TICKET": "Confirmed violation ticket"
     },
     "exportFormats": {
       "PDF": "PDF",
@@ -1178,23 +1233,108 @@
         "currency": "Currency",
         "status": "Status",
         "lastSync": "Last sync",
-        "actions": "Actions"
+        "actions": "Actions",
+        "webhooks": "Webhooks",
+        "timezone": "Timezone"
       },
       "empty": "No stores are connected yet.",
       "status": {
         "active": "Active",
-        "inactive": "Inactive"
+        "inactive": "Inactive",
+        "archived": "Archived"
       },
-      "deactivate": "Deactivate",
+      "deactivate": "Archive",
       "connect": {
         "title": "Connect a store",
         "domain": "Shop domain",
         "oauth": "Connect with OAuth",
         "token": "Offline access token",
-        "tokenSubmit": "Connect with token"
+        "tokenSubmit": "Connect with token",
+        "developmentHelp": "Development: OAuth requires a public HTTPS tunnel callback registered in your Shopify app. For localhost-only setup, use a manual offline token instead."
       },
       "token": {
-        "title": "Connect with a Custom App token"
+        "title": "Connect with a Custom App token",
+        "developmentHelp": "Development: manual tokens work on localhost without OAuth credentials. Webhook-driven sync is disabled until you reconnect with a client secret and public HTTPS callback."
+      },
+      "outcome": {
+        "connectedTitle": "Store connected",
+        "connected": "{shop} is connected and the store list has been refreshed.",
+        "failedTitle": "Connection needs attention",
+        "errors": {
+          "OAUTH_CONFIGURATION_INVALID": "Shopify is not configured for this connection method. Check the required credentials and public HTTPS callback, then retry.",
+          "OAUTH_CALLBACK_REJECTED": "Shopify rejected the connection callback. Verify the shop domain and app settings, then restart the connection.",
+          "OAUTH_STATE_MISMATCH": "The OAuth state did not match. Restart the connection from this screen.",
+          "OAUTH_STATE_EXPIRED": "The OAuth attempt expired. Restart the connection from this screen.",
+          "OAUTH_HMAC_INVALID": "The OAuth callback signature was missing or invalid. Restart the connection from this screen.",
+          "OAUTH_TOKEN_EXCHANGE_FAILED": "Shopify could not exchange the authorization code. Verify the app credentials and restart the connection.",
+          "OAUTH_CONNECTION_FAILED": "The Shopify connection failed unexpectedly. Retry the connection or contact an administrator."
+        }
+      },
+      "activeTitle": "Active stores",
+      "addStore": "Add store",
+      "addStoreTitle": "Add a Shopify store",
+      "addStoreDescription": "Connect through OAuth, or register a Custom App offline token for localhost development. Every connected store manages every commerce module.",
+      "methods": {
+        "oauth": "OAuth",
+        "token": "Manual token"
+      },
+      "restore": "Restore",
+      "delete": "Delete",
+      "archivedTitle": "Archived stores",
+      "deleteTitle": "Delete {store} permanently",
+      "deleteDescription": "This removes the store and its orders, fulfillments, refunds, products, variants, payouts, order costs, and store-scoped automation rules. It cannot be undone.",
+      "deleteConfirmLabel": "Type {shop} to confirm",
+      "deleteConfirmAction": "Delete permanently",
+      "deleteCleanupWarning": "{shop} was deleted, but webhook cleanup failed; remove leftover subscriptions in the Shopify admin.",
+      "deleted": "{shop} was deleted permanently.",
+      "cancel": "Cancel",
+      "details": "Details",
+      "webhookStatus": {
+        "ok": "Healthy",
+        "attention": "Needs repair ({count})",
+        "unknown": "Not checked"
+      },
+      "detail": {
+        "title": "Store details — {store}",
+        "description": "Shop profile, connection, and webhook health for {shop}.",
+        "profileTitle": "Shop profile",
+        "connectionTitle": "Connection",
+        "fields": {
+          "primaryDomain": "Primary domain",
+          "country": "Country",
+          "plan": "Plan",
+          "contactEmail": "Contact email",
+          "connectedAt": "Connected",
+          "profileSynced": "Profile read"
+        },
+        "token": "Access token",
+        "tokenValid": "Accepted",
+        "tokenInvalid": "Rejected",
+        "checkedAt": "Checked",
+        "grantedScopes": "Granted scopes",
+        "missingScopes": "Missing scopes",
+        "scopeCount": "{count} granted",
+        "callbackUrl": "Callback URL",
+        "notConfigured": "Not configured",
+        "registeredTopics": "Registered topics",
+        "missingTopics": "Missing topics",
+        "topicCount": "{count} registered",
+        "staleWebhooks": "Stale or duplicate subscriptions",
+        "none": "None",
+        "neverChecked": "Never",
+        "checking": "Checking the connection…",
+        "check": "Check connection",
+        "refresh": "Refresh profile",
+        "refreshing": "Refreshing…",
+        "repair": "Repair webhooks",
+        "repairing": "Repairing…",
+        "close": "Close",
+        "refreshed": "The shop profile was re-read from Shopify.",
+        "repaired": "Webhooks repaired: {created} created, {removed} removed.",
+        "repairedWithFailures": "Webhooks repaired: {created} created, {removed} removed. Rejected: {topics}.",
+        "sync": "Sync orders",
+        "syncing": "Syncing…",
+        "synced": "Synced {imported} orders from Shopify."
       }
     },
     "orders": {
@@ -1210,7 +1350,10 @@
         "fulfilled": "Fulfilled",
         "unfulfilled": "Unfulfilled",
         "store": "Store",
-        "allStores": "All stores"
+        "allStores": "All stores",
+        "searchPlaceholder": "Order, customer, product",
+        "payment": "Payment",
+        "returns": "Returns"
       },
       "loading": "Loading orders…",
       "empty": "No orders match the current filters.",
@@ -1221,7 +1364,11 @@
         "financial": "Financial",
         "fulfillment": "Fulfillment",
         "total": "Total",
-        "created": "Created"
+        "created": "Created",
+        "orderStatus": "Order status",
+        "payment": "Payment",
+        "returns": "Returns",
+        "actions": "Actions"
       },
       "selectAll": "Select all open orders",
       "selectOrder": "Select order {order}",
@@ -1232,7 +1379,129 @@
         "number": "Tracking number",
         "url": "Tracking URL"
       },
-      "fulfillSelected": "Fulfill {count} selected"
+      "fulfillSelected": "Fulfill {count} selected",
+      "sections": {
+        "board": "Board",
+        "drafts": "Drafts",
+        "abandoned": "Abandoned"
+      },
+      "views": {
+        "label": "Order views",
+        "open": "Open",
+        "unfulfilled": "Unfulfilled",
+        "unpaid": "Unpaid",
+        "archived": "Archived",
+        "all": "All"
+      },
+      "menu": {
+        "view": "View order",
+        "archive": "Archive",
+        "unarchive": "Unarchive",
+        "markPaid": "Mark as paid",
+        "hold": "Hold fulfillment",
+        "release": "Release hold",
+        "cancel": "Cancel order"
+      },
+      "actions": {
+        "reason": "Reason",
+        "note": "Note",
+        "restock": "Restock inventory",
+        "notifyCustomer": "Notify the customer",
+        "noRefund": "Cancelling from MES never issues a refund; refunds stay in Shopify admin.",
+        "cancelAction": "Close",
+        "confirm": "Confirm",
+        "working": "Working…",
+        "archive": {
+          "title": "Archive order {order}?",
+          "description": "An archived order leaves the open views until it is unarchived.",
+          "confirm": "The order will be archived in its store and hidden from the open views."
+        },
+        "unarchive": {
+          "title": "Unarchive order {order}?",
+          "description": "The order returns to the open views.",
+          "confirm": "The order will be reopened in its store."
+        },
+        "markPaid": {
+          "title": "Mark order {order} as paid?",
+          "description": "Use this for payment collected outside checkout.",
+          "confirm": "The store will record the payment and the timeline will show it."
+        },
+        "cancel": {
+          "title": "Cancel order {order}?",
+          "description": "Cancelling is permanent for the order. No refund is issued from MES.",
+          "confirm": "The order will be cancelled in its store."
+        },
+        "hold": {
+          "title": "Hold fulfillment for {order}?",
+          "description": "Held orders cannot be fulfilled until the hold is released.",
+          "confirm": "Every open fulfillment will be held."
+        },
+        "release": {
+          "title": "Release the hold on {order}?",
+          "description": "Releasing lets the order be fulfilled again.",
+          "confirm": "Every hold on this order will be released."
+        }
+      },
+      "detail": {
+        "title": "Order {order}",
+        "description": "Live detail from the store: items, money, history, and the actions the store allows.",
+        "loading": "Loading the order…",
+        "risk": "Risk: {recommendation}",
+        "money": {
+          "title": "Money",
+          "subtotal": "Subtotal",
+          "discount": "Discounts",
+          "shipping": "Shipping",
+          "tax": "Tax",
+          "total": "Total",
+          "refunded": "Refunded",
+          "outstanding": "Outstanding",
+          "presentment": "Customer paid ({currency})"
+        },
+        "customer": {
+          "title": "Customer"
+        },
+        "addresses": {
+          "title": "Addresses",
+          "shipping": "Shipping",
+          "billing": "Billing"
+        },
+        "lineItems": {
+          "title": "Items",
+          "item": "Item",
+          "sku": "SKU",
+          "quantity": "Qty",
+          "unitPrice": "Unit price",
+          "total": "Total"
+        },
+        "fulfil": {
+          "title": "Fulfil items",
+          "hint": "Enter how many units to ship; the rest stays fulfillable.",
+          "remaining": "Remaining",
+          "quantity": "Ship",
+          "quantityFor": "Quantity for {item}",
+          "company": "Tracking company",
+          "number": "Tracking number",
+          "url": "Tracking URL",
+          "submit": "Fulfil {count} line(s)",
+          "trackingRequired": "Enter a tracking company and number before fulfilling."
+        },
+        "history": {
+          "fulfillments": "Fulfillments",
+          "refunds": "Refunds",
+          "returns": "Returns",
+          "timeline": "Timeline",
+          "none": "Nothing yet"
+        },
+        "actions": {
+          "archive": "Archive",
+          "unarchive": "Unarchive",
+          "markPaid": "Mark as paid",
+          "hold": "Hold",
+          "release": "Release",
+          "cancel": "Cancel order"
+        }
+      }
     },
     "catalog": {
       "eyebrow": "Commerce",
@@ -1254,7 +1523,27 @@
       "edit": "Edit",
       "editQuantity": "Available quantity",
       "editPrice": "Price",
-      "syncAll": "Apply to every {sku} variant"
+      "syncAll": "Apply to every {sku} variant",
+      "addProduct": "Add product",
+      "createTitle": "Add a product",
+      "createDescription": "The product is created in Shopify and mirrored in the catalog board.",
+      "editProduct": "Edit product",
+      "editTitle": "Edit product",
+      "editDescription": "Update the product's title, handle, and publishing status.",
+      "deleteProduct": "Delete product",
+      "deleteTitle": "Delete {title}?",
+      "deleteDescription": "The product is deleted in Shopify and removed from the board. This cannot be undone.",
+      "fieldTitle": "Title",
+      "fieldHandle": "Handle",
+      "fieldStatus": "Status",
+      "fieldDescription": "Description (HTML)",
+      "save": "Save",
+      "confirmDelete": "Delete",
+      "status": {
+        "DRAFT": "Draft",
+        "ACTIVE": "Active",
+        "ARCHIVED": "Archived"
+      }
     },
     "customers": {
       "eyebrow": "Commerce",
@@ -1275,7 +1564,12 @@
       "review": "Review",
       "notes": "Notes",
       "blacklistAction": "Blacklist customer",
-      "clearAction": "Clear flags"
+      "clearAction": "Clear flags",
+      "sections": {
+        "profiles": "Profiles",
+        "segments": "Segments",
+        "companies": "Companies"
+      }
     },
     "finance": {
       "eyebrow": "Commerce",
@@ -1334,11 +1628,417 @@
         "detail": "Action detail",
         "detailPlaceholder": "FRAUD_RISK / SHOPTIFY_LOW_STOCK",
         "condition": "Condition field",
-        "save": "Save rule"
+        "save": "Save rule",
+        "operator": "Operator",
+        "value": "Value",
+        "exceptionReason": "Exception reason",
+        "template": "Notification",
+        "note": "Internal note",
+        "notePlaceholder": "Visible to the team only",
+        "conditionPlaceholder": "No condition"
       }
     },
     "noAccessTitle": "No Shopify access",
-    "noAccessDescription": "Shopify Commerce is hidden from your role. Commerce access is granted to the technical roles through the permission matrix."
+    "noAccessDescription": "Shopify Commerce is hidden from your role. Commerce access is granted to the technical roles through the permission matrix.",
+    "management": {
+      "store": "Store",
+      "chooseStore": "Choose a store",
+      "noStores": "No active Shopify store",
+      "noStoresHint": "Connect and activate a store on the Stores screen first.",
+      "previous": "Previous",
+      "next": "Next"
+    },
+    "products": {
+      "title": "Products",
+      "sections": {
+        "catalog": "Catalog",
+        "collections": "Collections",
+        "inventory": "Inventory",
+        "purchaseOrders": "Purchase orders",
+        "transfers": "Transfers",
+        "giftCards": "Gift cards"
+      }
+    },
+    "drafts": {
+      "title": "Draft orders",
+      "description": "Incomplete orders that become real orders when completed in Shopify.",
+      "search": "Search drafts",
+      "create": "Create draft",
+      "complete": "Complete",
+      "delete": "Delete",
+      "empty": "No draft orders",
+      "table": {
+        "name": "Draft",
+        "customer": "Customer",
+        "items": "Items",
+        "total": "Total",
+        "status": "Status",
+        "paymentTerms": "Payment terms"
+      },
+      "createTitle": "Create a draft order",
+      "createDescription": "One custom line item; variant lines are added on the order board.",
+      "email": "Customer email",
+      "note": "Note",
+      "item": "Item title",
+      "quantity": "Quantity",
+      "unitPrice": "Unit price",
+      "invoice": "Invoice",
+      "invoiceSent": "Invoice sent",
+      "invoiceTitle": "Send invoice for {name}",
+      "invoiceDescription": "The customer receives a secure checkout link for this draft.",
+      "invoiceSubject": "Subject",
+      "invoiceMessage": "Message",
+      "invoiceLink": "Invoice link",
+      "sendInvoice": "Send invoice",
+      "sending": "Sending…",
+      "markPaid": "Mark paid",
+      "duplicate": "Duplicate",
+      "paymentTerms": "Payment terms",
+      "dueInDays": "Due in days",
+      "dueDate": "Due date",
+      "depositPercent": "Deposit %",
+      "calculate": "Calculate",
+      "calculated": "Total {total} · due now {dueNow}",
+      "dueNow": "Due now",
+      "deposit": "Deposit {percent}%",
+      "terms": {
+        "none": "No terms",
+        "receipt": "Due on receipt",
+        "net": "Net {days} days",
+        "netDue": "Net {days} days · due {date}",
+        "fixed": "Due {due}"
+      }
+    },
+    "checkouts": {
+      "title": "Abandoned checkouts",
+      "description": "Checkouts a customer started but did not complete; open the recovery link to follow up.",
+      "search": "Search checkouts",
+      "recover": "Open recovery link",
+      "empty": "No abandoned checkouts",
+      "table": {
+        "checkout": "Checkout",
+        "customer": "Customer",
+        "items": "Items",
+        "total": "Total"
+      },
+      "convert": "Create draft",
+      "copyLink": "Copy link",
+      "copied": "Copied"
+    },
+    "collections": {
+      "title": "Collections",
+      "description": "Manual and smart collections, with their product counts.",
+      "search": "Search collections",
+      "create": "Create collection",
+      "delete": "Delete",
+      "empty": "No collections",
+      "table": {
+        "title": "Title",
+        "handle": "Handle",
+        "products": "Products"
+      },
+      "createTitle": "Create a collection",
+      "createDescription": "Shopify generates the handle when it is left blank.",
+      "descriptionLabel": "Description (HTML)"
+    },
+    "inventory": {
+      "title": "Inventory",
+      "description": "Stock by location for one variant, and an explicit quantity adjustment.",
+      "variant": "Variant",
+      "chooseVariant": "Choose a variant",
+      "location": "Location",
+      "chooseLocation": "Choose a location",
+      "empty": "This variant has no inventory levels",
+      "table": {
+        "location": "Location",
+        "available": "Available",
+        "incoming": "Incoming",
+        "committed": "Committed"
+      },
+      "delta": "Adjustment",
+      "adjust": "Apply adjustment"
+    },
+    "purchaseOrders": {
+      "title": "Purchase orders",
+      "description": "Inbound purchase orders as Shopify reports them.",
+      "search": "Search purchase orders",
+      "readOnly": "Read-only at the pinned Shopify API version; writes exist only in the unstable API.",
+      "empty": "No purchase orders",
+      "table": {
+        "name": "Name",
+        "status": "Status",
+        "origin": "Origin",
+        "destination": "Destination",
+        "items": "Lines"
+      }
+    },
+    "transfers": {
+      "title": "Inventory transfers",
+      "description": "Stock moving between locations, from draft to ready-to-ship.",
+      "create": "Create transfer",
+      "empty": "No transfers",
+      "table": {
+        "name": "Transfer",
+        "status": "Status",
+        "origin": "Origin",
+        "destination": "Destination",
+        "quantity": "Received"
+      },
+      "ready": "Mark ready",
+      "cancel": "Cancel",
+      "createTitle": "Create a transfer",
+      "createDescription": "A transfer needs its inventory item, origin, and destination.",
+      "inventoryItem": "Inventory item ID",
+      "quantity": "Quantity",
+      "note": "Note"
+    },
+    "giftCards": {
+      "title": "Gift cards",
+      "description": "Issued gift cards, their balance, and their state.",
+      "issue": "Issue gift card",
+      "deactivate": "Deactivate",
+      "empty": "No gift cards",
+      "enabled": "Enabled",
+      "disabled": "Disabled",
+      "table": {
+        "code": "Code",
+        "balance": "Balance",
+        "initial": "Initial value",
+        "status": "Status"
+      },
+      "issueTitle": "Issue a gift card",
+      "issueDescription": "The card is created in Shopify and its balance is read back.",
+      "amount": "Amount",
+      "currency": "Currency",
+      "expiresOn": "Expires on",
+      "note": "Note"
+    },
+    "segments": {
+      "title": "Customer segments",
+      "description": "Named Shopify segments and their current members.",
+      "create": "Create segment",
+      "delete": "Delete",
+      "members": "Members",
+      "empty": "No segments",
+      "table": {
+        "name": "Name",
+        "query": "Query",
+        "member": "Member",
+        "email": "Email",
+        "spent": "Spent"
+      },
+      "createTitle": "Create a segment",
+      "createDescription": "The query uses Shopify's customer segment syntax.",
+      "membersTitle": "Members of {name}",
+      "noMembers": "No members"
+    },
+    "companies": {
+      "title": "Companies",
+      "description": "B2B companies and their locations.",
+      "search": "Search companies",
+      "create": "Create company",
+      "edit": "Save",
+      "empty": "No companies",
+      "notB2b": "Companies require a Shopify plan with B2B enabled.",
+      "table": {
+        "name": "Name",
+        "locations": "Locations",
+        "note": "Note"
+      },
+      "createTitle": "Create a company",
+      "editTitle": "Edit company",
+      "createDescription": "Companies are the B2B buying entities of the store.",
+      "locationName": "First location name"
+    },
+    "discounts": {
+      "title": "Discounts",
+      "description": "Code and automatic discounts, with their usage and state.",
+      "search": "Search discounts",
+      "create": "Create discount",
+      "edit": "Save",
+      "delete": "Delete",
+      "activate": "Activate",
+      "deactivate": "Deactivate",
+      "empty": "No discounts",
+      "table": {
+        "title": "Title",
+        "kind": "Type",
+        "value": "Value",
+        "status": "Status",
+        "usage": "Used"
+      },
+      "kind": {
+        "CODE_BASIC": "Code · amount off",
+        "AUTOMATIC_BASIC": "Automatic · amount off",
+        "CODE_FREE_SHIPPING": "Code · free shipping",
+        "AUTOMATIC_FREE_SHIPPING": "Automatic · free shipping"
+      },
+      "createTitle": "Create a discount",
+      "editTitle": "Edit discount",
+      "createDescription": "A percentage or a fixed amount; expired discounts are read-only.",
+      "code": "Code",
+      "percentage": "Percent off",
+      "amount": "Amount off",
+      "currency": "Currency",
+      "startsAt": "Starts",
+      "endsAt": "Ends"
+    },
+    "analytics": {
+      "title": "Commerce analytics",
+      "description": "Revenue, orders, products, discounts, customers, and stock over the selected period.",
+      "store": "Store",
+      "allStores": "All eligible stores",
+      "from": "From",
+      "to": "To",
+      "revenue": "Revenue",
+      "orders": "Orders",
+      "averageOrderValue": "Average order",
+      "abandoned": "Abandoned",
+      "abandonedValue": "{count} checkouts · {value}",
+      "ordersByStatus": "Orders by financial status",
+      "status": "Status",
+      "count": "Count",
+      "topProducts": "Top products",
+      "product": "Product",
+      "sku": "SKU",
+      "units": "Units",
+      "discountUsage": "Discount usage",
+      "code": "Code",
+      "amount": "Amount",
+      "customerGrowth": "Customer growth",
+      "period": "Period",
+      "customers": "Customers",
+      "inventoryRisk": "Inventory below minimum",
+      "available": "Available",
+      "minimum": "Minimum",
+      "empty": "No data in this period",
+      "backfillStore": "Backfill store",
+      "backfill": "Backfill recent orders",
+      "backfillDone": "Imported {imported} orders from {pages} page(s).",
+      "backfillHint": "Run the recent-order backfill to fill product analytics."
+    },
+    "nav": {
+      "label": "Shopify commerce sections",
+      "stores": "Stores",
+      "orders": "Orders",
+      "products": "Products",
+      "customers": "Customers",
+      "discounts": "Discounts",
+      "analytics": "Analytics",
+      "finance": "Finance",
+      "automation": "Automation"
+    },
+    "labels": {
+      "status": {
+        "ACTIVE": "Active",
+        "INACTIVE": "Inactive",
+        "DRAFT": "Draft",
+        "ARCHIVED": "Archived",
+        "SCHEDULED": "Scheduled",
+        "PAID": "Paid",
+        "PENDING": "Pending",
+        "AUTHORIZED": "Authorized",
+        "PARTIALLY_PAID": "Partially paid",
+        "REFUNDED": "Refunded",
+        "PARTIALLY_REFUNDED": "Partially refunded",
+        "VOIDED": "Voided",
+        "EXPIRED": "Expired",
+        "FULFILLED": "Fulfilled",
+        "UNFULFILLED": "Unfulfilled",
+        "PARTIAL": "Partial",
+        "RESTOCKED": "Restocked",
+        "IN_TRANSIT": "In transit",
+        "DELIVERED": "Delivered",
+        "CANCELLED": "Cancelled",
+        "CANCELED": "Cancelled",
+        "READY_TO_SHIP": "Ready to ship",
+        "RECEIVED": "Received",
+        "CLOSED": "Closed",
+        "ORDERED": "Ordered",
+        "FAILED": "Failed",
+        "OPEN": "Open",
+        "PARTIALLY_FULFILLED": "Partially fulfilled",
+        "PENDING_FULFILLMENT": "Pending fulfillment",
+        "IN_PROGRESS": "In progress",
+        "ON_HOLD": "On hold",
+        "REQUEST_DECLINED": "Request declined",
+        "FULFILLMENT_NOT_REQUIRED": "Not required",
+        "NO_RETURN": "No return",
+        "RETURN_REQUESTED": "Return requested",
+        "RETURNED": "Returned",
+        "RETURN_FAILED": "Return failed",
+        "INSPECTION_COMPLETE": "Inspection complete",
+        "COMPLETED": "Completed",
+        "INVOICE_SENT": "Invoice sent"
+      },
+      "exception": {
+        "FRAUD_RISK": "Fraud risk",
+        "SHOPTIFY_LOW_STOCK": "Low stock"
+      },
+      "trigger": {
+        "ORDER_CREATED": "Order created",
+        "ORDER_UPDATED": "Order updated",
+        "ORDER_EXCEPTION": "Order flagged as an exception",
+        "STOCK_LOW": "Stock below minimum",
+        "REFUND_CREATED": "Refund created",
+        "PAYOUT_FAILED": "Payout failed"
+      },
+      "action": {
+        "flag_exception": "Flag as an exception",
+        "annotate": "Add an internal note",
+        "notify": "Send a notification"
+      },
+      "condition": {
+        "total_price": "Order total",
+        "financial_status": "Financial status",
+        "fulfillment_status": "Fulfillment status",
+        "customer_email": "Customer email",
+        "has_exception": "Has an exception",
+        "store_id": "Store"
+      },
+      "operator": {
+        "equals": "Equals",
+        "not_equals": "Does not equal",
+        "gt": "Greater than",
+        "gte": "Greater than or equal",
+        "lt": "Less than",
+        "lte": "Less than or equal",
+        "contains": "Contains"
+      },
+      "template": {
+        "SHOPTIFY_ORDER_CREATED": "New order",
+        "SHOPTIFY_ORDER_PAID": "Order paid",
+        "SHOPTIFY_ORDER_FULFILLED": "Order fulfilled",
+        "SHOPTIFY_ABANDONED_CHECKOUT": "Abandoned checkout",
+        "SHOPTIFY_LOW_STOCK": "Low stock",
+        "SHOPTIFY_CUSTOMER_CREATED": "New customer",
+        "SHOPTIFY_DISCOUNT_CHANGED": "Discount changed",
+        "SHOPTIFY_GIFT_CARD_ISSUED": "Gift card issued"
+      },
+      "risk": {
+        "ACCEPT": "Accept",
+        "INVESTIGATE": "Investigate",
+        "CANCEL": "Cancel",
+        "NONE": "No risk"
+      },
+      "cancelReason": {
+        "CUSTOMER": "Customer changed their mind",
+        "DECLINED": "Payment declined",
+        "FRAUD": "Fraud suspected",
+        "INVENTORY": "Out of stock",
+        "STAFF": "Staff error",
+        "OTHER": "Other"
+      },
+      "holdReason": {
+        "PAYMENT_PENDING": "Waiting for payment",
+        "HIGH_RISK": "High risk of fraud",
+        "ADDRESS_ISSUE": "Address needs fixing",
+        "OUT_OF_STOCK": "Out of stock",
+        "DELIVERY_DATE_UNKNOWN": "Delivery date unknown",
+        "CUSTOMER_REQUEST": "Customer asked to wait",
+        "OTHER": "Other"
+      }
+    }
   },
   "notifications": {
     "title": "Notifications",
@@ -1378,7 +2078,16 @@
       "PENALTY_LEAVE_ASSIGNED": "A {leaveCode} penalty day was assigned for {workDate}",
       "VIOLATION_TICKET_SUBMITTED": "Violation ticket {violationTicketCode} awaits your confirmation",
       "VIOLATION_TICKET_CONFIRMED": "Violation ticket {violationTicketCode} was confirmed",
-      "VIOLATION_TICKET_REJECTED": "Violation ticket {violationTicketCode} was rejected"
+      "VIOLATION_TICKET_REJECTED": "Violation ticket {violationTicketCode} was rejected",
+      "SHOPTIFY_ORDER_CREATED": "New order {orderNumber} on {shopDomain} ({total} {currency})",
+      "SHOPTIFY_ORDER_PAID": "Order {orderNumber} was paid on {shopDomain}",
+      "SHOPTIFY_ORDER_FULFILLED": "Order {orderNumber} was fulfilled on {shopDomain}",
+      "SHOPTIFY_ORDER_CANCELLED": "Order {orderNumber} was cancelled on {shopDomain}",
+      "SHOPTIFY_REFUND_CREATED": "A refund of {amount} {currency} was recorded for order {orderId}",
+      "SHOPTIFY_ABANDONED_CHECKOUT": "Abandoned checkout {checkoutName} on {shopDomain} ({total} {currency})",
+      "SHOPTIFY_CUSTOMER_CREATED": "New customer {customerName} on {shopDomain}",
+      "SHOPTIFY_DISCOUNT_CHANGED": "Discount {discountTitle} was {discountAction}d on {shopDomain}",
+      "SHOPTIFY_GIFT_CARD_ISSUED": "Gift card ending {lastCharacters} was issued for {amount} {currency}"
     }
   },
   "bugReports": {

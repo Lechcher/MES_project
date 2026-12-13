@@ -13,9 +13,17 @@
  * `Request` and this file owns the whole body lifecycle.
  */
 
+import { and, eq } from "drizzle-orm";
 import { Elysia } from "elysia";
-import type { AppConfig } from "../../config";
+import { type AppConfig, ConfigurationError } from "../../config";
 import type { DatabaseHandle } from "../../db";
+import { shopifyWebhookDedup } from "../../db/schema";
+import { DomainError } from "../../graphql/errors";
+import {
+	decryptToken,
+	decodeTokenEncryptionKey,
+	requireShopifySettings,
+} from "./core";
 import { completeOAuth } from "./store-connect";
 import {
 	intakeWebhook,
@@ -33,6 +41,40 @@ export interface ShoptifyRouteDependencies {
 	fetchImpl?: typeof fetch;
 }
 
+function oauthErrorCode(error: unknown): string {
+	if (error instanceof ConfigurationError) return "OAUTH_CONFIGURATION_INVALID";
+	if (error instanceof DomainError) {
+		const code = error.details?.oauthCode;
+		if (typeof code === "string" && /^[A-Z_]+$/.test(code)) return code;
+		return "OAUTH_CALLBACK_REJECTED";
+	}
+	return "OAUTH_CONNECTION_FAILED";
+}
+
+/**
+ * Decrypt the store's webhook secret before HMAC verification.
+ *
+ * `shoptify_stores.webhook_secret` always holds ciphertext (the connect flow
+ * encrypts the app secret), so verifying against the stored value would
+ * reject every genuine delivery. A missing key or an unreadable payload is a
+ * rejected signature, never a 500: this endpoint must not reveal whether the
+ * row is readable.
+ */
+function webhookSecretFor(
+	config: AppConfig,
+	stored: string | null,
+): string | null {
+	if (!stored) return null;
+	try {
+		const key = decodeTokenEncryptionKey(
+			requireShopifySettings(config).tokenEncryptionKey,
+		);
+		return decryptToken(stored, key);
+	} catch {
+		return null;
+	}
+}
+
 /**
  * Build the module's routes. Created once per service from the injected
  * dependencies (same pattern as the file/export routes in `index.ts`).
@@ -45,8 +87,14 @@ export function createShoptifyRoutes(deps: ShoptifyRouteDependencies) {
 			const headers = webhookHeaders(request.headers);
 			const outcome = await intakeWebhook(
 				{
-					resolveStore: (shopDomain) =>
-						resolveStoreForWebhook(deps.db, shopDomain),
+					resolveStore: async (shopDomain) => {
+						const store = await resolveStoreForWebhook(deps.db, shopDomain);
+						if (!store) return null;
+						return {
+							id: store.id,
+							webhookSecret: webhookSecretFor(deps.config, store.webhookSecret),
+						};
+					},
 					publish: async (topic, shopDomain, payload) => {
 						await deps.events.emit(
 							`webhook.${topic}` as never,
@@ -56,12 +104,27 @@ export function createShoptifyRoutes(deps: ShoptifyRouteDependencies) {
 							} as never,
 						);
 					},
+					seenWebhookId: async (webhookId) => {
+						const [row] = await deps.db
+							.select()
+							.from(shopifyWebhookDedup)
+							.where(eq(shopifyWebhookDedup.id, webhookId))
+							.limit(1);
+						return row ?? null;
+					},
+					recordWebhookId: async (webhookId) => {
+						await deps.db.insert(shopifyWebhookDedup).values({
+							id: webhookId,
+						});
+					},
 				},
 				{
 					rawBody,
 					topic: headers.topic ?? "",
 					shopDomain: headers.shopDomain,
 					hmacHeader: headers.hmacHeader,
+					webhookId: headers.webhookId ?? null,
+					timestamp: headers.timestamp ?? null,
 				},
 			);
 			set.status = outcome.status;
@@ -79,6 +142,12 @@ export function createShoptifyRoutes(deps: ShoptifyRouteDependencies) {
 				const result = await completeOAuth(
 					{ db: deps.db, config: deps.config, fetchImpl: deps.fetchImpl },
 					{
+						...Object.fromEntries(
+							Object.entries(query).map(([key, value]) => [
+								key,
+								value === undefined ? undefined : String(value),
+							]),
+						),
 						shop: String(query.shop ?? ""),
 						state: String(query.state ?? ""),
 						code: String(query.code ?? ""),
@@ -90,7 +159,7 @@ export function createShoptifyRoutes(deps: ShoptifyRouteDependencies) {
 				return "";
 			} catch (error) {
 				set.status = 302;
-				set.headers.location = `${deps.config.webOrigin}/shoptify?error=${encodeURIComponent((error as Error).message)}`;
+				set.headers.location = `${deps.config.webOrigin}/shoptify?error=${oauthErrorCode(error)}`;
 				return "";
 			}
 		});

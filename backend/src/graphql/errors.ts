@@ -6,6 +6,8 @@
  */
 
 import { GraphQLError } from "graphql";
+import { ConfigurationError } from "../config";
+import type { Logger } from "../logging";
 
 export const ERROR_CODES = {
 	UNAUTHENTICATED: "UNAUTHENTICATED",
@@ -77,10 +79,42 @@ export const errors = {
 	},
 };
 
-/** Re-throw domain errors as GraphQL errors, wrapping anything unknown as INTERNAL. */
-export function toGraphQLError(error: unknown): GraphQLError {
+/** Re-throw domain errors as GraphQL errors, wrapping anything unknown as INTERNAL.
+ *
+ * Unexpected failures expose only a static client-safe message; the real
+ * detail (stack traces, SQL, paths, secrets) goes to the server log through
+ * the correlation id that the caller can reference.
+ */
+export function toGraphQLError(
+	error: unknown,
+	correlationId?: string,
+): GraphQLError {
 	if (error instanceof GraphQLError) return error;
 	if (error instanceof DomainError) return error.toGraphQLError();
-	const message = error instanceof Error ? error.message : String(error);
-	return errors.internal(message);
+	if (error instanceof ConfigurationError) {
+		return errors.validation(error.message, { missing: error.missing });
+	}
+	const detail = correlationId ? ` (ref: ${correlationId})` : "";
+	return errors.internal(`Internal server error.${detail}`);
+}
+
+/** Log diagnostics without copying a potentially credential-bearing message. */
+export function reportUnexpectedGraphQLError(
+	error: unknown,
+	logger: Logger,
+	correlationId: string = crypto.randomUUID(),
+): GraphQLError {
+	const name =
+		error instanceof Error && /^[A-Za-z0-9]+$/.test(error.name)
+			? error.name
+			: "Error";
+	const frames =
+		error instanceof Error
+			? (error.stack ?? "").split(/\r?\n/).slice(1).join(" | ")
+			: "";
+	logger.error(
+		`graphql unexpected failure: ref=${correlationId} ${name}` +
+			(frames ? ` | ${frames}` : ""),
+	);
+	return toGraphQLError(error, correlationId);
 }

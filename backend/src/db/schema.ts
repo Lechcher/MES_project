@@ -48,9 +48,9 @@ export const user = pgTable(
 		image: text("image"),
 		/** MES profile identity, unique across the directory. */
 		userCode: text("user_code").notNull().unique(),
-		departmentId: text("department_id").references(() => departments.id, {
-			onDelete: "set null",
-		}),
+		departmentId: text("department_id")
+			.notNull()
+			.references(() => departments.id, { onDelete: "restrict" }),
 		isActive: boolean("is_active").default(true).notNull(),
 		deletedAt: timestampMs("deleted_at"),
 		createdAt: createdAt(),
@@ -152,16 +152,22 @@ export const roles = pgTable(
 	"roles",
 	{
 		id: text("id").primaryKey(),
+		// The five system codes are seeded with `is_system = TRUE`; roles
+		// created through Settings carry `is_system = FALSE` and their own
+		// data scope (system roles keep the documented scopes in code).
 		code: text("code").notNull().unique(),
 		name: text("name").notNull(),
 		description: text("description"),
+		isSystem: boolean("is_system").default(false).notNull(),
+		dataScope: text("data_scope"),
 		createdAt: createdAt(),
 		updatedAt: updatedAt(),
 	},
 	() => [
+		check("ck_roles_code_format", sql`code ~ '^[A-Z][A-Z0-9_]{1,49}$'`),
 		check(
-			"ck_roles_code",
-			sql`code in ('SUPER_ADMIN', 'TECH_LEAD', 'HR_MANAGER', 'DEPT_HEAD', 'EMPLOYEE')`,
+			"ck_roles_data_scope",
+			sql`data_scope is null or data_scope in ('ALL', 'COMPANY_WIDE', 'DEPARTMENT_ONLY', 'PERSONAL')`,
 		),
 	],
 );
@@ -218,6 +224,35 @@ export const rolePermissions = pgTable(
 	(table) => [
 		uniqueIndex("uq_role_permissions").on(table.roleId, table.permissionId),
 		index("idx_role_permissions_permission").on(table.permissionId),
+	],
+);
+
+/**
+ * Per-user permission overrides: one grant or deny per viewer and
+ * permission. A `DENY` removes a capability the roles grant and a `GRANT`
+ * adds one they do not — the deny always wins. Overrides cascade from the
+ * viewer; the administrator who set one is remembered, or null when their
+ * own account is gone.
+ */
+export const userPermissions = pgTable(
+	"user_permissions",
+	{
+		id: text("id").primaryKey(),
+		userId: text("user_id")
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		permissionId: text("permission_id")
+			.notNull()
+			.references(() => permissions.id, { onDelete: "cascade" }),
+		effect: text("effect").notNull(),
+		setBy: text("set_by").references(() => user.id, { onDelete: "set null" }),
+		createdAt: createdAt(),
+		updatedAt: updatedAt(),
+	},
+	(table) => [
+		check("ck_user_permissions_effect", sql`effect in ('GRANT', 'DENY')`),
+		uniqueIndex("uq_user_permissions").on(table.userId, table.permissionId),
+		index("idx_user_permissions_permission").on(table.permissionId),
 	],
 );
 
@@ -1033,7 +1068,7 @@ export const userNotifications = pgTable(
 	(table) => [
 		check(
 			"ck_user_notifications_template",
-			sql`template in ('TASK_ACCEPTED', 'TASK_SUBMITTED', 'TASK_APPROVED', 'TASK_RETURNED', 'TASK_CANCELLED', 'TASK_COMPLETION_REQUESTED', 'TASK_COMPLETION_APPROVED', 'TASK_COMPLETION_REJECTED', 'EXTENSION_REQUESTED', 'LATE_SUBMISSION_EXPLAINED', 'LEAVE_REGISTERED', 'LEAVE_APPROVED', 'LEAVE_REJECTED', 'PENALTY_LEAVE_ASSIGNED', 'VIOLATION_TICKET_SUBMITTED', 'VIOLATION_TICKET_CONFIRMED', 'VIOLATION_TICKET_REJECTED')`,
+			sql`template in ('TASK_ACCEPTED', 'TASK_SUBMITTED', 'TASK_APPROVED', 'TASK_RETURNED', 'TASK_CANCELLED', 'TASK_COMPLETION_REQUESTED', 'TASK_COMPLETION_APPROVED', 'TASK_COMPLETION_REJECTED', 'EXTENSION_REQUESTED', 'LATE_SUBMISSION_EXPLAINED', 'LEAVE_REGISTERED', 'LEAVE_APPROVED', 'LEAVE_REJECTED', 'PENALTY_LEAVE_ASSIGNED', 'VIOLATION_TICKET_SUBMITTED', 'VIOLATION_TICKET_CONFIRMED', 'VIOLATION_TICKET_REJECTED', 'SHOPTIFY_ORDER_CREATED', 'SHOPTIFY_ORDER_PAID', 'SHOPTIFY_ORDER_FULFILLED', 'SHOPTIFY_ORDER_CANCELLED', 'SHOPTIFY_REFUND_CREATED', 'SHOPTIFY_ABANDONED_CHECKOUT', 'SHOPTIFY_CUSTOMER_CREATED', 'SHOPTIFY_DISCOUNT_CHANGED', 'SHOPTIFY_GIFT_CARD_ISSUED')`,
 		),
 		index("idx_user_notifications_recipient_created").on(
 			table.userId,
@@ -1305,20 +1340,57 @@ export const shoptifySessions = pgTable(
 );
 
 /** A connected Shopify store. `accessToken` is AES-256-GCM encrypted at rest. */
-export const shoptifyStores = pgTable("shoptify_stores", {
-	id: text("id").primaryKey(),
-	name: text("name").notNull(),
-	shopDomain: text("shop_domain").notNull().unique(),
-	accessToken: text("access_token").notNull(),
-	webhookSecret: text("webhook_secret"),
-	/** Webhook topics registered for this store, as a JSON array in text. */
-	scopes: text("scopes"),
-	currency: text("currency").default("USD").notNull(),
-	isActive: boolean("is_active").default(true).notNull(),
-	lastSyncAt: timestampMs("last_sync_at"),
-	createdAt: createdAt(),
-	updatedAt: updatedAt(),
-});
+export const shoptifyStores = pgTable(
+	"shoptify_stores",
+	{
+		id: text("id").primaryKey(),
+		name: text("name").notNull(),
+		shopDomain: text("shop_domain").notNull().unique(),
+		accessToken: text("access_token").notNull(),
+		webhookSecret: text("webhook_secret"),
+		/** Webhook topics registered for this store, as a JSON array in text. */
+		scopes: text("scopes"),
+		/**
+		 * Shop profile read from the Admin API at connect time and on refresh.
+		 * The store list shows these so an operator can tell two stores apart by
+		 * more than their domain, and the timezone localises date boundaries.
+		 */
+		ianaTimezone: text("iana_timezone"),
+		countryCode: text("country_code"),
+		primaryDomain: text("primary_domain"),
+		contactEmail: text("contact_email"),
+		planName: text("plan_name"),
+		profileSyncedAt: timestampMs("profile_synced_at"),
+		/**
+		 * Last webhook inspection result as JSON text: the callback URL that was
+		 * compared, which topics Shopify has, which are missing, and any stale
+		 * subscriptions pointing at an old host. Null until first checked.
+		 */
+		webhookHealth: text("webhook_health"),
+		/**
+		 * Commerce domains this store manages (a non-empty subset of
+		 * `SHOPTIFY_STORE_GROUPS`). Reads only surface data from stores managing
+		 * the matching group; ingestion keeps running regardless.
+		 */
+		managedGroups: text("managed_groups")
+			.array()
+			.default(
+				sql`'{ORDERS,CATALOG,CUSTOMERS,FINANCE,AUTOMATION,DISCOUNTS,ANALYTICS}'::text[]`,
+			)
+			.notNull(),
+		currency: text("currency").default("USD").notNull(),
+		isActive: boolean("is_active").default(true).notNull(),
+		lastSyncAt: timestampMs("last_sync_at"),
+		createdAt: createdAt(),
+		updatedAt: updatedAt(),
+	},
+	(table) => [
+		check(
+			"ck_shoptify_stores_groups",
+			sql`array_length(${table.managedGroups}, 1) >= 1 and ${table.managedGroups} <@ array['ORDERS','CATALOG','CUSTOMERS','FINANCE','AUTOMATION','DISCOUNTS','ANALYTICS']::text[]`,
+		),
+	],
+);
 
 /** A synced Shopify order. Totals are integer minor units in `currency`. */
 export const shoptifyOrders = pgTable(
@@ -1336,8 +1408,26 @@ export const shoptifyOrders = pgTable(
 		shippingAddress: text("shipping_address"),
 		financialStatus: text("financial_status"),
 		fulfillmentStatus: text("fulfillment_status"),
+		/**
+		 * The admin's four status dimensions, kept apart because they move
+		 * independently: an order can be open, unpaid, unfulfilled, and have a
+		 * return requested at once. `order_status` is derived from the webhook's
+		 * cancellation/closure timestamps; the display-grade payment and return
+		 * values arrive with the live detail read.
+		 */
+		orderStatus: text("order_status").default("OPEN").notNull(),
+		paymentStatus: text("payment_status"),
+		returnStatus: text("return_status"),
 		totalPrice: integer("total_price").notNull(),
 		currency: text("currency").default("USD").notNull(),
+		/**
+		 * Presentment money: what the customer actually paid when it differs
+		 * from the shop currency. Null for single-currency orders.
+		 */
+		presentmentCurrency: text("presentment_currency"),
+		presentmentTotal: integer("presentment_total"),
+		cancelledAt: timestampMs("cancelled_at"),
+		closedAt: timestampMs("closed_at"),
 		tags: text("tags"),
 		note: text("note"),
 		hasException: boolean("has_exception").default(false).notNull(),
@@ -1361,6 +1451,11 @@ export const shoptifyOrders = pgTable(
 			table.fulfillmentStatus,
 		),
 		index("idx_shoptify_orders_exception").on(table.hasException),
+		// The board's views filter on the order dimension in SQL.
+		index("idx_shoptify_orders_order_status").on(
+			table.storeId,
+			table.orderStatus,
+		),
 	],
 );
 
@@ -1547,6 +1642,78 @@ export const shoptifyOrderExpenses = pgTable(
 	],
 );
 
+/** One line of an ingested order; feeds product and revenue analytics. */
+export const shoptifyOrderLineItems = pgTable(
+	"shoptify_order_line_items",
+	{
+		id: text("id").primaryKey(),
+		orderId: text("order_id")
+			.notNull()
+			.references(() => shoptifyOrders.id, { onDelete: "cascade" }),
+		shopifyLineItemId: text("shopify_line_item_id").notNull(),
+		title: text("title").notNull(),
+		sku: text("sku"),
+		quantity: integer("quantity").default(0).notNull(),
+		/** Unit price in minor units. */
+		price: integer("price").default(0).notNull(),
+		createdAt: createdAt(),
+	},
+	(table) => [
+		uniqueIndex("uq_shoptify_order_line_items").on(
+			table.orderId,
+			table.shopifyLineItemId,
+		),
+		index("idx_shoptify_order_line_items_sku").on(table.sku),
+	],
+);
+
+/** A discount code applied to an ingested order; feeds discount usage. */
+export const shoptifyOrderDiscounts = pgTable(
+	"shoptify_order_discounts",
+	{
+		id: text("id").primaryKey(),
+		orderId: text("order_id")
+			.notNull()
+			.references(() => shoptifyOrders.id, { onDelete: "cascade" }),
+		code: text("code").notNull(),
+		type: text("type"),
+		/** Discounted amount in minor units. */
+		amount: integer("amount").default(0).notNull(),
+		createdAt: createdAt(),
+	},
+	(table) => [
+		uniqueIndex("uq_shoptify_order_discounts").on(table.orderId, table.code),
+		index("idx_shoptify_order_discounts_code").on(table.code),
+	],
+);
+
+/** An abandoned checkout summary; feeds the dashboard, not the order board. */
+export const shoptifyAbandonedCheckouts = pgTable(
+	"shoptify_abandoned_checkouts",
+	{
+		id: text("id").primaryKey(),
+		storeId: text("store_id")
+			.notNull()
+			.references(() => shoptifyStores.id, { onDelete: "cascade" }),
+		shopifyCheckoutId: text("shopify_checkout_id").notNull(),
+		name: text("name"),
+		/** Total in minor units. */
+		total: integer("total").default(0).notNull(),
+		currency: text("currency").default("USD").notNull(),
+		recoveryUrl: text("recovery_url"),
+		shopifyCreatedAt: timestampMs("shopify_created_at"),
+		createdAt: createdAt(),
+		updatedAt: updatedAt(),
+	},
+	(table) => [
+		uniqueIndex("uq_shoptify_abandoned_checkouts").on(
+			table.storeId,
+			table.shopifyCheckoutId,
+		),
+		index("idx_shoptify_abandoned_checkouts_created").on(table.createdAt),
+	],
+);
+
 /** An if-condition-then-action automation rule; `storeId` null = global. */
 export const shoptifyAutomationRules = pgTable(
 	"shoptify_automation_rules",
@@ -1654,11 +1821,53 @@ export type TelegramLinkRow = typeof telegramLinks.$inferSelect;
 export type TelegramLinkCodeRow = typeof telegramLinkCodes.$inferSelect;
 export type TelegramAiModelRow = typeof telegramAiModels.$inferSelect;
 export type TelegramUserPrefRow = typeof telegramUserPrefs.$inferSelect;
-export type TelegramLanguagePrefRow =
-	typeof telegramLanguagePrefs.$inferSelect;
+export type TelegramLanguagePrefRow = typeof telegramLanguagePrefs.$inferSelect;
 export type TelegramAiUsageRow = typeof telegramAiUsage.$inferSelect;
 export type TelegramAccountRow = typeof telegramAccounts.$inferSelect;
 export type NewTelegramAccountRow = typeof telegramAccounts.$inferInsert;
 export type TicketStateRow = typeof ticketStates.$inferSelect;
 export type LeaveCodeRow = typeof leaveCodes.$inferSelect;
+/* Durable authentication throttling                                      */
+/* ------------------------------------------------------------------ */
+
+export const authAttempts = pgTable(
+	"auth_attempts",
+	{
+		id: text("id").primaryKey(),
+		/** The identity being attacked: email, user code, or Telegram chat id. */
+		identity: text("identity").notNull(),
+		ipAddress: text("ip_address").notNull(),
+		failureCount: integer("failure_count").default(0).notNull(),
+		firstFailureAt: timestampMs("first_failure_at"),
+		lastAttemptAt: timestampMs("last_attempt_at").notNull(),
+		lockedUntil: timestampMs("locked_until"),
+		createdAt: createdAt(),
+		updatedAt: updatedAt(),
+	},
+	(table) => [
+		index("idx_auth_attempts_identity_ip").on(table.identity, table.ipAddress),
+		index("idx_auth_attempts_locked_until").on(table.lockedUntil),
+	],
+);
+
+/* End of schema                                                          */
+/* ------------------------------------------------------------------ */
+
 export type ModuleRow = typeof modules.$inferSelect;
+export type AuthAttemptRow = typeof authAttempts.$inferSelect;
+
+/* Shopify webhook deduplication                                      */
+/* ------------------------------------------------------------------ */
+
+export const shopifyWebhookDedup = pgTable(
+	"shopify_webhook_dedup",
+	{
+		id: text("id").primaryKey(),
+		receivedAt: timestampMs("received_at").defaultNow().notNull(),
+	},
+	(table) => [
+		index("idx_shopify_webhook_dedup_received_at").on(table.receivedAt),
+	],
+);
+
+export type ShopifyWebhookDedupRow = typeof shopifyWebhookDedup.$inferSelect;

@@ -15,7 +15,12 @@ import type { DatabaseHandle } from "../../db";
 import { evaluateRules } from "./automation";
 import { ingestProductWebhook } from "./catalog";
 import { refreshCustomerForOrder } from "./customers";
-import { ingestOrderWebhook, ingestRefundWebhook } from "./orders";
+import { commerceEvent, NOTIFICATION_TOPICS, notifyCommerce } from "./notify";
+import {
+	ingestCheckoutWebhook,
+	ingestOrderWebhook,
+	ingestRefundWebhook,
+} from "./orders";
 import { deactivateStoreByDomain } from "./store-connect";
 import type { ShoptifyEventBus } from "./webhooks";
 
@@ -70,6 +75,21 @@ export function wireShoptifySubscriptions(
 			onOrders("orders/edited", event.shopDomain, event.payload),
 		),
 	);
+	// Status-only topics carry the whole order as well. Ingesting them keeps
+	// the mirror's payment, fulfillment, and cancellation dimensions current
+	// even when Shopify sends no `orders/updated` alongside (the notification
+	// subscriptions below still push the inbox item).
+	for (const topic of [
+		"orders/paid",
+		"orders/fulfilled",
+		"orders/cancelled",
+	] as const) {
+		unsubscribes.push(
+			events.on(`webhook.${topic}`, (event) =>
+				onOrders(topic, event.shopDomain, event.payload),
+			),
+		);
+	}
 	unsubscribes.push(
 		events.on("webhook.refunds/create", async (event) => {
 			await ingestRefundWebhook(db, {
@@ -97,11 +117,51 @@ export function wireShoptifySubscriptions(
 		}),
 	);
 	unsubscribes.push(
+		events.on("webhook.checkouts/create", async (event) => {
+			await ingestCheckoutWebhook(db, {
+				shopDomain: event.shopDomain,
+				payload: event.payload,
+			});
+		}),
+	);
+	unsubscribes.push(
+		events.on("webhook.checkouts/update", async (event) => {
+			await ingestCheckoutWebhook(db, {
+				shopDomain: event.shopDomain,
+				payload: event.payload,
+			});
+		}),
+	);
+	unsubscribes.push(
 		events.on("webhook.app/uninstalled", async (event) => {
 			// The store is deactivated locally; history is kept.
 			await deactivateStoreByDomain(db, event.shopDomain);
 		}),
 	);
+
+	// Notification-only topics: no local ingestion, just the inbox item and
+	// the outbound push for the users holding the matching permission.
+	for (const topic of NOTIFICATION_TOPICS) {
+		unsubscribes.push(
+			events.on(`webhook.${topic}`, async (event) => {
+				if (!config) return;
+				const notice = commerceEvent(topic, event.shopDomain, event.payload);
+				if (!notice) return;
+				await notifyCommerce(
+					{ db, config },
+					{
+						...notice,
+						shopDomain: event.shopDomain,
+						relatedId:
+							typeof event.payload.id === "string" ||
+							typeof event.payload.id === "number"
+								? String(event.payload.id)
+								: null,
+					},
+				);
+			}),
+		);
+	}
 
 	return unsubscribes;
 }

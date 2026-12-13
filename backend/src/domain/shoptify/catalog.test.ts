@@ -277,3 +277,82 @@ describe("product listing", () => {
 		expect(grouped.rows).toHaveLength(2);
 	});
 });
+
+describe("catalog management groups", () => {
+	async function disableCatalogFor(db: DatabaseHandle, shopDomain: string) {
+		await db
+			.update(shoptifyStores)
+			.set({ managedGroups: ["ORDERS"] })
+			.where(eq(shoptifyStores.shopDomain, shopDomain));
+	}
+
+	test("listing excludes products from stores that do not manage CATALOG", async () => {
+		const { db } = await setup();
+		await seedCrossStore(db);
+		await disableCatalogFor(db, "store-b.myshopify.com");
+
+		const all = await listProducts(db, {}, { offset: 0, limit: 20 });
+		expect(all.totalCount).toBe(1);
+		expect(all.rows[0]?.storeId).toBe(
+			(
+				await db
+					.select()
+					.from(shoptifyStores)
+					.where(eq(shoptifyStores.shopDomain, "store-a.myshopify.com"))
+			)[0]?.id,
+		);
+
+		const excluded = (
+			await db
+				.select()
+				.from(shoptifyStores)
+				.where(eq(shoptifyStores.shopDomain, "store-b.myshopify.com"))
+		)[0]?.id;
+		const filtered = await listProducts(
+			db,
+			{ storeId: excluded },
+			{ offset: 0, limit: 20 },
+		);
+		expect(filtered.totalCount).toBe(0);
+	});
+
+	test("a variant update is refused for a store outside the group", async () => {
+		const { db, config } = await setup();
+		await seedCrossStore(db);
+		await disableCatalogFor(db, "store-b.myshopify.com");
+		const [variant] = await db
+			.select()
+			.from(shoptifyVariants)
+			.where(eq(shoptifyVariants.shopifyVariantId, "8002"));
+
+		await expect(
+			updateVariant({ db, config }, { variantId: variant.id, price: 3000 }),
+		).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
+	});
+
+	test("a shared master SKU only updates the stores still managing CATALOG", async () => {
+		const { db, config } = await setup();
+		await seedCrossStore(db);
+		await disableCatalogFor(db, "store-b.myshopify.com");
+		const [variant] = await db
+			.select()
+			.from(shoptifyVariants)
+			.where(eq(shoptifyVariants.shopifyVariantId, "8001"));
+
+		const result = await updateVariant(
+			{ db, config },
+			{ variantId: variant.id, availableQuantity: 4 },
+		);
+
+		expect(result.updated).toEqual([variant.id]);
+		const rows = await db
+			.select()
+			.from(shoptifyVariants)
+			.where(eq(shoptifyVariants.masterSku, "LAMP-BLACK"));
+		const byShopifyId = Object.fromEntries(
+			rows.map((row) => [row.shopifyVariantId, row]),
+		);
+		expect(byShopifyId["8001"]?.availableQuantity).toBe(4);
+		expect(byShopifyId["8002"]?.availableQuantity).toBe(3);
+	});
+});

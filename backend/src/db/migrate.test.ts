@@ -133,8 +133,8 @@ describe("runMigrations", () => {
 		// `first_name` is required by the module's contract (String!), so the
 		// probes carry it.
 		await testDb.db.$client.query(
-			`insert into "user" (id, name, email, user_code)
-			 values ('tg-user', 'TG User', 'tg@example.com', 'V9999999')`,
+			`insert into "user" (id, name, email, user_code, department_id)
+			 values ('tg-user', 'TG User', 'tg@example.com', 'V9999999', 'dept-unassigned')`,
 		);
 		await testDb.db.$client.query(
 			`insert into telegram_accounts

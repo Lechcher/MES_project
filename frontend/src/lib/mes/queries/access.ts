@@ -86,6 +86,25 @@ export function canReviewBugReports(role: RoleCode | null): boolean {
   return role === "SUPER_ADMIN" || role === "TECH_LEAD";
 }
 
+/** Whether a permission set opens the bug-report review surface. */
+export function canReviewBugReportsWithCodes(
+  codes: readonly string[],
+): boolean {
+  return codes.includes("bug-reports.review.read");
+}
+
+/**
+ * The reviewer check for a viewer: the effective permission set decides when
+ * the session carries one, and the documented role defaults stand otherwise.
+ */
+export function canReviewerSeeReviewHistory(
+  codes: readonly string[] | undefined,
+  role: RoleCode | null,
+): boolean {
+  if (codes && codes.length > 0) return canReviewBugReportsWithCodes(codes);
+  return canReviewBugReports(role);
+}
+
 /**
  * Schedule writes (create, edit, move, duplicate, delete, import). Company-wide
  * planners write anywhere; a `DEPT_HEAD` only within their own department.
@@ -247,6 +266,62 @@ export function violationRankOf(roleCodes: readonly RoleCode[]): number {
     (best, code) => Math.max(best, VIOLATION_ROLE_RANK[code] ?? 0),
     0,
   );
+}
+
+/* ─────────────────────── Permission-set gates ────────────────────── */
+
+/**
+ * Gates decided by the viewer's effective permission set instead of role
+ * names. The seeded defaults above stay the fallback for a viewer built
+ * without the set (tests, offline shells), so a matrix change or a per-user
+ * override moves what the shell offers without a deployment.
+ */
+
+/** The permission code each Settings menu opens; `null` opens for everyone. */
+export const SETTINGS_MENU_PERMISSIONS: Record<SettingsMenu, string | null> = {
+  users: "settings.users.manage",
+  org: "settings.org.manage",
+  rbac: "settings.rbac.manage",
+  telegram: "settings.webhook.manage",
+  audit: "auditlog.view",
+  account: null,
+};
+
+/** Settings menus the effective set opens, in display order. */
+export function settingsMenusForPermissions(
+  codes: readonly string[],
+): SettingsMenu[] {
+  const menus: SettingsMenu[] = [];
+  for (const menu of ["users", "org", "rbac", "telegram", "audit"] as const) {
+    const permission = SETTINGS_MENU_PERMISSIONS[menu];
+    if (permission === null || codes.includes(permission)) menus.push(menu);
+  }
+  menus.push("account");
+  return menus;
+}
+
+/** The permission code an app's module read opens; `null` opens for everyone. */
+export const APP_VIEW_PERMISSIONS: Record<string, string | null> = {
+  jobs: "jobs.ticket.view",
+  planning: "planning.calendar.view",
+  performance: "performance.kpi.view_personal",
+  // Settings opens for every signed-in viewer: the Account tab is their own.
+  settings: null,
+  // The telegram module is viewer-personal: everyone links their own accounts.
+  telegram: null,
+  "audit-log": "auditlog.view",
+  shoptify: "shoptify.order.view",
+  // Every signed-in role files reports and reads back its own.
+  "bug-reports": "bug-reports.report.create",
+};
+
+/** Whether the effective set opens an app's module. */
+export function appAllowedByPermissions(
+  moduleCode: string,
+  codes: readonly string[],
+): boolean {
+  const permission = APP_VIEW_PERMISSIONS[moduleCode];
+  return permission === null || codes.includes(permission);
 }
 
 /* ──────────────────────────── Settings ──────────────────────────── */

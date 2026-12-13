@@ -6,7 +6,7 @@
 
 import { lt } from "drizzle-orm";
 import type { DatabaseHandle } from "./index";
-import { session } from "./schema";
+import { exportArtifacts, session } from "./schema";
 
 /**
  * Delete expired authentication sessions so the session table does not grow
@@ -15,4 +15,17 @@ import { session } from "./schema";
  */
 export async function pruneExpiredSessions(db: DatabaseHandle): Promise<void> {
 	await db.delete(session).where(lt(session.expiresAt, new Date()));
+}
+
+/**
+ * Delete export artifacts older than the configured TTL so generated reports
+ * do not accumulate forever on disk. Default TTL is 7 days. Safe to run on
+ * every startup; artifacts still within the TTL are retained.
+ */
+export async function pruneExpiredExports(
+	db: DatabaseHandle,
+	ttlDays: number = 7,
+): Promise<void> {
+	const cutoff = new Date(Date.now() - ttlDays * 24 * 60 * 60 * 1000);
+	await db.delete(exportArtifacts).where(lt(exportArtifacts.createdAt, cutoff));
 }

@@ -106,10 +106,26 @@ export interface PermissionRef {
 
 export interface RoleDetail {
   id: ID;
-  code: RoleCode;
+  /** The five system codes, or a custom role's code. */
+  code: string;
   name: string;
   description: string | null;
+  /** True for the five seeded system roles: fixed identity, never deletable. */
+  isSystem: boolean;
+  /** A custom role's own data scope; null for system roles. */
+  dataScope: string | null;
+  memberCount: number;
   permissions: PermissionRef[];
+}
+
+/** One user's permissions: role grants, per-user overrides, effective set. */
+export interface UserPermissionsView {
+  userId: ID;
+  roleCodes: string[];
+  roleGrants: string[];
+  grants: string[];
+  denies: string[];
+  effective: string[];
 }
 
 export interface DepartmentDetail {

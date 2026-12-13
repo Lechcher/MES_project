@@ -35,6 +35,7 @@ import {
 	setOrderExpenses,
 } from "../../domain/shoptify/finance";
 import {
+	type OrderView,
 	bulkFulfill,
 	getOrder,
 	listOrders,
@@ -46,9 +47,18 @@ import {
 	toVariant,
 } from "../../domain/shoptify/shapes";
 import {
+	checkStoreHealth,
+	refreshStoreProfile,
+	repairStoreWebhooks,
+} from "../../domain/shoptify/store-admin";
+import {
 	beginOAuth,
 	connectManualToken,
 } from "../../domain/shoptify/store-connect";
+import {
+	deleteStore,
+	restoreStore,
+} from "../../domain/shoptify/store-lifecycle";
 import { authorize } from "../access";
 import type { ViewerContext } from "../context";
 import { clampPageArgs } from "../page-size";
@@ -69,6 +79,12 @@ export const shoptifyQuery: Record<string, Resolver> = {
 			.from(shoptifyStores)
 			.orderBy(shoptifyStores.name);
 		return rows.map(toStore);
+	},
+
+	shoptifyStoreHealth: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyStoreHealth");
+		return checkStoreHealth(ctx, String(args.storeId));
 	},
 
 	shoptifyOrders: async (_parent, args, contextValue) => {
@@ -200,6 +216,26 @@ export const shoptifyMutation: Record<string, Resolver> = {
 		return toStore(store);
 	},
 
+	shoptifyRefreshStore: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyRefreshStore");
+		const store = await refreshStoreProfile(ctx, String(args.storeId));
+		return toStore(store);
+	},
+
+	shoptifyRepairStoreWebhooks: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyRepairStoreWebhooks");
+		const result = await repairStoreWebhooks(ctx, String(args.storeId));
+		return {
+			...result,
+			failed: result.failed.map((failure) => ({
+				topic: failure.topic,
+				message: failure.error,
+			})),
+		};
+	},
+
 	shoptifyDeactivateStore: async (_parent, args, contextValue) => {
 		const ctx: ViewerContext = contextValue.ctx;
 		authorize(ctx, "shoptifyDeactivateStore");
@@ -226,6 +262,22 @@ export const shoptifyMutation: Record<string, Resolver> = {
 			.from(shoptifyStores)
 			.where(eq(shoptifyStores.id, store.id));
 		return updated ? toStore(updated) : null;
+	},
+
+	shoptifyRestoreStore: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyRestoreStore");
+		const row = await restoreStore(ctx, String(args.storeId));
+		return toStore(row);
+	},
+
+	shoptifyDeleteStore: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyDeleteStore");
+		return deleteStore(ctx, {
+			storeId: String(args.input.storeId),
+			confirmShopDomain: String(args.input.confirmShopDomain),
+		});
 	},
 
 	shoptifyUpdateOrderFlags: async (_parent, args, contextValue) => {
@@ -409,10 +461,19 @@ export const shoptifyMutation: Record<string, Resolver> = {
 
 function normalizeOrderFilter(filter: any) {
 	if (!filter) return {};
+	const view =
+		typeof filter.view === "string" ? filter.view.toUpperCase() : undefined;
 	return {
 		storeId: filter.storeId ? String(filter.storeId) : undefined,
+		view:
+			view && ["ALL", "OPEN", "UNFULFILLED", "UNPAID", "ARCHIVED"].includes(view)
+				? (view as OrderView)
+				: undefined,
 		financialStatus: filter.financialStatus ?? undefined,
 		fulfillmentStatus: filter.fulfillmentStatus ?? undefined,
+		orderStatus: filter.orderStatus ?? undefined,
+		paymentStatus: filter.paymentStatus ?? undefined,
+		returnStatus: filter.returnStatus ?? undefined,
 		hasException:
 			filter.hasException === undefined
 				? undefined

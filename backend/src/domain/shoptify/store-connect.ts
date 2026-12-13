@@ -15,19 +15,28 @@
  * instances and the state survives a restart.
  */
 
-import { createHmac, randomBytes } from "node:crypto";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { eq } from "drizzle-orm";
 import type { AppConfig } from "../../config";
 import type { DatabaseHandle } from "../../db";
 import { appSettings, shoptifyStores } from "../../db/schema";
+import { DomainError } from "../../graphql/errors";
 import {
 	createStoreClient,
 	decodeTokenEncryptionKey,
 	encryptToken,
+	requireShopifyOAuthSettings,
 	requireShopifySettings,
+	resolveShopifyWebhookSettings,
+	webhookUrlFromOAuthCallback,
 } from "./core";
+import {
+	profileColumns,
+	readShopProfile,
+	syncStoreWebhooks,
+	webhookHealthJson,
+} from "./store-admin";
 import type { ShoptifyWebhookTopic } from "./types";
-import { SHOPTIFY_WEBHOOK_TOPICS } from "./types";
 
 export interface StoreConnectDependencies {
 	db: DatabaseHandle;
@@ -47,18 +56,23 @@ function stateSettingKey(nonce: string): string {
 	return `oauth_state:${nonce}`;
 }
 
-/** Absolute URL of this deployment's API base (no trailing slash). */
-function apiBaseUrl(
-	config: AppConfig,
-	shopify: { oauthCallbackUrl: string },
-): string {
-	if (shopify.oauthCallbackUrl !== "") {
-		return shopify.oauthCallbackUrl.replace(
-			/\/api\/v1\/shoptify\/oauth\/callback\/?$/,
-			"",
+function oauthFailure(code: string, message: string): DomainError {
+	return new DomainError("VALIDATION_FAILED", message, { oauthCode: code });
+}
+
+/** A valid Shopify-hosted shop domain: `<name>.myshopify.com`. */
+const SHOPIFY_DOMAIN_RE = /^[a-zA-Z0-9][a-zA-Z0-9-]*\.myshopify\.com$/;
+
+/** Validate that `shopDomain` is a Shopify-hosted domain, not an IP or literal. */
+export function validateShopDomain(shopDomain: string): string {
+	const trimmed = shopDomain.trim().toLowerCase();
+	if (!SHOPIFY_DOMAIN_RE.test(trimmed)) {
+		throw new DomainError(
+			"VALIDATION_FAILED",
+			"Shop domain must be a valid Shopify-hosted domain (e.g. my-store.myshopify.com).",
 		);
 	}
-	return config.authUrl.replace(/\/+$/, "");
+	return trimmed;
 }
 
 /**
@@ -69,18 +83,19 @@ export async function beginOAuth(
 	deps: StoreConnectDependencies,
 	shop: string,
 ): Promise<OAuthBegin> {
-	const shopify = requireShopifySettings(deps.config);
+	const shopify = requireShopifyOAuthSettings(deps.config);
+	const shopDomain = validateShopDomain(shop);
 	const nonce = randomBytes(16).toString("hex");
 	await deps.db.insert(appSettings).values({
 		id: crypto.randomUUID(),
 		moduleCode: "shoptify",
 		key: stateSettingKey(nonce),
-		value: shop,
+		value: shopDomain,
 		isSecret: false,
 		description: `OAuth state nonce issued at ${new Date().toISOString()}`,
 	});
 
-	const callbackUrl = `${apiBaseUrl(deps.config, shopify)}/api/v1/shoptify/oauth/callback`;
+	const callbackUrl = shopify.oauthCallbackUrl;
 	const query = new URLSearchParams({
 		client_id: shopify.apiKey,
 		scope: shopify.scopes,
@@ -88,7 +103,7 @@ export async function beginOAuth(
 		state: nonce,
 	});
 	return {
-		redirectUrl: `https://${shop}/admin/oauth/authorize?${query.toString()}`,
+		redirectUrl: `https://${shopDomain}/admin/oauth/authorize?${query.toString()}`,
 		nonce,
 	};
 }
@@ -99,54 +114,87 @@ export async function beginOAuth(
  */
 export async function completeOAuth(
 	deps: StoreConnectDependencies,
-	query: { shop: string; state: string; code: string; hmac?: string },
+	query: { shop: string; state: string; code: string; hmac?: string } & Record<
+		string,
+		string | undefined
+	>,
 ): Promise<{ storeId: string; shopDomain: string }> {
-	const shopify = requireShopifySettings(deps.config);
+	const shopify = requireShopifyOAuthSettings(deps.config);
 
-	// The nonce must exist, unexpired, and issued for this very shop.
+	// The shop domain must be a valid Shopify-hosted domain before any
+	// server-side request is made — blocks SSRF through the OAuth callback.
+	const shopDomain = validateShopDomain(query.shop);
+
+	// The nonce must exist, unexpired (10-minute TTL), and issued for this very shop.
 	const [stateRow] = await deps.db
 		.select()
 		.from(appSettings)
 		.where(eq(appSettings.key, stateSettingKey(query.state)))
 		.limit(1);
-	if (!stateRow || stateRow.value !== query.shop) {
-		throw new Error("OAuth state mismatch: restart the connection attempt.");
+	if (!stateRow || stateRow.value !== shopDomain) {
+		throw oauthFailure(
+			"OAUTH_STATE_MISMATCH",
+			"OAuth state mismatch: restart the connection attempt.",
+		);
 	}
+	const stateAge = Date.now() - stateRow.createdAt.getTime();
+	if (stateAge > 10 * 60 * 1000) {
+		await deps.db
+			.delete(appSettings)
+			.where(eq(appSettings.key, stateSettingKey(query.state)));
+		throw oauthFailure(
+			"OAUTH_STATE_EXPIRED",
+			"OAuth state expired: restart the connection attempt.",
+		);
+	}
+
+	// Verify every callback parameter, including timestamp/host, before the
+	// nonce is consumed. A bad signature therefore cannot invalidate a retry.
+	if (!query.hmac) {
+		throw oauthFailure(
+			"OAUTH_HMAC_INVALID",
+			"OAuth callback HMAC is missing: restart the connection attempt.",
+		);
+	}
+	const computed = createHmac("sha256", shopify.apiSecretKey)
+		.update(oauthCallbackMessage(query))
+		.digest("hex");
+	const expected = Uint8Array.from(Buffer.from(computed, "utf8"));
+	const received = Uint8Array.from(Buffer.from(query.hmac, "utf8"));
+	if (
+		expected.length !== received.length ||
+		!timingSafeEqual(expected, received)
+	) {
+		throw oauthFailure(
+			"OAUTH_HMAC_INVALID",
+			"OAuth callback HMAC mismatch: restart the connection attempt.",
+		);
+	}
+
 	await deps.db
 		.delete(appSettings)
 		.where(eq(appSettings.key, stateSettingKey(query.state)));
 
-	// Shopify's callback query HMAC proves the parameters were not tampered
-	// with in transit; computed over all query params except `hmac` itself.
-	if (query.hmac) {
-		const computed = createHmac("sha256", shopify.apiSecretKey)
-			.update(oauthCallbackMessage({ ...query, hmac: undefined }))
-			.digest("hex");
-		if (computed !== query.hmac) {
-			throw new Error("OAuth callback HMAC mismatch.");
-		}
-	}
-
-	const token = await exchangeCodeForToken(deps, query.shop, query.code);
-	return persistStoreFromToken(
-		deps,
-		query.shop,
-		token.access_token,
-		token.scope,
-	);
+	const token = await exchangeCodeForToken(deps, shopDomain, query.code);
+	return persistStoreFromToken(deps, shopDomain, token.access_token);
 }
 
 /** The canonical message Shopify's callback HMAC is computed over. */
 function oauthCallbackMessage(
 	params: Record<string, string | undefined>,
 ): string {
-	return Object.entries(params)
+	const canonical = new URLSearchParams();
+	const entries = Object.entries(params)
 		.filter(
-			([key, value]) => key !== "hmac" && value !== undefined && value !== "",
+			(entry): entry is [string, string] =>
+				entry[0] !== "hmac" &&
+				entry[0] !== "signature" &&
+				entry[1] !== undefined &&
+				entry[1] !== "",
 		)
-		.map(([key, value]) => `${key}=${value}`)
-		.sort()
-		.join("");
+		.sort(([left], [right]) => left.localeCompare(right));
+	for (const [key, value] of entries) canonical.append(key, value);
+	return canonical.toString();
 }
 
 interface TokenResponse {
@@ -159,7 +207,7 @@ async function exchangeCodeForToken(
 	shop: string,
 	code: string,
 ): Promise<TokenResponse> {
-	const shopify = requireShopifySettings(deps.config);
+	const shopify = requireShopifyOAuthSettings(deps.config);
 	const fetchImpl = deps.fetchImpl ?? fetch;
 	const response = await fetchImpl(`https://${shop}/admin/oauth/access_token`, {
 		method: "POST",
@@ -171,8 +219,9 @@ async function exchangeCodeForToken(
 		}),
 	});
 	if (!response.ok) {
-		throw new Error(
-			`Shopify token exchange failed with status ${response.status}.`,
+		throw oauthFailure(
+			"OAUTH_TOKEN_EXCHANGE_FAILED",
+			`Shopify token exchange failed with status ${response.status}; verify the app credentials and restart the connection attempt.`,
 		);
 	}
 	return (await response.json()) as TokenResponse;
@@ -186,30 +235,37 @@ export async function connectManualToken(
 	deps: StoreConnectDependencies,
 	input: { shopDomain: string; accessToken: string },
 ): Promise<{ storeId: string; shopDomain: string }> {
-	// The credentials check happens in `persistStoreFromToken`; the probe only
-	// needs the shop domain and the token being registered.
+	// The shop domain must be a valid Shopify-hosted domain — this blocks
+	// SSRF through private IPs, literals, and non-Shopify hosts before any
+	// server-side request is made.
+	const shopDomain = validateShopDomain(input.shopDomain);
+	requireShopifySettings(deps.config);
+	if (input.accessToken.trim() === "") {
+		throw new DomainError(
+			"VALIDATION_FAILED",
+			"A Shopify Admin API offline access token is required.",
+		);
+	}
+
+	// The token is proved before anything is stored: an unusable credential must
+	// never leave a store row behind. `readShopProfile` is the same read the
+	// console uses to refresh a store, so connect and refresh cannot disagree
+	// about what the shop is called or which currency it trades in.
 	const probe = createStoreClient({
-		shopDomain: input.shopDomain,
+		shopDomain,
 		accessToken: input.accessToken,
 		apiVersion: "2026-10",
 		fetchImpl: deps.fetchImpl,
 	});
-	const result = (await probe.request(
-		`query ProbeShop { shop { name currency } }`,
-	)) as {
-		data?: { shop?: { name?: string; currency?: string } };
-		errors?: unknown;
-	};
-	if (result.errors || !result.data?.shop) {
-		throw new Error("The offline token was rejected by the Shopify Admin API.");
+	try {
+		await readShopProfile(probe);
+	} catch {
+		throw new DomainError(
+			"VALIDATION_FAILED",
+			"The offline token was rejected by the Shopify Admin API. Verify the token and its Admin API scopes.",
+		);
 	}
-	return persistStoreFromToken(
-		deps,
-		input.shopDomain,
-		input.accessToken,
-		undefined,
-		result.data.shop,
-	);
+	return persistStoreFromToken(deps, shopDomain, input.accessToken);
 }
 
 /**
@@ -236,7 +292,8 @@ export async function deactivateStoreByDomain(
 }
 
 /**
- * Persist the store (encrypting its token) and register its webhooks.
+ * Persist the store (encrypting its token), read its shop profile, and make
+ * its webhook subscriptions match this module.
  *
  * Webhooks registered through the Admin API are signed with the app's API
  * secret, so that is what the store row records as its webhook secret —
@@ -246,11 +303,22 @@ export async function persistStoreFromToken(
 	deps: StoreConnectDependencies,
 	shopDomain: string,
 	accessToken: string,
-	scope: string | undefined,
-	shopInfo?: { name?: string; currency?: string },
 ): Promise<{ storeId: string; shopDomain: string }> {
 	const shopify = requireShopifySettings(deps.config);
+	const webhook = resolveShopifyWebhookSettings(deps.config);
 	const key = decodeTokenEncryptionKey(shopify.tokenEncryptionKey);
+
+	const client = createStoreClient({
+		shopDomain,
+		accessToken,
+		apiVersion: "2026-10",
+		fetchImpl: deps.fetchImpl,
+	});
+
+	// The profile is read before the upsert so a store is never stored with a
+	// placeholder name or a default currency: the row records what Shopify says.
+	const profile = await readShopProfile(client);
+	const columns = profileColumns(profile);
 
 	// Read-after-write so reconnecting an existing store returns its real id
 	// (an `onConflictDoUpdate` keeps the original row's id).
@@ -264,23 +332,19 @@ export async function persistStoreFromToken(
 		.insert(shoptifyStores)
 		.values({
 			id: existing?.id ?? crypto.randomUUID(),
-			name: shopInfo?.name ?? shopDomain,
 			shopDomain,
 			accessToken: encryptToken(accessToken, key),
-			webhookSecret: encryptToken(shopify.apiSecretKey, key),
-			scopes: scope ?? null,
-			currency: shopInfo?.currency ?? "USD",
+			webhookSecret: webhook ? encryptToken(webhook.apiSecretKey, key) : null,
 			isActive: true,
+			...columns,
 		})
 		.onConflictDoUpdate({
 			target: shoptifyStores.shopDomain,
 			set: {
-				name: shopInfo?.name ?? undefined,
 				accessToken: encryptToken(accessToken, key),
-				webhookSecret: encryptToken(shopify.apiSecretKey, key),
-				scopes: scope ?? null,
+				webhookSecret: webhook ? encryptToken(webhook.apiSecretKey, key) : null,
 				isActive: true,
-				updatedAt: new Date(),
+				...columns,
 			},
 		});
 
@@ -291,17 +355,20 @@ export async function persistStoreFromToken(
 		.limit(1);
 	const storeId = storeRow?.id ?? "";
 
-	const client = createStoreClient({
-		shopDomain,
-		accessToken,
-		apiVersion: "2026-10",
-		fetchImpl: deps.fetchImpl,
-	});
-	await registerStoreWebhooks({
-		client,
-		callbackUrl: `${apiBaseUrl(deps.config, shopify)}/api/v1/shoptify/webhooks`,
-		topics: SHOPTIFY_WEBHOOK_TOPICS as readonly ShoptifyWebhookTopic[],
-	});
+	if (webhook) {
+		// Idempotent: reconnect adds only the topics Shopify is missing and
+		// removes subscriptions left on a previous callback host, so a rotated
+		// tunnel does not leave two generations behind.
+		const callbackUrl = webhookUrlFromOAuthCallback(webhook.callbackUrl);
+		const result = await syncStoreWebhooks(client, callbackUrl);
+		await deps.db
+			.update(shoptifyStores)
+			.set({
+				webhookHealth: webhookHealthJson(result.inspection),
+				updatedAt: new Date(),
+			})
+			.where(eq(shoptifyStores.id, storeId));
+	}
 
 	return { storeId, shopDomain };
 }

@@ -1,11 +1,14 @@
 import { describe, expect, test } from "bun:test";
-import { ConfigurationError } from "../../config";
+import { ConfigurationError, loadConfig } from "../../config";
 import {
 	decodeTokenEncryptionKey,
 	decryptToken,
 	encryptToken,
 	requireShopifySettings,
+	resolveOAuthCallbackUrl,
 	throttleAwareRequest,
+	validateOAuthCallbackUrl,
+	webhookUrlFromOAuthCallback,
 } from "./core";
 import type { CostedResponse } from "./types";
 
@@ -51,6 +54,62 @@ describe("shopify token encryption", () => {
 				"SHOPIFY_TOKEN_ENCRYPTION_KEY",
 			);
 		}
+	});
+});
+
+describe("OAuth callback and webhook URLs", () => {
+	const callback =
+		"https://dev-tunnel.example.com/api/v1/shoptify/oauth/callback";
+
+	test("accepts a public HTTPS callback and derives the webhook endpoint", () => {
+		expect(validateOAuthCallbackUrl(callback)).toBe(callback);
+		expect(webhookUrlFromOAuthCallback(callback)).toBe(
+			"https://dev-tunnel.example.com/api/v1/shoptify/webhooks",
+		);
+	});
+
+	test("rejects malformed, credentialed, local, non-HTTPS, and wrong-path callbacks", () => {
+		for (const raw of [
+			"not-a-url",
+			"http://dev-tunnel.example.com/api/v1/shoptify/oauth/callback",
+			"https://user:secret@dev-tunnel.example.com/api/v1/shoptify/oauth/callback",
+			"https://localhost:3001/api/v1/shoptify/oauth/callback",
+			"https://127.0.0.1/api/v1/shoptify/oauth/callback",
+			"https://192.168.1.20/api/v1/shoptify/oauth/callback",
+			"https://dev-tunnel.example.com/api/v1/shoptify/oauth/callback?shop=x",
+			"https://dev-tunnel.example.com/api/v1/shoptify/oauth/callback#x",
+			"https://dev-tunnel.example.com/api/v1/shoptify/oauth/other",
+		]) {
+			expect(() => validateOAuthCallbackUrl(raw)).toThrow(ConfigurationError);
+		}
+	});
+
+	test("permits local HTTP only for deterministic tests", () => {
+		const local = "http://localhost:3001/api/v1/shoptify/oauth/callback";
+		expect(validateOAuthCallbackUrl(local, { allowInsecureLocal: true })).toBe(
+			local,
+		);
+	});
+
+	test("does not derive a development callback from the auth URL", () => {
+		const config = loadConfig({
+			NODE_ENV: "development",
+			BETTER_AUTH_SECRET: "development-secret",
+			BETTER_AUTH_URL: "http://localhost:3001",
+			SHOPIFY_TOKEN_ENCRYPTION_KEY: KEY_HEX,
+		});
+		expect(resolveOAuthCallbackUrl(config)).toBeNull();
+	});
+
+	test("uses the exact configured development callback", () => {
+		const config = loadConfig({
+			NODE_ENV: "development",
+			BETTER_AUTH_SECRET: "development-secret",
+			BETTER_AUTH_URL: "http://localhost:3001",
+			SHOPIFY_TOKEN_ENCRYPTION_KEY: KEY_HEX,
+			SHOPIFY_OAUTH_CALLBACK_URL: callback,
+		});
+		expect(resolveOAuthCallbackUrl(config)).toBe(callback);
 	});
 });
 

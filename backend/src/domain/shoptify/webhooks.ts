@@ -21,29 +21,20 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { eq } from "drizzle-orm";
 import type { DatabaseHandle } from "../../db";
 import { shoptifyStores } from "../../db/schema";
-import type { ShoptifyWebhookTopic } from "./types";
+import { invalidateAdminCacheForTopic } from "./admin";
+import { SHOPTIFY_WEBHOOK_TOPICS, type ShoptifyWebhookTopic } from "./types";
 
 /** The events this module publishes, with their payload shape. */
-export interface ShoptifyEventMap {
-	"webhook.orders/create": { shopDomain: string; payload: WebhookPayload };
-	"webhook.orders/updated": { shopDomain: string; payload: WebhookPayload };
-	"webhook.orders/edited": { shopDomain: string; payload: WebhookPayload };
-	"webhook.refunds/create": { shopDomain: string; payload: WebhookPayload };
-	"webhook.fulfillments/create": {
-		shopDomain: string;
-		payload: WebhookPayload;
-	};
-	"webhook.fulfillments/update": {
-		shopDomain: string;
-		payload: WebhookPayload;
-	};
-	"webhook.products/update": { shopDomain: string; payload: WebhookPayload };
-	"webhook.inventory_levels/update": {
-		shopDomain: string;
-		payload: WebhookPayload;
-	};
-	"webhook.app/uninstalled": { shopDomain: string; payload: WebhookPayload };
-}
+type WebhookEvent = { shopDomain: string; payload: WebhookPayload };
+
+/**
+ * One event per subscribed topic. Deriving the map from the topic list keeps
+ * the bus and the webhook registration from drifting: a new topic is
+ * publishable and subscribable in the same edit.
+ */
+export type ShoptifyEventMap = {
+	[K in `webhook.${ShoptifyWebhookTopic}`]: WebhookEvent;
+};
 
 export type ShoptifyEventName = keyof ShoptifyEventMap;
 
@@ -142,12 +133,17 @@ export interface WebhookIntake {
 		shopDomain: string,
 		payload: WebhookPayload,
 	): Promise<void>;
+	/** Has this webhook ID already been processed? (dedup probe). */
+	seenWebhookId?: (webhookId: string) => Promise<{ id: string } | null>;
+	/** Record this webhook ID as processed (dedup commit). */
+	recordWebhookId?: (webhookId: string) => Promise<void>;
 }
 
 export type WebhookOutcome =
 	| { status: 200; reason: "acknowledged" }
 	| { status: 400; reason: "malformed" }
 	| { status: 401; reason: "invalid-signature" }
+	| { status: 401; reason: "stale-timestamp" }
 	| { status: 404; reason: "unknown-store" }
 	| { status: 204; reason: "uninteresting-topic" };
 
@@ -167,13 +163,38 @@ export async function intakeWebhook(
 		topic: string;
 		shopDomain: string | null;
 		hmacHeader: string | null;
+		webhookId?: string | null;
+		timestamp?: string | null;
 	},
 ): Promise<WebhookOutcome> {
 	if (!request.shopDomain || !request.topic) {
 		return { status: 400, reason: "malformed" };
 	}
+
+	// No HMAC header at all: uniform 401, never disclose whether the store
+	// exists. The store lookup happens *after* HMAC verification so an
+	// unauthenticated caller cannot probe connected shops.
+	if (!request.hmacHeader) {
+		return { status: 401, reason: "invalid-signature" };
+	}
+
+	// Replay protection: reject duplicate webhook IDs and stale timestamps.
+	const now = Date.now();
+	if (request.webhookId) {
+		const seen = (await intake.seenWebhookId?.(request.webhookId)) ?? null;
+		if (seen) {
+			return { status: 200, reason: "acknowledged" };
+		}
+	}
+	if (request.timestamp) {
+		const ts = Number(request.timestamp);
+		if (Number.isNaN(ts) || Math.abs(now - ts) > 5 * 60 * 1000) {
+			return { status: 401, reason: "stale-timestamp" };
+		}
+	}
+
 	const store = await intake.resolveStore(request.shopDomain);
-	if (!store) return { status: 404, reason: "unknown-store" };
+	if (!store) return { status: 401, reason: "invalid-signature" };
 	if (!store.webhookSecret) return { status: 401, reason: "invalid-signature" };
 
 	if (
@@ -185,6 +206,15 @@ export async function intakeWebhook(
 	) {
 		return { status: 401, reason: "invalid-signature" };
 	}
+
+	// Record the webhook ID so a duplicate delivery is acknowledged without
+	// re-processing (dedup is best-effort: the intake callback records it).
+	if (request.webhookId) {
+		await intake.recordWebhookId?.(request.webhookId);
+	}
+
+	// A verified event makes live Admin reads for its resource area stale.
+	invalidateAdminCacheForTopic(request.shopDomain, request.topic);
 
 	let payload: WebhookPayload;
 	try {
@@ -206,29 +236,31 @@ export async function intakeWebhook(
 	return { status: 200, reason: "acknowledged" };
 }
 
-/** Topics this module registers and processes; anything else is ignored. */
-const SUBSCRIBED_TOPICS: readonly ShoptifyWebhookTopic[] = [
-	"orders/create",
-	"orders/updated",
-	"orders/edited",
-	"refunds/create",
-	"fulfillments/create",
-	"fulfillments/update",
-	"products/update",
-	"inventory_levels/update",
-	"app/uninstalled",
-];
+/**
+ * Topics this module accepts and processes; anything else is ignored.
+ *
+ * `gift_cards/*` is accepted even though Shopify exposes no
+ * `WebhookSubscriptionTopic` for it in 2026-10 (so it is never subscribed):
+ * dropping the handler would also drop a delivery from an app that does send
+ * it. The connect flow filters those two topics before registering.
+ */
+const SUBSCRIBED_TOPICS: readonly ShoptifyWebhookTopic[] =
+	SHOPTIFY_WEBHOOK_TOPICS;
 
 /** Read the store the webhook is for from Shopify's headers. */
 export function webhookHeaders(headers: Headers): {
 	topic: string | null;
 	shopDomain: string | null;
 	hmacHeader: string | null;
+	webhookId: string | null;
+	timestamp: string | null;
 } {
 	return {
 		topic: headers.get("x-shopify-topic"),
 		shopDomain: headers.get("x-shopify-shop-domain"),
 		hmacHeader: headers.get("x-shopify-hmac-sha256"),
+		webhookId: headers.get("x-shopify-webhook-id"),
+		timestamp: headers.get("x-shopify-event-time"),
 	};
 }
 

@@ -2,14 +2,23 @@
  * Two-layer authorization.
  *
  * Layer 1 gates app access and Layer 2 gates the individual operation. Both are
- * driven by the same role model, and both are enforced on the server for every
- * protected query and mutation — never only in the client.
+ * enforced on the server for every protected query and mutation — never only in
+ * the client.
  *
- * Each operation declares the roles that may invoke it; each role resolves to an
- * effective data scope. Reads and writes are then restricted to that scope.
+ * Layer 2 is decided by the permission matrix: every operation names the
+ * permission code it requires, and a caller whose *effective permission set*
+ * (their roles' granted codes, plus per-user grants, minus per-user denies)
+ * lacks that code is denied with `FORBIDDEN`. The matrix is data — a change in
+ * Settings takes effect without a deployment — so the role lists below remain
+ * only as the documented default grants and the scope-map keys.
+ *
+ * Each operation still declares the roles that may invoke it and the data scope
+ * each of those roles resolves to: capabilities come from the matrix, reach
+ * stays role-derived.
  */
 
-import type { RoleCode } from "../db/enums";
+import { ROLE_CODES, type RoleCode } from "../db/enums";
+import { defaultPermissionsFor } from "../db/permission-matrix";
 import type { ViewerContext } from "./context";
 import { errors } from "./errors";
 
@@ -20,6 +29,13 @@ export const SCOPES = [
 	"PERSONAL",
 ] as const;
 export type DataScope = (typeof SCOPES)[number];
+
+const SCOPE_RANK: Record<DataScope, number> = {
+	PERSONAL: 0,
+	DEPARTMENT_ONLY: 1,
+	COMPANY_WIDE: 2,
+	ALL: 3,
+};
 
 const ALL_ROLES: readonly RoleCode[] = [
 	"SUPER_ADMIN",
@@ -58,13 +74,44 @@ const VIOLATION_APPROVING_ROLES: readonly RoleCode[] = [
 /**
  * Per-operation policy.
  *
- * `scope` maps each permitted role to its effective data scope. Roles absent
- * from the map are not permitted (Layer 1 + Layer 2 entry check).
+ * `roles`/`scope` keep the documented defaults: the roles a seeded matrix
+ * grants the operation to, and the data scope each of those roles resolves to.
+ * `permission` is the enforced capability — the one catalog code the operation
+ * requires — or `null` for the operations carved out below, which stay
+ * role-gated and session-scoped.
  */
 export interface OperationPolicy {
 	readonly roles: readonly RoleCode[];
 	readonly scope: Partial<Record<RoleCode, DataScope>>;
+	readonly permission: string | null;
 }
+
+/**
+ * Operations that carry no permission code by contract.
+ *
+ * The self-service operations act only on the caller's own account or own
+ * records, and the registries are shared reference data every authenticated
+ * role reads. None of them gate a capability, so they keep their role-list
+ * gate and carry no matrix code. (The public auth operations — login, the
+ * password and email-change flows, `viewer` — sit outside the policy table
+ * entirely: they are reachable without a session.)
+ */
+export const CARVE_OUT_OPERATIONS = new Set<string>([
+	// The caller's own records.
+	"telegramLinkCode",
+	"telegramAccounts",
+	"saveTelegramAccount",
+	"removeTelegramAccount",
+	"inboxItems",
+	"unreadInboxCount",
+	"markInboxItemRead",
+	"markAllInboxItemsRead",
+	"myBugReports",
+	// Shared reference reads.
+	"ticketStates",
+	"leaveCodes",
+	"user",
+]);
 
 /** Scope lookup shared by the app-level read operations. */
 const APP_SCOPE: Partial<Record<RoleCode, DataScope>> = {
@@ -89,196 +136,993 @@ const PERSONAL_SCOPE: Partial<Record<RoleCode, DataScope>> = {
 };
 
 export const OPERATIONS = {
-	// Registries — every authenticated role.
-	ticketStates: { roles: ALL_ROLES, scope: APP_SCOPE },
-	leaveCodes: { roles: ALL_ROLES, scope: APP_SCOPE },
+	// Registries — every authenticated role, shared reference data.
+	ticketStates: { roles: ALL_ROLES, scope: APP_SCOPE, permission: null },
+	leaveCodes: { roles: ALL_ROLES, scope: APP_SCOPE, permission: null },
 
 	// Jobs
-	projects: { roles: APPROVERS, scope: APP_SCOPE },
-	project: { roles: APPROVERS, scope: APP_SCOPE },
-	tasks: { roles: ALL_ROLES, scope: APP_SCOPE },
-	task: { roles: ALL_ROLES, scope: APP_SCOPE },
-	createTask: { roles: APPROVERS, scope: APP_SCOPE },
-	acceptTask: { roles: ALL_ROLES, scope: APP_SCOPE },
-	logTaskProgress: { roles: ALL_ROLES, scope: APP_SCOPE },
-	submitTaskReport: { roles: ALL_ROLES, scope: APP_SCOPE },
-	approveTask: { roles: APPROVERS, scope: APP_SCOPE },
-	returnTask: { roles: APPROVERS, scope: APP_SCOPE },
-	cancelTask: { roles: ALL_ROLES, scope: APP_SCOPE },
-	requestExtension: { roles: ALL_ROLES, scope: APP_SCOPE },
-	explainLateSubmission: { roles: ALL_ROLES, scope: APP_SCOPE },
-	reviewTaskRequest: { roles: APPROVERS, scope: APP_SCOPE },
-	submitTaskCompletionRequest: { roles: ALL_ROLES, scope: APP_SCOPE },
-	reviewTaskCompletionRequest: { roles: APPROVERS, scope: APP_SCOPE },
-	moveTaskBoardPosition: { roles: ALL_ROLES, scope: APP_SCOPE },
+	projects: {
+		roles: APPROVERS,
+		scope: APP_SCOPE,
+		permission: "jobs.project.view",
+	},
+	project: {
+		roles: APPROVERS,
+		scope: APP_SCOPE,
+		permission: "jobs.project.view",
+	},
+	tasks: {
+		roles: ALL_ROLES,
+		scope: APP_SCOPE,
+		permission: "jobs.ticket.view",
+	},
+	task: {
+		roles: ALL_ROLES,
+		scope: APP_SCOPE,
+		permission: "jobs.ticket.view",
+	},
+	createTask: {
+		roles: APPROVERS,
+		scope: APP_SCOPE,
+		permission: "jobs.ticket.create",
+	},
+	acceptTask: {
+		roles: ALL_ROLES,
+		scope: APP_SCOPE,
+		permission: "jobs.ticket.accept_report",
+	},
+	logTaskProgress: {
+		roles: ALL_ROLES,
+		scope: APP_SCOPE,
+		permission: "jobs.ticket.accept_report",
+	},
+	submitTaskReport: {
+		roles: ALL_ROLES,
+		scope: APP_SCOPE,
+		permission: "jobs.ticket.accept_report",
+	},
+	approveTask: {
+		roles: APPROVERS,
+		scope: APP_SCOPE,
+		permission: "jobs.ticket.approve_return",
+	},
+	returnTask: {
+		roles: APPROVERS,
+		scope: APP_SCOPE,
+		permission: "jobs.ticket.approve_return",
+	},
+	cancelTask: {
+		roles: ALL_ROLES,
+		scope: APP_SCOPE,
+		permission: "jobs.ticket.cancel",
+	},
+	requestExtension: {
+		roles: ALL_ROLES,
+		scope: APP_SCOPE,
+		permission: "jobs.ticket.request_extension",
+	},
+	explainLateSubmission: {
+		roles: ALL_ROLES,
+		scope: APP_SCOPE,
+		permission: "jobs.ticket.request_extension",
+	},
+	reviewTaskRequest: {
+		roles: APPROVERS,
+		scope: APP_SCOPE,
+		permission: "jobs.ticket.approve_return",
+	},
+	submitTaskCompletionRequest: {
+		roles: ALL_ROLES,
+		scope: APP_SCOPE,
+		permission: "jobs.ticket.accept_report",
+	},
+	reviewTaskCompletionRequest: {
+		roles: APPROVERS,
+		scope: APP_SCOPE,
+		permission: "jobs.ticket.approve_return",
+	},
+	moveTaskBoardPosition: {
+		roles: ALL_ROLES,
+		scope: APP_SCOPE,
+		permission: "jobs.ticket.reschedule",
+	},
 
 	// Planning
-	matrixCalendar: { roles: ALL_ROLES, scope: APP_SCOPE },
-	scheduledTasks: { roles: ALL_ROLES, scope: APP_SCOPE },
-	updateTask: { roles: APPROVERS, scope: APP_SCOPE },
-	deleteTask: { roles: APPROVERS, scope: APP_SCOPE },
-	duplicateTask: { roles: APPROVERS, scope: APP_SCOPE },
-	previewTaskImport: { roles: APPROVERS, scope: APP_SCOPE },
-	commitTaskImport: { roles: APPROVERS, scope: APP_SCOPE },
-	attendanceRecords: { roles: ALL_ROLES, scope: APP_SCOPE },
-	leaveRequests: { roles: ALL_ROLES, scope: APP_SCOPE },
-	leaveBalances: { roles: ALL_ROLES, scope: APP_SCOPE },
-	overtimeRecords: { roles: ALL_ROLES, scope: APP_SCOPE },
-	registerLeave: { roles: ALL_ROLES, scope: APP_SCOPE },
-	reviewLeave: { roles: APPROVERS, scope: APP_SCOPE },
-	assignPenaltyLeave: { roles: ACCOUNT_MANAGERS, scope: APP_SCOPE },
-	recordOvertime: { roles: APPROVERS, scope: APP_SCOPE },
-	reviewOvertime: { roles: APPROVERS, scope: APP_SCOPE },
+	matrixCalendar: {
+		roles: ALL_ROLES,
+		scope: APP_SCOPE,
+		permission: "planning.calendar.view",
+	},
+	scheduledTasks: {
+		roles: ALL_ROLES,
+		scope: APP_SCOPE,
+		permission: "planning.calendar.view",
+	},
+	updateTask: {
+		roles: APPROVERS,
+		scope: APP_SCOPE,
+		permission: "jobs.ticket.manage",
+	},
+	deleteTask: {
+		roles: APPROVERS,
+		scope: APP_SCOPE,
+		permission: "jobs.ticket.manage",
+	},
+	duplicateTask: {
+		roles: APPROVERS,
+		scope: APP_SCOPE,
+		permission: "jobs.ticket.manage",
+	},
+	previewTaskImport: {
+		roles: APPROVERS,
+		scope: APP_SCOPE,
+		permission: "jobs.ticket.manage",
+	},
+	commitTaskImport: {
+		roles: APPROVERS,
+		scope: APP_SCOPE,
+		permission: "jobs.ticket.manage",
+	},
+	attendanceRecords: {
+		roles: ALL_ROLES,
+		scope: APP_SCOPE,
+		permission: "planning.calendar.view",
+	},
+	leaveRequests: {
+		roles: ALL_ROLES,
+		scope: APP_SCOPE,
+		permission: "planning.calendar.view",
+	},
+	leaveBalances: {
+		roles: ALL_ROLES,
+		scope: APP_SCOPE,
+		permission: "planning.calendar.view",
+	},
+	overtimeRecords: {
+		roles: ALL_ROLES,
+		scope: APP_SCOPE,
+		permission: "planning.calendar.view",
+	},
+	registerLeave: {
+		roles: ALL_ROLES,
+		scope: APP_SCOPE,
+		permission: "planning.leave.register",
+	},
+	reviewLeave: {
+		roles: APPROVERS,
+		scope: APP_SCOPE,
+		permission: "planning.leave.approve",
+	},
+	assignPenaltyLeave: {
+		roles: ACCOUNT_MANAGERS,
+		scope: APP_SCOPE,
+		permission: "planning.leave.assign_penalty",
+	},
+	recordOvertime: {
+		roles: APPROVERS,
+		scope: APP_SCOPE,
+		permission: "planning.leave.approve",
+	},
+	reviewOvertime: {
+		roles: APPROVERS,
+		scope: APP_SCOPE,
+		permission: "planning.leave.approve",
+	},
 
 	// Performance
-	personalKpiDashboard: { roles: ALL_ROLES, scope: PERSONAL_SCOPE },
-	kpiScoreEvents: { roles: ALL_ROLES, scope: APP_SCOPE },
-	kpiPointRules: { roles: ALL_ROLES, scope: APP_SCOPE },
+	personalKpiDashboard: {
+		roles: ALL_ROLES,
+		scope: PERSONAL_SCOPE,
+		permission: "performance.kpi.view_personal",
+	},
+	kpiScoreEvents: {
+		roles: ALL_ROLES,
+		scope: APP_SCOPE,
+		permission: "performance.kpi.view_personal",
+	},
+	kpiPointRules: {
+		roles: ALL_ROLES,
+		scope: APP_SCOPE,
+		permission: "performance.kpi.view_personal",
+	},
 	// Violation tickets: the three manager roles file them; only HR and Super
 	// Admin may confirm or reject; a Department Head stays confined to their
 	// own department (APP_SCOPE), the company-wide roles to everything.
 	violationTickets: {
 		roles: VIOLATION_FILING_ROLES,
 		scope: APP_SCOPE,
+		permission: "performance.violation.create",
 	},
 	violationTicket: {
 		roles: VIOLATION_FILING_ROLES,
 		scope: APP_SCOPE,
+		permission: "performance.violation.create",
 	},
 	createViolationTicket: {
 		roles: VIOLATION_FILING_ROLES,
 		scope: APP_SCOPE,
+		permission: "performance.violation.create",
 	},
 	submitViolationTicket: {
 		roles: VIOLATION_FILING_ROLES,
 		scope: APP_SCOPE,
+		permission: "performance.violation.create",
 	},
 	confirmViolationTicket: {
 		roles: VIOLATION_APPROVING_ROLES,
 		scope: APP_SCOPE,
+		permission: "performance.violation.approve",
 	},
 	rejectViolationTicket: {
 		roles: VIOLATION_APPROVING_ROLES,
 		scope: APP_SCOPE,
+		permission: "performance.violation.approve",
 	},
 	printViolationTicket: {
 		roles: VIOLATION_FILING_ROLES,
 		scope: APP_SCOPE,
+		permission: "performance.print_export",
 	},
 	kpiAuditLevel1Company: {
 		roles: ["SUPER_ADMIN", "TECH_LEAD", "HR_MANAGER"],
 		scope: APP_SCOPE,
+		permission: "performance.audit.level1_2_view",
 	},
 	kpiAuditLevel2Department: {
 		roles: ["SUPER_ADMIN", "TECH_LEAD", "HR_MANAGER"],
 		scope: APP_SCOPE,
+		permission: "performance.audit.level1_2_view",
 	},
-	kpiAuditLevel3Employee: { roles: APPROVERS, scope: APP_SCOPE },
+	kpiAuditLevel3Employee: {
+		roles: APPROVERS,
+		scope: APP_SCOPE,
+		permission: "performance.audit.level3_view",
+	},
 
 	// Settings & IAM
 	users: {
 		roles: ["SUPER_ADMIN", "TECH_LEAD", "HR_MANAGER"],
 		scope: APP_SCOPE,
+		permission: "settings.users.manage",
 	},
-	user: { roles: ALL_ROLES, scope: APP_SCOPE },
-	departments: { roles: APPROVERS, scope: APP_SCOPE },
-	roles: { roles: TECHNICAL, scope: TECHNICAL_SCOPE },
-	permissions: { roles: TECHNICAL, scope: TECHNICAL_SCOPE },
-	createUser: { roles: ACCOUNT_MANAGERS, scope: APP_SCOPE },
-	updateUser: { roles: ACCOUNT_MANAGERS, scope: APP_SCOPE },
-	resetUserPassword: { roles: ACCOUNT_MANAGERS, scope: APP_SCOPE },
-	deactivateUser: { roles: ACCOUNT_MANAGERS, scope: APP_SCOPE },
-	createDepartment: { roles: TECHNICAL, scope: TECHNICAL_SCOPE },
-	updateDepartment: { roles: TECHNICAL, scope: TECHNICAL_SCOPE },
-	updateRolePermissions: { roles: TECHNICAL, scope: TECHNICAL_SCOPE },
-	systemAuditLogs: { roles: TECHNICAL, scope: TECHNICAL_SCOPE },
-	appSettings: { roles: TECHNICAL, scope: TECHNICAL_SCOPE },
-	updateAppSetting: { roles: TECHNICAL, scope: TECHNICAL_SCOPE },
-	telegramWebhookConfig: { roles: TECHNICAL, scope: TECHNICAL_SCOPE },
-	updateTelegramWebhookConfig: { roles: TECHNICAL, scope: TECHNICAL_SCOPE },
+	user: { roles: ALL_ROLES, scope: APP_SCOPE, permission: null },
+	departments: {
+		roles: APPROVERS,
+		scope: APP_SCOPE,
+		permission: "settings.department.view",
+	},
+	roles: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "settings.rbac.manage",
+	},
+	permissions: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "settings.rbac.manage",
+	},
+	createUser: {
+		roles: ACCOUNT_MANAGERS,
+		scope: APP_SCOPE,
+		permission: "settings.users.manage",
+	},
+	updateUser: {
+		roles: ACCOUNT_MANAGERS,
+		scope: APP_SCOPE,
+		permission: "settings.users.manage",
+	},
+	resetUserPassword: {
+		roles: ACCOUNT_MANAGERS,
+		scope: APP_SCOPE,
+		permission: "settings.users.manage",
+	},
+	deactivateUser: {
+		roles: ACCOUNT_MANAGERS,
+		scope: APP_SCOPE,
+		permission: "settings.users.manage",
+	},
+	createDepartment: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "settings.org.manage",
+	},
+	updateDepartment: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "settings.org.manage",
+	},
+	updateRolePermissions: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "settings.rbac.manage",
+	},
+	createRole: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "settings.rbac.manage",
+	},
+	updateRole: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "settings.rbac.manage",
+	},
+	deleteRole: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "settings.rbac.manage",
+	},
+	updateUserPermissions: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "settings.rbac.manage",
+	},
+	userPermissions: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "settings.rbac.manage",
+	},
+	systemAuditLogs: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "auditlog.view",
+	},
+	appSettings: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "settings.org.manage",
+	},
+	updateAppSetting: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "settings.org.manage",
+	},
+	telegramWebhookConfig: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "settings.webhook.manage",
+	},
+	updateTelegramWebhookConfig: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "settings.webhook.manage",
+	},
 	// The inbound bot mirrors the webhook's gate: technical roles only. The
 	// typed-graphql authorization tests enumerate every operation, so these
 	// entries keep the new surface covered by the same checks.
-	telegramBotSettings: { roles: TECHNICAL, scope: TECHNICAL_SCOPE },
-	telegramAiModels: { roles: TECHNICAL, scope: TECHNICAL_SCOPE },
-	saveTelegramBotSettings: { roles: TECHNICAL, scope: TECHNICAL_SCOPE },
-	refreshTelegramAiModels: { roles: TECHNICAL, scope: TECHNICAL_SCOPE },
+	telegramBotSettings: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "settings.telegram.manage",
+	},
+	telegramAiModels: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "settings.telegram.manage",
+	},
+	saveTelegramBotSettings: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "settings.telegram.manage",
+	},
+	refreshTelegramAiModels: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "settings.telegram.manage",
+	},
 	// The link-code generator is the *sign-in path* for the bot, so it is
 	// available to every authenticated role (a user links their own account),
 	// while link management itself stays technical.
-	telegramLinkCode: { roles: ALL_ROLES, scope: PERSONAL_SCOPE },
-	telegramLinks: { roles: TECHNICAL, scope: TECHNICAL_SCOPE },
+	telegramLinkCode: {
+		roles: ALL_ROLES,
+		scope: PERSONAL_SCOPE,
+		permission: null,
+	},
+	telegramLinks: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "settings.telegram.manage",
+	},
 	// The viewer's own Telegram accounts: every authenticated role, strictly
 	// personal scope — the session material belongs to the linking viewer.
-	telegramAccounts: { roles: ALL_ROLES, scope: PERSONAL_SCOPE },
-	saveTelegramAccount: { roles: ALL_ROLES, scope: PERSONAL_SCOPE },
-	removeTelegramAccount: { roles: ALL_ROLES, scope: PERSONAL_SCOPE },
-	revokeTelegramLink: { roles: TECHNICAL, scope: TECHNICAL_SCOPE },
+	telegramAccounts: {
+		roles: ALL_ROLES,
+		scope: PERSONAL_SCOPE,
+		permission: null,
+	},
+	saveTelegramAccount: {
+		roles: ALL_ROLES,
+		scope: PERSONAL_SCOPE,
+		permission: null,
+	},
+	removeTelegramAccount: {
+		roles: ALL_ROLES,
+		scope: PERSONAL_SCOPE,
+		permission: null,
+	},
+	revokeTelegramLink: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "settings.telegram.manage",
+	},
 	notifications: {
 		roles: ["SUPER_ADMIN", "TECH_LEAD", "HR_MANAGER"],
 		scope: APP_SCOPE,
+		permission: "settings.notifications.manage",
 	},
 
 	// In-app notification inbox — every authenticated role, strictly the
 	// caller's own items: an inbox holds no other viewer's data to scope, and
 	// every operation below filters by the session's own user id.
-	inboxItems: { roles: ALL_ROLES, scope: PERSONAL_SCOPE },
-	unreadInboxCount: { roles: ALL_ROLES, scope: PERSONAL_SCOPE },
-	markInboxItemRead: { roles: ALL_ROLES, scope: PERSONAL_SCOPE },
-	markAllInboxItemsRead: { roles: ALL_ROLES, scope: PERSONAL_SCOPE },
+	inboxItems: { roles: ALL_ROLES, scope: PERSONAL_SCOPE, permission: null },
+	unreadInboxCount: {
+		roles: ALL_ROLES,
+		scope: PERSONAL_SCOPE,
+		permission: null,
+	},
+	markInboxItemRead: {
+		roles: ALL_ROLES,
+		scope: PERSONAL_SCOPE,
+		permission: null,
+	},
+	markAllInboxItemsRead: {
+		roles: ALL_ROLES,
+		scope: PERSONAL_SCOPE,
+		permission: null,
+	},
 
 	// Bug reports — every authenticated role files a report of its own;
 	// review (reading every report, claiming, resolving) is reserved to the
 	// technical roles. The detail read mixes both: a reviewer reads any
 	// report, a reporter only their own, so the domain narrows the read and a
 	// report outside the caller's scope answers like one that does not exist.
-	fileBugReport: { roles: ALL_ROLES, scope: PERSONAL_SCOPE },
-	myBugReports: { roles: ALL_ROLES, scope: PERSONAL_SCOPE },
-	bugReports: { roles: TECHNICAL, scope: TECHNICAL_SCOPE },
-	bugReport: { roles: ALL_ROLES, scope: APP_SCOPE },
-	claimBugReport: { roles: TECHNICAL, scope: TECHNICAL_SCOPE },
-	resolveBugReport: { roles: TECHNICAL, scope: TECHNICAL_SCOPE },
+	fileBugReport: {
+		roles: ALL_ROLES,
+		scope: PERSONAL_SCOPE,
+		permission: "bug-reports.report.create",
+	},
+	myBugReports: { roles: ALL_ROLES, scope: PERSONAL_SCOPE, permission: null },
+	bugReports: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "bug-reports.review.read",
+	},
+	bugReport: {
+		roles: ALL_ROLES,
+		scope: APP_SCOPE,
+		permission: "bug-reports.report.create",
+	},
+	claimBugReport: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "bug-reports.review.claim",
+	},
+	resolveBugReport: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "bug-reports.review.resolve",
+	},
 
 	// Audit Log
-	auditLogs: { roles: TECHNICAL, scope: TECHNICAL_SCOPE },
-	moduleActivity: { roles: TECHNICAL, scope: TECHNICAL_SCOPE },
-	exportAuditLogs: { roles: TECHNICAL, scope: TECHNICAL_SCOPE },
+	auditLogs: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "auditlog.view",
+	},
+	moduleActivity: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "auditlog.module.view",
+	},
+	exportAuditLogs: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "auditlog.export",
+	},
 
 	// Shopify commerce — store operations touch credentials and money, so the
 	// seeded matrix grants the technical roles; the matrix is data, so this
 	// list widens through Settings without a code change.
-	shoptifyStores: { roles: TECHNICAL, scope: TECHNICAL_SCOPE },
-	shoptifyOrders: { roles: TECHNICAL, scope: TECHNICAL_SCOPE },
-	shoptifyOrder: { roles: TECHNICAL, scope: TECHNICAL_SCOPE },
-	shoptifyProducts: { roles: TECHNICAL, scope: TECHNICAL_SCOPE },
-	shoptifyCustomers: { roles: TECHNICAL, scope: TECHNICAL_SCOPE },
-	shoptifyPayouts: { roles: TECHNICAL, scope: TECHNICAL_SCOPE },
-	shoptifyAutomationRules: { roles: TECHNICAL, scope: TECHNICAL_SCOPE },
-	shoptifyBeginOAuth: { roles: TECHNICAL, scope: TECHNICAL_SCOPE },
-	shoptifyConnectStore: { roles: TECHNICAL, scope: TECHNICAL_SCOPE },
-	shoptifyDeactivateStore: { roles: TECHNICAL, scope: TECHNICAL_SCOPE },
-	shoptifyUpdateOrderFlags: { roles: TECHNICAL, scope: TECHNICAL_SCOPE },
-	shoptifyBulkFulfill: { roles: TECHNICAL, scope: TECHNICAL_SCOPE },
-	shoptifyUpdateVariant: { roles: TECHNICAL, scope: TECHNICAL_SCOPE },
-	shoptifySyncInventory: { roles: TECHNICAL, scope: TECHNICAL_SCOPE },
-	shoptifySetCustomerFlags: { roles: TECHNICAL, scope: TECHNICAL_SCOPE },
-	shoptifySetOrderExpenses: { roles: TECHNICAL, scope: TECHNICAL_SCOPE },
-	shoptifyRecordPayout: { roles: TECHNICAL, scope: TECHNICAL_SCOPE },
-	shoptifySaveRule: { roles: TECHNICAL, scope: TECHNICAL_SCOPE },
-	shoptifyDeleteRule: { roles: TECHNICAL, scope: TECHNICAL_SCOPE },
-	shoptifyExportOrders: { roles: TECHNICAL, scope: TECHNICAL_SCOPE },
-	shoptifyExportProducts: { roles: TECHNICAL, scope: TECHNICAL_SCOPE },
+	shoptifyStores: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.store.manage",
+	},
+	shoptifyStoreHealth: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.store.manage",
+	},
+	shoptifyRefreshStore: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.store.manage",
+	},
+	shoptifyRepairStoreWebhooks: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.store.manage",
+	},
+	shoptifyOrders: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.order.view",
+	},
+	shoptifyOrder: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.order.view",
+	},
+	shoptifyProducts: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.catalog.manage",
+	},
+	shoptifyCustomers: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.customer.manage",
+	},
+	shoptifyPayouts: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.finance.manage",
+	},
+	shoptifyAutomationRules: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.automation.manage",
+	},
+	shoptifyBeginOAuth: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.store.manage",
+	},
+	shoptifyConnectStore: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.store.manage",
+	},
+	shoptifyDeactivateStore: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.store.manage",
+	},
+	shoptifyRestoreStore: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.store.manage",
+	},
+	shoptifyDeleteStore: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.store.manage",
+	},
+	shoptifyUpdateOrderFlags: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.order.manage",
+	},
+	shoptifyBulkFulfill: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.fulfillment.create",
+	},
+	shoptifyUpdateVariant: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.catalog.manage",
+	},
+	shoptifySyncInventory: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.catalog.manage",
+	},
+	shoptifySetCustomerFlags: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.customer.manage",
+	},
+	shoptifySetOrderExpenses: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.finance.manage",
+	},
+	shoptifyRecordPayout: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.finance.manage",
+	},
+	shoptifySaveRule: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.automation.manage",
+	},
+	shoptifyDeleteRule: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.automation.manage",
+	},
+	shoptifyExportOrders: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.export",
+	},
+	shoptifyExportProducts: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.export",
+	},
+
+	// Commerce management surfaces. Reads and writes share the domain's
+	// permission: the surface is a workspace, so seeing it and acting in it are
+	// the same grant.
+	shoptifyDraftOrders: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.order.view",
+	},
+	shoptifyDraftOrder: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.order.view",
+	},
+	shoptifyAbandonedCheckouts: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.order.view",
+	},
+	shoptifyAbandonedCheckout: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.order.view",
+	},
+	shoptifyDraftCreate: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.order.manage",
+	},
+	shoptifyDraftUpdate: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.order.manage",
+	},
+	shoptifyDraftComplete: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.order.manage",
+	},
+	shoptifyDraftDelete: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.order.manage",
+	},
+	shoptifyOrderDetail: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.order.view",
+	},
+	shoptifyDraftCalculate: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.order.view",
+	},
+	shoptifyDraftInvoiceSend: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.order.manage",
+	},
+	shoptifyDraftMarkPaid: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.order.manage",
+	},
+	shoptifyDraftDuplicate: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.order.manage",
+	},
+	shoptifyCheckoutToDraft: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.order.manage",
+	},
+	shoptifyOrderArchive: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.order.manage",
+	},
+	shoptifyOrderUnarchive: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.order.manage",
+	},
+	shoptifyOrderMarkPaid: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.order.manage",
+	},
+	shoptifyOrderCancel: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.order.manage",
+	},
+	shoptifyOrderHold: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.order.manage",
+	},
+	shoptifyOrderRelease: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.order.manage",
+	},
+	shoptifyOrderFulfill: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.fulfillment.create",
+	},
+	shoptifyCollections: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.catalog.manage",
+	},
+	shoptifyCollection: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.catalog.manage",
+	},
+	shoptifyLocations: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.catalog.manage",
+	},
+	shoptifyVariantInventory: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.catalog.manage",
+	},
+	shoptifyPurchaseOrders: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.catalog.manage",
+	},
+	shoptifyPurchaseOrder: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.catalog.manage",
+	},
+	shoptifyTransfers: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.catalog.manage",
+	},
+	shoptifyTransfer: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.catalog.manage",
+	},
+	shoptifyGiftCards: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.catalog.manage",
+	},
+	shoptifyGiftCard: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.catalog.manage",
+	},
+	shoptifyProductCreate: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.catalog.manage",
+	},
+	shoptifyProductUpdate: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.catalog.manage",
+	},
+	shoptifyProductDelete: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.catalog.manage",
+	},
+	shoptifyCollectionCreate: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.catalog.manage",
+	},
+	shoptifyCollectionUpdate: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.catalog.manage",
+	},
+	shoptifyCollectionDelete: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.catalog.manage",
+	},
+	shoptifyCollectionSetProducts: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.catalog.manage",
+	},
+	shoptifyAdjustInventory: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.catalog.manage",
+	},
+	shoptifyTransferCreate: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.catalog.manage",
+	},
+	shoptifyTransferSetItems: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.catalog.manage",
+	},
+	shoptifyTransferEdit: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.catalog.manage",
+	},
+	shoptifyTransferReady: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.catalog.manage",
+	},
+	shoptifyTransferCancel: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.catalog.manage",
+	},
+	shoptifyGiftCardIssue: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.catalog.manage",
+	},
+	shoptifyGiftCardDeactivate: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.catalog.manage",
+	},
+	shoptifyGiftCardAdjust: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.catalog.manage",
+	},
+	shoptifySegments: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.customer.manage",
+	},
+	shoptifySegmentMembers: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.customer.manage",
+	},
+	shoptifyCompanies: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.customer.manage",
+	},
+	shoptifySegmentCreate: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.customer.manage",
+	},
+	shoptifySegmentUpdate: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.customer.manage",
+	},
+	shoptifySegmentDelete: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.customer.manage",
+	},
+	shoptifyCompanyCreate: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.customer.manage",
+	},
+	shoptifyCompanyUpdate: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.customer.manage",
+	},
+	shoptifyDiscounts: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.discount.manage",
+	},
+	shoptifyDiscount: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.discount.manage",
+	},
+	shoptifyDiscountCreate: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.discount.manage",
+	},
+	shoptifyDiscountUpdate: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.discount.manage",
+	},
+	shoptifyDiscountActivate: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.discount.manage",
+	},
+	shoptifyDiscountDeactivate: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.discount.manage",
+	},
+	shoptifyDiscountDelete: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.discount.manage",
+	},
+	shoptifyCommerceAnalytics: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.analytics.view",
+	},
+	shoptifyBackfillRecentOrders: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.analytics.view",
+	},
 
 	// Print / export
-	printTaskSlip: { roles: ALL_ROLES, scope: APP_SCOPE },
-	exportTasks: { roles: ALL_ROLES, scope: APP_SCOPE },
-	exportSchedule: { roles: ALL_ROLES, scope: APP_SCOPE },
-	taskImportTemplate: { roles: APPROVERS, scope: APP_SCOPE },
-	printLeaveRequest: { roles: ALL_ROLES, scope: APP_SCOPE },
-	printAttendanceCalendar: { roles: ALL_ROLES, scope: APP_SCOPE },
-	exportAttendance: { roles: ALL_ROLES, scope: APP_SCOPE },
-	printKpiReport: { roles: ALL_ROLES, scope: PERSONAL_SCOPE },
-	exportAuditWorkbook: { roles: APPROVERS, scope: APP_SCOPE },
+	printTaskSlip: {
+		roles: ALL_ROLES,
+		scope: APP_SCOPE,
+		permission: "jobs.ticket.print_export",
+	},
+	exportTasks: {
+		roles: ALL_ROLES,
+		scope: APP_SCOPE,
+		permission: "jobs.ticket.print_export",
+	},
+	exportSchedule: {
+		roles: ALL_ROLES,
+		scope: APP_SCOPE,
+		permission: "planning.print_export",
+	},
+	taskImportTemplate: {
+		roles: APPROVERS,
+		scope: APP_SCOPE,
+		permission: "jobs.ticket.manage",
+	},
+	printLeaveRequest: {
+		roles: ALL_ROLES,
+		scope: APP_SCOPE,
+		permission: "planning.print_export",
+	},
+	printAttendanceCalendar: {
+		roles: ALL_ROLES,
+		scope: APP_SCOPE,
+		permission: "planning.print_export",
+	},
+	exportAttendance: {
+		roles: ALL_ROLES,
+		scope: APP_SCOPE,
+		permission: "planning.print_export",
+	},
+	printKpiReport: {
+		roles: ALL_ROLES,
+		scope: PERSONAL_SCOPE,
+		permission: "performance.print_export",
+	},
+	exportAuditWorkbook: {
+		roles: APPROVERS,
+		scope: APP_SCOPE,
+		permission: "performance.audit.level3_view",
+	},
 } as const satisfies Record<string, OperationPolicy>;
 
 export type OperationName = keyof typeof OPERATIONS;
@@ -297,6 +1141,101 @@ export function requireViewer(
 	return ctx.viewer;
 }
 
+/** Broader of two scopes, or the only one present. */
+function broader(current: DataScope | null, candidate: DataScope): DataScope {
+	if (current === null || SCOPE_RANK[candidate] > SCOPE_RANK[current]) {
+		return candidate;
+	}
+	return current;
+}
+
+/** The broadest scope any role in the map resolves to. */
+function broadestScope(
+	scope: Partial<Record<RoleCode, DataScope>>,
+): DataScope | null {
+	let best: DataScope | null = null;
+	for (const value of Object.values(scope)) {
+		if (value) best = broader(best, value);
+	}
+	return best;
+}
+
+/**
+ * The scope one held role contributes for an operation.
+ *
+ * A system role resolves through the operation's scope map — or, when the
+ * matrix grants it outside that map, through the operation's default
+ * privileged scope, so the grant can act. A custom role resolves through its
+ * own selected scope, narrowest (`PERSONAL`) when none is selected.
+ */
+function scopeFor(
+	viewer: NonNullable<ViewerContext["viewer"]>,
+	roleCode: string,
+	policy: OperationPolicy,
+	customScope: DataScope | null,
+): DataScope | null {
+	const documented = policy.scope[roleCode as RoleCode];
+	if (documented) return documented;
+	if (ROLE_CODES.includes(roleCode as RoleCode)) {
+		return broadestScope(policy.scope) ?? "PERSONAL";
+	}
+	return customScope ?? "PERSONAL";
+}
+
+/**
+ * Resolve the data scope an operation runs in for this viewer.
+ *
+ * Capability comes from the matrix; reach stays role-derived:
+ * - among the viewer's roles, the broadest scope of those whose grants carry
+ *   the operation's code — a system role resolves through the operation's
+ *   own scope map (or the operation's default privileged scope when the
+ *   matrix grants it outside that map), a custom role through its own
+ *   selected scope, narrowest by default,
+ * - otherwise — the capability arrived as a per-user override, not from any
+ *   role — the operation's default privileged scope, so the grant can act,
+ * - the carve-out operations and viewers built without the matrix fall back
+ *   to the documented role lists.
+ */
+export function resolveScope(
+	ctx: ViewerContext,
+	operation: OperationName,
+): DataScope {
+	const viewer = requireViewer(ctx);
+	const policy = operationPolicy(operation);
+	const grants = viewer.roleGrants;
+
+	if (grants && policy.permission !== null) {
+		let best: DataScope | null = null;
+		for (const roleCode of viewer.roleCodes) {
+			const roleGrant = grants.get(roleCode);
+			if (!roleGrant?.codes.has(policy.permission)) continue;
+			const scope = scopeFor(viewer, roleCode, policy, roleGrant.dataScope);
+			if (scope) best = broader(best, scope);
+		}
+		return best ?? broadestScope(policy.scope) ?? "PERSONAL";
+	}
+
+	const matchedRole = viewer.roleCodes.find((role) =>
+		policy.roles.includes(role as RoleCode),
+	);
+	return (
+		(matchedRole ? policy.scope[matchedRole as RoleCode] : null) ??
+		broadestScope(policy.scope) ??
+		"PERSONAL"
+	);
+}
+
+/** The viewer's effective permission codes, or the documented defaults. */
+export function viewerPermissions(ctx: ViewerContext): ReadonlySet<string> {
+	const viewer = requireViewer(ctx);
+	return viewer.permissions ?? defaultPermissionsFor(viewer.roleCodes);
+}
+
+/** True when the viewer's effective set holds the code. */
+export function hasPermission(ctx: ViewerContext, permission: string): boolean {
+	return viewerPermissions(ctx).has(permission);
+}
+
 /**
  * Enforce Layer 1 + Layer 2 access for an operation and return the caller's
  * effective data scope.
@@ -308,8 +1247,21 @@ export function authorize(
 	const viewer = requireViewer(ctx);
 	const policy = operationPolicy(operation);
 
+	if (policy.permission !== null) {
+		if (!viewerPermissions(ctx).has(policy.permission)) {
+			throw errors.forbidden(
+				`You do not have permission to perform ${operation}.`,
+				{
+					requiredPermission: policy.permission,
+				},
+			);
+		}
+		return resolveScope(ctx, operation);
+	}
+
+	// Carved-out operations keep the documented role-list gate.
 	const matchedRole = viewer.roleCodes.find((role) =>
-		policy.roles.includes(role),
+		policy.roles.includes(role as RoleCode),
 	);
 	if (!matchedRole) {
 		throw errors.forbidden(
@@ -320,12 +1272,12 @@ export function authorize(
 		);
 	}
 
-	return policy.scope[matchedRole] ?? "PERSONAL";
+	return resolveScope(ctx, operation);
 }
 
 /** All roles the viewer holds, in privilege order. */
 export function viewerRoles(ctx: ViewerContext): readonly RoleCode[] {
-	return requireViewer(ctx).roleCodes;
+	return requireViewer(ctx).roleCodes as readonly RoleCode[];
 }
 
 /** True when the viewer holds any of the given roles. */

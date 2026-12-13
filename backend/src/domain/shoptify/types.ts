@@ -36,16 +36,40 @@ export interface CostedResponse<T> {
 	extensions?: { cost?: { throttleStatus?: ThrottleStatus } };
 }
 
-/** Webhook topics this module subscribes to on store connect. */
+/**
+ * Webhook topics this module wants from a store.
+ *
+ * Not every entry is subscribable: `gift_cards/*` has no matching
+ * `WebhookSubscriptionTopic` in 2026-10. `SUBSCRIBABLE_TOPICS` in
+ * `store-admin.ts` is the list actually registered.
+ */
 export const SHOPTIFY_WEBHOOK_TOPICS = [
 	"orders/create",
 	"orders/updated",
 	"orders/edited",
+	"orders/paid",
+	"orders/fulfilled",
+	"orders/cancelled",
+	"draft_orders/create",
+	"draft_orders/update",
+	"draft_orders/delete",
+	"checkouts/create",
+	"checkouts/update",
 	"refunds/create",
 	"fulfillments/create",
 	"fulfillments/update",
 	"products/update",
+	"collections/create",
+	"collections/update",
+	"collections/delete",
 	"inventory_levels/update",
+	"customers/create",
+	"customers/update",
+	"discounts/create",
+	"discounts/update",
+	"discounts/delete",
+	"gift_cards/create",
+	"gift_cards/update",
 	"app/uninstalled",
 ] as const;
 

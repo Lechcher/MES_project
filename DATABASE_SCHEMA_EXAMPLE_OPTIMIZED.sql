@@ -164,7 +164,7 @@ CREATE TABLE IF NOT EXISTS users (
     full_name     VARCHAR(120) NOT NULL,
     email         VARCHAR(160) NOT NULL UNIQUE,
     password_hash VARCHAR(255) NOT NULL,
-    department_id UUID REFERENCES departments(id) ON DELETE SET NULL,
+    department_id UUID NOT NULL REFERENCES departments(id) ON DELETE RESTRICT,
     is_active     BOOLEAN NOT NULL DEFAULT TRUE,
     deleted_at    TIMESTAMPTZ,
     created_at    TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -183,12 +183,24 @@ ALTER TABLE departments
 
 CREATE TABLE IF NOT EXISTS roles (
     id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    code        VARCHAR(50) NOT NULL UNIQUE,       -- SUPER_ADMIN, TECH_LEAD, HR_MANAGER, DEPT_HEAD, EMPLOYEE
+    code        VARCHAR(50) NOT NULL UNIQUE,       -- the five system codes, or a custom role code created in Settings
     name        VARCHAR(100) NOT NULL,
     description TEXT,
+    is_system   BOOLEAN NOT NULL DEFAULT FALSE,    -- TRUE for the five seeded system roles: never deletable
+    data_scope  VARCHAR(20),                       -- custom roles only: ALL | COMPANY_WIDE | DEPARTMENT_ONLY | PERSONAL (NULL = system role, scope from code)
     created_at  TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at  TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT ck_roles_code_format  CHECK (code ~ '^[A-Z][A-Z0-9_]{1,49}$'),
+    CONSTRAINT ck_roles_data_scope   CHECK (data_scope IS NULL OR data_scope IN ('ALL','COMPANY_WIDE','DEPARTMENT_ONLY','PERSONAL'))
 );
+
+-- Idempotent migration for databases created before custom roles existed.
+ALTER TABLE roles ADD COLUMN IF NOT EXISTS is_system BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE roles ADD COLUMN IF NOT EXISTS data_scope VARCHAR(20);
+UPDATE roles SET is_system = TRUE WHERE code IN ('SUPER_ADMIN','TECH_LEAD','HR_MANAGER','DEPT_HEAD','EMPLOYEE');
+ALTER TABLE roles DROP CONSTRAINT IF EXISTS ck_roles_code;
+ALTER TABLE roles ADD CONSTRAINT ck_roles_code_format CHECK (code ~ '^[A-Z][A-Z0-9_]{1,49}$');
+ALTER TABLE roles ADD CONSTRAINT ck_roles_data_scope CHECK (data_scope IS NULL OR data_scope IN ('ALL','COMPANY_WIDE','DEPARTMENT_ONLY','PERSONAL'));
 
 CREATE TABLE IF NOT EXISTS permissions (
     id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -211,6 +223,22 @@ CREATE TABLE IF NOT EXISTS role_permissions (
     permission_id UUID NOT NULL REFERENCES permissions(id) ON DELETE CASCADE,
     granted_at    TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (role_id, permission_id)
+);
+
+-- Per-user permission overrides: one GRANT or DENY per user and permission.
+-- A DENY always wins over every role grant; a GRANT adds a capability the
+-- roles do not give. The effective set is enforced per request, so a change
+-- here takes effect without a deployment.
+CREATE TABLE IF NOT EXISTS user_permissions (
+    id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id       UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    permission_id UUID NOT NULL REFERENCES permissions(id) ON DELETE CASCADE,
+    effect        VARCHAR(10) NOT NULL,            -- GRANT | DENY
+    set_by        UUID REFERENCES users(id) ON DELETE SET NULL,  -- administrator who set the override
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at    TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (user_id, permission_id),
+    CONSTRAINT ck_user_permissions_effect CHECK (effect IN ('GRANT','DENY'))
 );
 
 CREATE TABLE IF NOT EXISTS system_audit_logs (
@@ -774,14 +802,21 @@ INSERT INTO roles (code, name, description) VALUES
     ('EMPLOYEE',    'Employee',           'Personal workspace only.')
 ON CONFLICT (code) DO NOTHING;
 
--- Permissions (one per documented function, grouped by module)
+-- Permissions (one per documented function family, grouped by module).
+-- Every protected operation names exactly one of these codes; this matrix is
+-- enforced per request, so an adjustment made in Settings applies without a
+-- deployment, and per-user overrides (user_permissions) layer on top of it.
 INSERT INTO permissions (code, module_code, description) VALUES
     ('jobs.ticket.create',            'jobs',        'Create / allocate a ticket (REQ).'),
+    ('jobs.ticket.view',              'jobs',        'Read the ticket board and work queue.'),
     ('jobs.ticket.accept_report',     'jobs',        'Accept a task (ACT) and report (PEN).'),
     ('jobs.ticket.approve_return',    'jobs',        'Approve (APP) or return (REJ) a report.'),
     ('jobs.ticket.cancel',            'jobs',        'Cancel a ticket (CAN).'),
+    ('jobs.ticket.reschedule',        'jobs',        'Move a ticket''s dates on the schedule board.'),
     ('jobs.ticket.request_extension', 'jobs',        'Request an extension or explain a late submission.'),
     ('jobs.ticket.print_export',      'jobs',        'Print ticket slips / export task data.'),
+    ('jobs.project.view',             'jobs',        'Read the project registry.'),
+    ('jobs.ticket.manage',            'jobs',        'Edit, delete, duplicate, or import tickets.'),
     ('planning.calendar.view',        'planning',    'View the attendance matrix calendar.'),
     ('planning.leave.register',       'planning',    'Register a leave request.'),
     ('planning.leave.approve',        'planning',    'Approve leave requests / work.'),
@@ -796,9 +831,26 @@ INSERT INTO permissions (code, module_code, description) VALUES
     ('settings.users.manage',         'settings',    'Manage accounts (create/edit/reset/lock).'),
     ('settings.rbac.manage',          'settings',    'Manage RBAC authorization.'),
     ('settings.webhook.manage',       'settings',    'Manage the Telegram webhook configuration.'),
+    ('settings.telegram.manage',      'settings',    'Manage Telegram bot settings, AI models, and viewer links.'),
+    ('settings.org.manage',           'settings',    'Manage the org structure and application settings.'),
+    ('settings.department.view',      'settings',    'Read the department / division registry.'),
+    ('settings.notifications.manage', 'settings',    'Administer system notifications.'),
     ('auditlog.view',                 'audit-log',   'View the system-wide activity stream.'),
     ('auditlog.module.view',          'audit-log',   'View per-module activity.'),
-    ('auditlog.export',               'audit-log',   'Export filtered audit events.')
+    ('auditlog.export',               'audit-log',   'Export filtered audit events.'),
+    ('shoptify.store.manage',         'shoptify',    'Connect / deactivate Shopify stores.'),
+    ('shoptify.order.view',           'shoptify',    'View orders and order detail across stores.'),
+    ('shoptify.order.manage',         'shoptify',    'Flag order exceptions and edit internal annotations.'),
+    ('shoptify.fulfillment.create',   'shoptify',    'Fulfill orders in bulk with tracking details.'),
+    ('shoptify.catalog.manage',       'shoptify',    'Sync catalog and update inventory / prices in bulk.'),
+    ('shoptify.customer.manage',      'shoptify',    'Manage customer blacklist / high-risk flags.'),
+    ('shoptify.finance.manage',       'shoptify',    'Record payouts and per-order expense components.'),
+    ('shoptify.automation.manage',    'shoptify',    'Create / edit automation rules.'),
+    ('shoptify.export',               'shoptify',    'Export order and catalog listings.'),
+    ('bug-reports.report.create',     'bug-reports', 'File an error report with its evidence.'),
+    ('bug-reports.review.read',       'bug-reports', 'Read every filed error report (review history).'),
+    ('bug-reports.review.claim',      'bug-reports', 'Claim a report for fixing (IN_PROGRESS).'),
+    ('bug-reports.review.resolve',    'bug-reports', 'Resolve a report with its fix record (FIXED).')
 ON CONFLICT (code) DO NOTHING;
 
 -- KPI point rules (documented bonus / penalty values)
@@ -814,7 +866,25 @@ INSERT INTO kpi_point_rules (code, event, points, description, sort_order) VALUE
     ('KPI_VIOLATION_TICKET',    'violation_ticket',     -10, '-10 per confirmed violation ticket against the employee.',   9)
 ON CONFLICT (code) DO NOTHING;
 
--- Role -> permission grants derived from the documented permission matrix
+-- Role -> permission grants derived from the documented permission matrix.
+-- This matrix is the enforced default: authorization decisions follow it,
+-- so an adjustment made in Settings applies without a deployment. The
+-- per-user overrides (user_permissions) layer on top of it.
+--
+-- Reviewed default matrix (code prefixes; every catalog code of a module
+-- family is implied unless the row says otherwise):
+--   SUPER_ADMIN  the whole catalog.
+--   TECH_LEAD    everything except account management (settings.users.manage),
+--                penalty-leave assignment (planning.leave.assign_penalty),
+--                and the violation-ticket powers.
+--   HR_MANAGER   every app function; in Settings the user directory only —
+--                no RBAC/webhook/bot configuration, no audit log, no
+--                commerce, and no bug-report review (filing stays open).
+--   DEPT_HEAD    department-scoped app functions plus the org read; review
+--                is reserved to the technical roles.
+--   EMPLOYEE     the personal workspace: read the board, accept/report/cancel/
+--                reschedule own tickets, register leave, personal KPI, file
+--                bug reports.
 INSERT INTO role_permissions (role_id, permission_id)
 SELECT r.id, p.id
 FROM roles r
@@ -822,30 +892,41 @@ JOIN permissions p ON TRUE
 WHERE
     -- Super Admin: everything
     (r.code = 'SUPER_ADMIN')
-    -- Manager / Tech Lead: everything except account management and the
-    -- violation-ticket powers, which belong to the three manager roles
+    -- Manager / Tech Lead: everything except account management, the
+    -- violation-ticket powers, and penalty-leave assignment — those belong
+    -- to HR and Super Admin
     OR (r.code = 'TECH_LEAD' AND p.code NOT IN (
         'settings.users.manage',
+        'planning.leave.assign_penalty',
         'performance.violation.create',
         'performance.violation.approve'))
-    -- HR Manager: all app functions; user directory only in Settings
+    -- HR Manager: all app functions; user directory only in Settings —
+    -- no RBAC, webhook, or bot configuration, no audit log, no commerce,
+    -- and no bug-report review (filing stays open to every role).
     OR (r.code = 'HR_MANAGER'
-        AND p.code NOT IN ('settings.rbac.manage', 'settings.webhook.manage')
-        AND p.module_code <> 'audit-log')
+        AND p.code NOT IN ('settings.rbac.manage', 'settings.webhook.manage', 'settings.telegram.manage')
+        AND p.module_code NOT IN ('audit-log', 'shoptify')
+        AND p.code NOT LIKE 'bug-reports.review.%')
     -- Department Head: department-scoped app functions; Settings hidden
     OR (r.code = 'DEPT_HEAD' AND p.code IN (
-        'jobs.ticket.create', 'jobs.ticket.accept_report', 'jobs.ticket.approve_return',
-        'jobs.ticket.cancel', 'jobs.ticket.request_extension', 'jobs.ticket.print_export',
+        'jobs.ticket.create', 'jobs.ticket.view', 'jobs.ticket.accept_report', 'jobs.ticket.approve_return',
+        'jobs.ticket.cancel', 'jobs.ticket.reschedule', 'jobs.ticket.request_extension', 'jobs.ticket.print_export',
+        'jobs.project.view', 'jobs.ticket.manage',
         'planning.calendar.view', 'planning.leave.register', 'planning.leave.approve',
         'planning.print_export',
         'performance.kpi.view_personal', 'performance.audit.level3_view',
         'performance.print_export',
-        'performance.violation.create'))
-    -- Employee: personal workspace only
+        'performance.violation.create',
+        'bug-reports.report.create',
+        'settings.department.view'))
+    -- Employee: personal workspace only — own-ticket actions include
+    -- cancelling one's own ticket (every role) and filing bug reports.
     OR (r.code = 'EMPLOYEE' AND p.code IN (
-        'jobs.ticket.accept_report', 'jobs.ticket.request_extension', 'jobs.ticket.print_export',
+        'jobs.ticket.view', 'jobs.ticket.accept_report', 'jobs.ticket.cancel', 'jobs.ticket.reschedule',
+        'jobs.ticket.request_extension', 'jobs.ticket.print_export',
         'planning.calendar.view', 'planning.leave.register', 'planning.print_export',
-        'performance.kpi.view_personal', 'performance.print_export'))
+        'performance.kpi.view_personal', 'performance.print_export',
+        'bug-reports.report.create'))
 ON CONFLICT DO NOTHING;
 
 -- =============================================================================

@@ -9,7 +9,7 @@
  * authoritative even when a store is unreachable.
  */
 
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import type { AppConfig } from "../../config";
 import type { DatabaseHandle } from "../../db";
 import {
@@ -28,6 +28,11 @@ import {
 } from "./core";
 import type { StoreClientInput } from "./orders";
 import { toMinorUnits, toProduct } from "./shapes";
+import {
+	assertStoreManagesGroup,
+	storeManagesGroup,
+	storesManagingGroup,
+} from "./store-groups";
 import type { AdminApiClient } from "./types";
 import type { WebhookPayload } from "./webhooks";
 
@@ -178,7 +183,10 @@ export async function listProducts(
 	filter: ProductFilter,
 	page: { offset: number; limit: number },
 ): Promise<{ rows: ReturnType<typeof toProduct>[]; totalCount: number }> {
-	const conditions = [];
+	const conditions = [
+		// Products only exist for viewers while their store manages CATALOG.
+		inArray(shoptifyProducts.storeId, storesManagingGroup(db, "CATALOG")),
+	];
 	if (filter.storeId)
 		conditions.push(eq(shoptifyProducts.storeId, filter.storeId));
 	if (filter.masterSku) {
@@ -218,6 +226,24 @@ export async function listProducts(
 	return { rows, totalCount: Number(countRow?.count ?? 0) };
 }
 
+/** Read one local product with its variants, after a Shopify write. */
+export async function getProductById(
+	db: DatabaseHandle,
+	productId: string,
+): Promise<ReturnType<typeof toProduct> | null> {
+	const [product] = await db
+		.select()
+		.from(shoptifyProducts)
+		.where(eq(shoptifyProducts.id, productId))
+		.limit(1);
+	if (!product) return null;
+	const variants = await db
+		.select()
+		.from(shoptifyVariants)
+		.where(eq(shoptifyVariants.productId, product.id));
+	return toProduct(product, variants);
+}
+
 /**
  * Every local variant sharing the given `master_sku`, across all stores.
  * A variant with no `master_sku` maps to itself only.
@@ -233,6 +259,7 @@ export async function variantsByMasterSku(
 		.limit(1);
 	if (!variant) throw new DomainError("NOT_FOUND", "Variant not found.");
 	if (!variant.masterSku) {
+		if (!(await storeManagesGroup(db, variant.storeId, "CATALOG"))) return [];
 		return [
 			{
 				id: variant.id,
@@ -244,7 +271,12 @@ export async function variantsByMasterSku(
 	const rows = await db
 		.select()
 		.from(shoptifyVariants)
-		.where(eq(shoptifyVariants.masterSku, variant.masterSku));
+		.where(
+			and(
+				eq(shoptifyVariants.masterSku, variant.masterSku),
+				inArray(shoptifyVariants.storeId, storesManagingGroup(db, "CATALOG")),
+			),
+		);
 	return rows.map((row) => ({
 		id: row.id,
 		storeId: row.storeId,
@@ -268,6 +300,15 @@ export async function updateVariant(
 	input: VariantUpdateInput,
 ): Promise<VariantUpdateResult> {
 	const { db } = deps;
+	const [variantRow] = await db
+		.select({ storeId: shoptifyVariants.storeId })
+		.from(shoptifyVariants)
+		.where(eq(shoptifyVariants.id, input.variantId))
+		.limit(1);
+	if (!variantRow) {
+		throw new DomainError("NOT_FOUND", "Variant not found.");
+	}
+	await assertStoreManagesGroup(db, variantRow.storeId, "CATALOG");
 	const targets = await variantsByMasterSku(db, input.variantId);
 	if (targets.length === 0) {
 		throw new DomainError("NOT_FOUND", "Variant not found.");

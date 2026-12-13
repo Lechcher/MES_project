@@ -10,7 +10,11 @@ import {
 	shoptifyVariants,
 	user,
 } from "../../db/schema";
-import { createTestDatabase, type TestDatabase } from "../../db/test-db";
+import {
+	createTestDatabase,
+	TEST_DEPARTMENT_ID,
+	type TestDatabase,
+} from "../../db/test-db";
 import { createContext } from "../../graphql/context";
 import { saveRule } from "./automation";
 import { wireShoptifySubscriptions } from "./subscriptions";
@@ -38,6 +42,7 @@ async function setup() {
 		name: "Admin",
 		email: "admin@example.com",
 		userCode: "ADMIN-1",
+		departmentId: TEST_DEPARTMENT_ID,
 	});
 	return db;
 }
@@ -100,7 +105,7 @@ describe("webhook fan-out", () => {
 
 		const orders = await db.select().from(shoptifyOrders);
 		expect(orders).toHaveLength(1);
-		expect(orders[0].shopifyOrderId).toBe("42");
+		expect(orders[0].shopifyOrderId).toBe("gid://shopify/Order/42");
 
 		// The customer listener ran: one profile for the buyer.
 		const customers = await db.select().from(shoptifyCustomers);
@@ -111,6 +116,35 @@ describe("webhook fan-out", () => {
 		const log = await db.select().from(shoptifyAutomationLog);
 		expect(log).toHaveLength(1);
 		expect(log[0].eventKey).toBe("orders/create:42");
+	});
+
+	test("a status-only webhook refreshes the mirror dimensions", async () => {
+		const db = await setup();
+		await seedStore(db);
+		const events = createShoptifyEventBus();
+		wireShoptifySubscriptions(events, db);
+
+		await events.emit("webhook.orders/create", {
+			shopDomain: "shop.myshopify.com",
+			payload: { id: 43, total_price: "12.00", financial_status: "paid" },
+		});
+		const [created] = await db.select().from(shoptifyOrders);
+		expect(created.fulfillmentStatus).toBe("UNFULFILLED");
+
+		// Shopify sends orders/fulfilled for a fulfillment; no orders/updated
+		// is guaranteed, so this event has to land the new dimension.
+		await events.emit("webhook.orders/fulfilled", {
+			shopDomain: "shop.myshopify.com",
+			payload: {
+				id: 43,
+				total_price: "12.00",
+				financial_status: "paid",
+				fulfillment_status: "fulfilled",
+			},
+		});
+		const rows = await db.select().from(shoptifyOrders);
+		expect(rows).toHaveLength(1);
+		expect(rows[0].fulfillmentStatus).toBe("FULFILLED");
 	});
 
 	test("an uninstall webhook deactivates the store", async () => {

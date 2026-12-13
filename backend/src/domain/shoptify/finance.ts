@@ -8,7 +8,7 @@
  * from the components.
  */
 
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import type { DatabaseHandle } from "../../db";
 import { SHOPTIFY_PAYOUT_STATUSES } from "../../db/enums";
 import {
@@ -21,6 +21,7 @@ import type { ViewerContext } from "../../graphql/context";
 import { DomainError } from "../../graphql/errors";
 import { recordAuditEvent } from "../audit";
 import { toOrder, toPayout } from "./shapes";
+import { assertStoreManagesGroup, storesManagingGroup } from "./store-groups";
 
 /* ------------------------------------------------------------------ */
 /* Expenses and net profit                                             */
@@ -53,6 +54,7 @@ export async function setOrderExpenses(
 	if (!order) {
 		throw new DomainError("NOT_FOUND", "Order not found.");
 	}
+	await assertStoreManagesGroup(ctx.db, order.storeId, "FINANCE");
 
 	const values = {
 		revenue: input.revenue,
@@ -112,7 +114,10 @@ export async function financeSummary(
 	db: DatabaseHandle,
 	input: { storeId?: string | null; period?: string | null },
 ): Promise<FinanceSummary> {
-	const conditions = [];
+	const conditions = [
+		// Finance only sees orders whose store manages FINANCE.
+		inArray(shoptifyOrders.storeId, storesManagingGroup(db, "FINANCE")),
+	];
 	if (input.storeId) conditions.push(eq(shoptifyOrders.storeId, input.storeId));
 	if (input.period) {
 		// `YYYY-MM` on the row's createdAt, in local time.
@@ -151,7 +156,15 @@ export async function financeSummary(
 		})
 		.from(shoptifyPayouts)
 		.where(
-			input.storeId ? eq(shoptifyPayouts.storeId, input.storeId) : undefined,
+			input.storeId
+				? and(
+						inArray(
+							shoptifyPayouts.storeId,
+							storesManagingGroup(db, "FINANCE"),
+						),
+						eq(shoptifyPayouts.storeId, input.storeId),
+					)
+				: inArray(shoptifyPayouts.storeId, storesManagingGroup(db, "FINANCE")),
 		)
 		.groupBy(shoptifyPayouts.status);
 
@@ -199,6 +212,7 @@ export async function recordPayout(
 			`Unknown payout status: ${String(input.status)}`,
 		);
 	}
+	await assertStoreManagesGroup(ctx.db, input.storeId, "FINANCE");
 
 	await ctx.db
 		.insert(shoptifyPayouts)
@@ -244,7 +258,10 @@ export async function listPayouts(
 	storeId: string | null,
 	page: { offset: number; limit: number },
 ): Promise<{ rows: ReturnType<typeof toPayout>[]; totalCount: number }> {
-	const where = storeId ? eq(shoptifyPayouts.storeId, storeId) : undefined;
+	const where = and(
+		inArray(shoptifyPayouts.storeId, storesManagingGroup(db, "FINANCE")),
+		storeId ? eq(shoptifyPayouts.storeId, storeId) : undefined,
+	);
 	const rows = await db
 		.select()
 		.from(shoptifyPayouts)

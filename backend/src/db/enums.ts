@@ -132,8 +132,22 @@ export const MODULE_CODES = [
 	"settings",
 	"audit-log",
 	"shoptify",
+	"bug-reports",
 ] as const;
 export type ModuleCode = (typeof MODULE_CODES)[number];
+
+/** Per-user permission override effects: a deny always beats a grant. */
+export const USER_PERMISSION_EFFECTS = ["GRANT", "DENY"] as const;
+export type UserPermissionEffect = (typeof USER_PERMISSION_EFFECTS)[number];
+
+/** Data scopes a role may carry; system roles keep their documented scope. */
+export const DATA_SCOPES = [
+	"ALL",
+	"COMPANY_WIDE",
+	"DEPARTMENT_ONLY",
+	"PERSONAL",
+] as const;
+export type DataScopeValue = (typeof DATA_SCOPES)[number];
 
 export const KPI_RULE_CODES = [
 	"KPI_ON_TIME_TICKET",
@@ -165,6 +179,22 @@ export const SHOPTIFY_PAYOUT_STATUSES = [
 	"FAILED",
 ] as const;
 export type ShoptifyPayoutStatus = (typeof SHOPTIFY_PAYOUT_STATUSES)[number];
+
+/**
+ * Commerce domains one connected store can manage. A store carries a
+ * non-empty subset; reads only surface data from stores managing the matching
+ * group. Order matters: it is the canonical display order.
+ */
+export const SHOPTIFY_STORE_GROUPS = [
+	"ORDERS",
+	"CATALOG",
+	"CUSTOMERS",
+	"FINANCE",
+	"AUTOMATION",
+	"DISCOUNTS",
+	"ANALYTICS",
+] as const;
+export type ShoptifyStoreGroup = (typeof SHOPTIFY_STORE_GROUPS)[number];
 
 /** Why a synced order was flagged as an exception by a reviewer. */
 export const SHOPTIFY_EXCEPTION_REASONS = [

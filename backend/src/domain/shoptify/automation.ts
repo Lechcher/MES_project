@@ -12,7 +12,7 @@
  * fan out the same payload more than once.
  */
 
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import type { AppConfig } from "../../config";
 import type { DatabaseHandle } from "../../db";
 import type { ShoptifyAutomationTrigger } from "../../db/enums";
@@ -27,6 +27,7 @@ import { DomainError } from "../../graphql/errors";
 import { recordAuditEvent } from "../audit";
 import { notify as notifyPlatform } from "../notifications";
 import { toRule } from "./shapes";
+import { assertStoreManagesGroup, storesManagingGroup } from "./store-groups";
 import type { WebhookPayload } from "./webhooks";
 
 /** One predicate: a field on the event row compared to a value. */
@@ -61,6 +62,9 @@ export async function saveRule(
 ): Promise<ReturnType<typeof toRule>> {
 	const conditions = validateConditions(input.conditions);
 	const actions = validateActions(input.actions);
+	if (input.storeId) {
+		await assertStoreManagesGroup(ctx.db, input.storeId, "AUTOMATION");
+	}
 
 	let ruleId: string;
 	if (input.id) {
@@ -126,6 +130,9 @@ export async function deleteRule(
 		.where(eq(shoptifyAutomationRules.id, ruleId))
 		.limit(1);
 	if (!existing) throw new DomainError("NOT_FOUND", "Rule not found.");
+	if (existing.storeId) {
+		await assertStoreManagesGroup(ctx.db, existing.storeId, "AUTOMATION");
+	}
 	await ctx.db
 		.delete(shoptifyAutomationRules)
 		.where(eq(shoptifyAutomationRules.id, ruleId));
@@ -143,9 +150,16 @@ export async function listRules(
 	db: DatabaseHandle,
 	storeId: string | null,
 ): Promise<ReturnType<typeof toRule>[]> {
-	const where = storeId
-		? eq(shoptifyAutomationRules.storeId, storeId)
-		: undefined;
+	const where = and(
+		or(
+			isNull(shoptifyAutomationRules.storeId),
+			inArray(
+				shoptifyAutomationRules.storeId,
+				storesManagingGroup(db, "AUTOMATION"),
+			),
+		),
+		storeId ? eq(shoptifyAutomationRules.storeId, storeId) : undefined,
+	);
 	const rows = await db
 		.select()
 		.from(shoptifyAutomationRules)
@@ -199,6 +213,13 @@ export async function evaluateRules(
 			and(
 				eq(shoptifyAutomationRules.triggerEvent, event.trigger),
 				eq(shoptifyAutomationRules.isActive, true),
+				or(
+					isNull(shoptifyAutomationRules.storeId),
+					inArray(
+						shoptifyAutomationRules.storeId,
+						storesManagingGroup(db, "AUTOMATION"),
+					),
+				),
 				event.storeId
 					? sql`(${shoptifyAutomationRules.storeId} is null or ${shoptifyAutomationRules.storeId} = ${event.storeId})`
 					: sql`${shoptifyAutomationRules.storeId} is null`,

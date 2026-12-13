@@ -22,12 +22,63 @@ import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { Client } from "pg";
 import type { DatabaseHandle } from "./index";
 import { DEFAULT_MIGRATIONS_FOLDER } from "./migrate";
+import { PERMISSION_SEED, permissionsForRole } from "./permission-matrix";
 import * as schema from "./schema";
 
 const DEFAULT_SERVER_URL = "postgres://mes:mes@localhost:5432/postgres";
 
 export const TEST_DATABASE_SERVER =
 	process.env.MES_TEST_DATABASE_URL ?? DEFAULT_SERVER_URL;
+
+/**
+ * The placeholder department migration `0015_require_user_department` creates
+ * when a migrated database holds no departments. Every isolated test database
+ * is migrated from scratch, so fixtures can reference this id to give an
+ * account row the department the `NOT NULL` constraint requires.
+ */
+export const TEST_DEPARTMENT_ID = "dept-unassigned";
+
+/** The minimal Better Auth shape a test needs to sign an account up. */
+type AuthSignUpSurface = {
+	api: {
+		signUpEmail: (args: {
+			body: { email: string; password: string; name: string };
+		}) => Promise<{ user: { id: string } }>;
+	};
+	$context: Promise<{
+		options?: {
+			user?: {
+				additionalFields?: Record<string, { defaultValue?: unknown }>;
+			};
+		};
+	}>;
+};
+
+/**
+ * Sign an account up through Better Auth with a department already in place.
+ *
+ * Every user row requires a department (`NOT NULL`, delete-restricted foreign
+ * key), and MES never self-registers — the library's own sign-up endpoint
+ * fires only in tests and the development seed. The seam is the auth layer's
+ * per-field default, the same one the seed mutates per account; it is
+ * restored afterwards so the mutation cannot leak into later sign-ups.
+ */
+export async function signUpWithDepartment(
+	auth: unknown,
+	body: { email: string; password: string; name: string },
+	departmentId: string = TEST_DEPARTMENT_ID,
+): Promise<{ user: { id: string } }> {
+	const surface = auth as AuthSignUpSurface;
+	const context = await surface.$context;
+	const field = context.options?.user?.additionalFields?.departmentId;
+	const previous = field?.defaultValue;
+	if (field) field.defaultValue = departmentId;
+	try {
+		return await surface.api.signUpEmail({ body });
+	} finally {
+		if (field) field.defaultValue = previous;
+	}
+}
 
 /** A per-test-file database plus the handle that serves it. */
 export interface TestDatabase {
@@ -120,4 +171,48 @@ export async function createTestDatabase(): Promise<TestDatabase> {
 			}
 		},
 	};
+}
+
+/**
+ * Insert a role with the reviewed default permission grants.
+ *
+ * Authorization reads the permission matrix, so a test that exercises a
+ * viewer loaded from the database — an HTTP route, a resolver — must give the
+ * role its documented grants; a role without rows grants nothing. Idempotent,
+ * so repeated setup never duplicates rows.
+ */
+export async function insertRoleWithDefaultGrants(
+	db: DatabaseHandle,
+	code: string,
+	options: { id?: string; isSystem?: boolean; dataScope?: string | null } = {},
+): Promise<string> {
+	const id = options.id ?? `role-${code}`;
+	await db
+		.insert(schema.roles)
+		.values({
+			id,
+			code,
+			name: code,
+			description: null,
+			isSystem: options.isSystem ?? true,
+			dataScope: options.dataScope ?? null,
+		})
+		.onConflictDoNothing();
+	for (const permission of PERMISSION_SEED) {
+		await db
+			.insert(schema.permissions)
+			.values({ id: `perm-${permission.code}`, ...permission })
+			.onConflictDoNothing();
+	}
+	for (const permissionCode of permissionsForRole(code)) {
+		await db
+			.insert(schema.rolePermissions)
+			.values({
+				id: `rp-${code}-${permissionCode}`,
+				roleId: id,
+				permissionId: `perm-${permissionCode}`,
+			})
+			.onConflictDoNothing();
+	}
+	return id;
 }

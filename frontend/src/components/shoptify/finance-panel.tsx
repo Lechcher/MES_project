@@ -36,10 +36,11 @@ import {
   SHOPTIFY_PAYOUTS_QUERY,
   SHOPTIFY_RECORD_PAYOUT_MUTATION,
   SHOPTIFY_SET_ORDER_EXPENSES_MUTATION,
-  SHOPTIFY_STORES_QUERY,
 } from "@/lib/mes/queries/shoptify";
 import { useApiQuery } from "@/lib/mes/queries/use-api";
-import { useMoneyFormatter } from "./shoptify-format";
+import { orderDisplayLabel } from "./order-view-model";
+import { useCodeLabel, useMoneyFormatter } from "./shoptify-format";
+import { useSurfaceStores } from "./surface-kit";
 
 interface ShoptifyPayout {
   id: string;
@@ -69,6 +70,7 @@ export function FinancePanel() {
   const t = useTranslations("shoptify.finance");
   const format = useMesFormat();
   const money = useMoneyFormatter();
+  const label = useCodeLabel();
   const [offset, setOffset] = useState(0);
   const [editing, setEditing] = useState<ShoptifyOrderRef | null>(null);
   const [expenses, setExpenses] = useState({
@@ -108,9 +110,7 @@ export function FinancePanel() {
       };
     };
   }>(SHOPTIFY_ORDERS_QUERY, variables, { liveArea: "shoptify" });
-  const stores = useApiQuery<{
-    shoptifyStores: { id: string; name: string }[];
-  }>(SHOPTIFY_STORES_QUERY, undefined, { liveArea: "shoptify" });
+  const { stores: financeStores } = useSurfaceStores();
 
   async function runSaveExpenses() {
     if (!editing) return;
@@ -177,7 +177,9 @@ export function FinancePanel() {
                         {money(row.amount, row.currency)}
                       </TableCell>
                       <TableCell>
-                        <Badge variant="secondary">{row.status}</Badge>
+                        <Badge variant="secondary">
+                          {label("status", row.status)}
+                        </Badge>
                       </TableCell>
                       <TableCell>
                         {row.payoutDate ? format.date(row.payoutDate) : "—"}
@@ -220,7 +222,10 @@ export function FinancePanel() {
                 {orders.data?.shoptifyOrders.nodes.map((order) => (
                   <TableRow key={order.id}>
                     <TableCell className="font-medium">
-                      {order.orderNumber ?? order.shopifyOrderId}
+                      {orderDisplayLabel(
+                        order.orderNumber,
+                        order.shopifyOrderId,
+                      )}
                     </TableCell>
                     <TableCell className="text-right">
                       {order.netProfit === null ? "—" : money(order.netProfit)}
@@ -335,7 +340,7 @@ export function FinancePanel() {
           <Button
             variant="outline"
             onClick={async () => {
-              const storeId = stores.data?.shoptifyStores[0]?.id;
+              const storeId = financeStores[0]?.id;
               if (!storeId || payout.payoutId.trim() === "") return;
               setSubmitError(null);
               try {

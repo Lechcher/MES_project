@@ -10,7 +10,11 @@ import {
 	systemAuditLogs,
 	user,
 } from "../../db/schema";
-import { createTestDatabase, type TestDatabase } from "../../db/test-db";
+import {
+	createTestDatabase,
+	TEST_DEPARTMENT_ID,
+	type TestDatabase,
+} from "../../db/test-db";
 import { createContext } from "../../graphql/context";
 import {
 	financeSummary,
@@ -42,6 +46,7 @@ async function setup() {
 		name: "Admin",
 		email: "admin@example.com",
 		userCode: "ADMIN-1",
+		departmentId: TEST_DEPARTMENT_ID,
 	});
 	const config = loadConfig({ NODE_ENV: "test" });
 	return {
@@ -221,5 +226,51 @@ describe("finance summary", () => {
 			count: 1,
 			amount: 10000,
 		});
+	});
+});
+
+describe("finance management groups", () => {
+	test("hides payouts, costs, and summary for a store outside FINANCE", async () => {
+		const { db, ctx } = await setup();
+		const { orderId } = await seedStoreAndOrder(db);
+		const [store] = await db.select().from(shoptifyStores);
+
+		await setOrderExpenses(ctx, {
+			orderId,
+			revenue: 10000,
+			cogs: 2000,
+		});
+		await recordPayout(ctx, {
+			storeId: store.id,
+			shopifyPayoutId: "gid://shopify/PaymentPayout/2",
+			amount: 5000,
+			currency: "USD",
+			status: "PAID",
+		});
+		await db
+			.update(shoptifyStores)
+			.set({ managedGroups: ["ORDERS"] })
+			.where(eq(shoptifyStores.id, store.id));
+
+		const payouts = await listPayouts(db, store.id, { offset: 0, limit: 20 });
+		expect(payouts.rows).toEqual([]);
+		expect(payouts.totalCount).toBe(0);
+
+		const summary = await financeSummary(db, { storeId: store.id });
+		expect(summary.orderCount).toBe(0);
+		expect(summary.revenue).toBe(0);
+		expect(summary.payoutsByStatus).toEqual({});
+
+		await expect(
+			setOrderExpenses(ctx, { orderId, revenue: 9000 }),
+		).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
+		await expect(
+			recordPayout(ctx, {
+				storeId: store.id,
+				shopifyPayoutId: "gid://shopify/PaymentPayout/3",
+				amount: 1000,
+				currency: "USD",
+			}),
+		).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
 	});
 });

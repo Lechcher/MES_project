@@ -18,6 +18,7 @@
   "shell": {
     "nav": {
       "home": "Trang chủ",
+      "jobsOverview": "Tổng quan công việc",
       "noDepartment": "Không có phòng ban",
       "noRole": "Không có vai trò",
       "signOut": "Đăng xuất",
@@ -175,6 +176,7 @@
       },
       "unassigned": "Chưa phân công",
       "moving": "Đang di chuyển…",
+      "moveLabel": "Di chuyển phiếu",
       "laneEmpty": "Không có phiếu trong cột này",
       "dropHere": "Thả vào đây",
       "cancelZone": "Thả vào đây để hủy phiếu",
@@ -856,6 +858,7 @@
       "no": "Không",
       "edit": "Sửa",
       "resetPassword": "Đặt lại mật khẩu",
+      "permissions": "Quyền",
       "deactivate": "Vô hiệu hóa",
       "created": "Đã tạo người dùng; bản ghi nhật ký đã được ghi.",
       "updated": "Đã cập nhật người dùng; bản ghi nhật ký đã được ghi.",
@@ -866,7 +869,8 @@
       "fieldEmail": "Email",
       "fieldInitialPassword": "Mật khẩu ban đầu",
       "fieldDepartment": "Phòng ban",
-      "noDepartment": "Không có phòng ban",
+      "departmentPlaceholder": "Chọn phòng ban",
+      "departmentRequired": "Mỗi người dùng bắt buộc phải có phòng ban.",
       "fieldRole": "Vai trò",
       "fieldActive": "Đang hoạt động",
       "createTitle": "Tạo người dùng",
@@ -925,7 +929,55 @@
       "emptyDescription": "Chưa có vai trò nào được đăng ký.",
       "grantedCount": "Đã cấp {count} quyền",
       "grantedMsg": "Đã cấp {permission} cho {role}.",
-      "revokedMsg": "Đã thu hồi {permission} từ {role}."
+      "revokedMsg": "Đã thu hồi {permission} từ {role}.",
+      "searchLabel": "Tìm trong ma trận quyền",
+      "searchPlaceholder": "Mã quyền, tên hoặc mô tả",
+      "showingCount": "Đang hiện {shown}/{total}",
+      "permissionColumn": "Quyền",
+      "systemBadge": "Hệ thống",
+      "customBadge": "Tùy chỉnh",
+      "createRole": "Vai trò tùy chỉnh mới",
+      "deleteRole": "Xóa",
+      "editRole": "Sửa",
+      "scopeLabel": "Phạm vi: {scope}",
+      "memberCount": "{count} thành viên",
+      "bulkGrant": "Cấp quyền",
+      "bulkGrantVisible": "Cấp {count} quyền đang hiện",
+      "bulkRevoke": "Thu hồi quyền",
+      "bulkRevokeVisible": "Thu hồi {count} quyền đang hiện",
+      "bulkGrantAll": "Cấp tất cả cho {role}",
+      "bulkGrantModule": "Cấp {module} ({count}) cho {role}",
+      "cancel": "Hủy",
+      "confirmTitle": "Xác nhận thay đổi quyền",
+      "confirmApply": "Áp dụng",
+      "roleDeletedMsg": "Đã xóa vai trò {role}.",
+      "systemRolesFixed": "Vai trò hệ thống giữ nguyên bộ quyền theo tài liệu: {roles}.",
+      "noCustomRoles": "Chưa có vai trò tùy chỉnh nào.",
+      "customRolesTitle": "Vai trò tùy chỉnh",
+      "customRolesDescription": "Tạo vai trò rồi cấp hoặc thu hồi quyền theo từng mô-đun. Vai trò tùy chỉnh có thể sửa và xóa; vai trò hệ thống thì cố định.",
+      "openOverrides": "Mở ghi đè",
+      "createRoleTitle": "Vai trò mới",
+      "editRoleTitle": "Sửa vai trò",
+      "roleDialogDescription": "Đặt mã, tên và phạm vi dữ liệu cho vai trò. Quyền sẽ được cấp sau, theo từng mô-đun.",
+      "roleNameLabel": "Tên",
+      "roleDescriptionLabel": "Mô tả",
+      "roleCodeLabel": "Mã vai trò",
+      "roleScopeLabel": "Phạm vi dữ liệu",
+      "scopeOption": "{scope}",
+      "saveRole": "Lưu vai trò",
+      "roleCreatedMsg": "Đã tạo vai trò {role}.",
+      "roleUpdatedMsg": "Đã cập nhật vai trò {role}.",
+      "userIdLabel": "Mã người dùng",
+      "userOverridesTitle": "Ghi đè quyền theo người dùng",
+      "userOverridesDescription": "Nhập mã người dùng, rồi đặt cấp hoặc từ chối cho từng quyền. Từ chối luôn thắng quyền của vai trò.",
+      "denyLabel": "Từ chối",
+      "grantLabel": "Cấp",
+      "effectiveBadge": "Hiệu lực",
+      "effectiveCount": "{count} quyền",
+      "overridesSavedMsg": "Đã lưu ghi đè quyền.",
+      "saveOverrides": "Lưu ghi đè",
+      "grantedManyMsg": "Đã cấp {count} quyền cho {role}.",
+      "revokedManyMsg": "Đã thu hồi {count} quyền từ {role}."
     },
     "telegram": {
       "title": "Webhook Telegram",
@@ -961,7 +1013,8 @@
       "colOld": "Giá trị cũ",
       "colNew": "Giá trị mới",
       "colIp": "Địa chỉ IP",
-      "systemActor": "hệ thống"
+      "systemActor": "hệ thống",
+      "details": "Chi tiết"
     },
     "telegramBot": {
       "title": "Bot Telegram",
@@ -1040,7 +1093,8 @@
       "colResourceId": "Mã tài nguyên",
       "colNew": "Giá trị mới",
       "colIp": "Địa chỉ IP",
-      "systemActor": "hệ thống"
+      "systemActor": "hệ thống",
+      "details": "Chi tiết"
     },
     "summary": {
       "loading": "Đang tải hoạt động mô-đun…",
@@ -1142,7 +1196,8 @@
       "KPI_OVERDUE_TICKET": "Phiếu quá hạn",
       "KPI_RETURNED_TICKET": "Báo cáo bị trả lại",
       "KPI_EXTENSION_REQUEST": "Yêu cầu gia hạn",
-      "KPI_UNAPPROVED_LEAVE": "Nghỉ muộn, về sớm hoặc không phép"
+      "KPI_UNAPPROVED_LEAVE": "Nghỉ muộn, về sớm hoặc không phép",
+      "KPI_VIOLATION_TICKET": "Phiếu vi phạm đã xác nhận"
     },
     "exportFormats": {
       "PDF": "PDF",
@@ -1178,23 +1233,108 @@
         "currency": "Tiền tệ",
         "status": "Trạng thái",
         "lastSync": "Đồng bộ gần nhất",
-        "actions": "Thao tác"
+        "actions": "Thao tác",
+        "webhooks": "Webhook",
+        "timezone": "Múi giờ"
       },
       "empty": "Chưa kết nối cửa hàng nào.",
       "status": {
         "active": "Hoạt động",
-        "inactive": "Ngừng"
+        "inactive": "Ngừng",
+        "archived": "Đã lưu trữ"
       },
-      "deactivate": "Ngừng kích hoạt",
+      "deactivate": "Lưu trữ",
       "connect": {
         "title": "Kết nối cửa hàng",
         "domain": "Tên miền Shop",
         "oauth": "Kết nối bằng OAuth",
         "token": "Offline access token",
-        "tokenSubmit": "Kết nối bằng token"
+        "tokenSubmit": "Kết nối bằng token",
+        "developmentHelp": "Development: OAuth cần callback HTTPS công khai qua tunnel đã đăng ký trong Shopify app. Nếu chỉ chạy trên localhost, hãy dùng manual offline token."
       },
       "token": {
-        "title": "Kết nối bằng Custom App token"
+        "title": "Kết nối bằng Custom App token",
+        "developmentHelp": "Development: manual token hoạt động trên localhost mà không cần OAuth credentials. Đồng bộ qua webhook bị tắt cho đến khi bạn kết nối lại với client secret và callback HTTPS công khai."
+      },
+      "outcome": {
+        "connectedTitle": "Đã kết nối cửa hàng",
+        "connected": "Đã kết nối {shop} và làm mới danh sách cửa hàng.",
+        "failedTitle": "Kết nối cần được kiểm tra",
+        "errors": {
+          "OAUTH_CONFIGURATION_INVALID": "Shopify chưa được cấu hình cho phương thức kết nối này. Kiểm tra credentials và callback HTTPS công khai rồi thử lại.",
+          "OAUTH_CALLBACK_REJECTED": "Shopify đã từ chối callback kết nối. Kiểm tra tên miền cửa hàng và cấu hình app rồi bắt đầu lại.",
+          "OAUTH_STATE_MISMATCH": "Trạng thái OAuth không khớp. Hãy bắt đầu kết nối lại từ màn hình này.",
+          "OAUTH_STATE_EXPIRED": "Phiên kết nối OAuth đã hết hạn. Hãy bắt đầu lại từ màn hình này.",
+          "OAUTH_HMAC_INVALID": "Chữ ký callback OAuth bị thiếu hoặc không hợp lệ. Hãy bắt đầu kết nối lại từ màn hình này.",
+          "OAUTH_TOKEN_EXCHANGE_FAILED": "Shopify không thể đổi authorization code. Kiểm tra app credentials và bắt đầu kết nối lại.",
+          "OAUTH_CONNECTION_FAILED": "Kết nối Shopify thất bại do lỗi không mong đợi. Hãy thử lại hoặc liên hệ quản trị viên."
+        }
+      },
+      "activeTitle": "Cửa hàng đang hoạt động",
+      "addStore": "Thêm cửa hàng",
+      "addStoreTitle": "Thêm cửa hàng Shopify",
+      "addStoreDescription": "Kết nối bằng OAuth, hoặc dùng access token của Custom App khi chạy localhost. Mỗi cửa hàng đã kết nối đều quản lý toàn bộ phân hệ thương mại.",
+      "methods": {
+        "oauth": "OAuth",
+        "token": "Token thủ công"
+      },
+      "restore": "Khôi phục",
+      "delete": "Xoá",
+      "archivedTitle": "Cửa hàng đã lưu trữ",
+      "deleteTitle": "Xoá vĩnh viễn {store}",
+      "deleteDescription": "Thao tác này xoá cửa hàng cùng đơn hàng, fulfillment, hoàn tiền, sản phẩm, biến thể, payout, chi phí đơn và quy tắc tự động hoá theo cửa hàng. Không thể hoàn tác.",
+      "deleteConfirmLabel": "Nhập {shop} để xác nhận",
+      "deleteConfirmAction": "Xoá vĩnh viễn",
+      "deleteCleanupWarning": "Đã xoá {shop}, nhưng dọn webhook thất bại; hãy xoá các subscription còn lại trong Shopify admin.",
+      "deleted": "Đã xoá vĩnh viễn {shop}.",
+      "cancel": "Huỷ",
+      "details": "Chi tiết",
+      "webhookStatus": {
+        "ok": "Bình thường",
+        "attention": "Cần sửa ({count})",
+        "unknown": "Chưa kiểm tra"
+      },
+      "detail": {
+        "title": "Chi tiết cửa hàng — {store}",
+        "description": "Hồ sơ cửa hàng, kết nối và tình trạng webhook của {shop}.",
+        "profileTitle": "Hồ sơ cửa hàng",
+        "connectionTitle": "Kết nối",
+        "fields": {
+          "primaryDomain": "Tên miền chính",
+          "country": "Quốc gia",
+          "plan": "Gói dịch vụ",
+          "contactEmail": "Email liên hệ",
+          "connectedAt": "Đã kết nối",
+          "profileSynced": "Đọc hồ sơ lúc"
+        },
+        "token": "Access token",
+        "tokenValid": "Hợp lệ",
+        "tokenInvalid": "Bị từ chối",
+        "checkedAt": "Kiểm tra lúc",
+        "grantedScopes": "Quyền đã cấp",
+        "missingScopes": "Quyền còn thiếu",
+        "scopeCount": "{count} quyền",
+        "callbackUrl": "Địa chỉ callback",
+        "notConfigured": "Chưa cấu hình",
+        "registeredTopics": "Chủ đề đã đăng ký",
+        "missingTopics": "Chủ đề còn thiếu",
+        "topicCount": "{count} chủ đề",
+        "staleWebhooks": "Webhook cũ hoặc trùng",
+        "none": "Không có",
+        "neverChecked": "Chưa từng",
+        "checking": "Đang kiểm tra kết nối…",
+        "check": "Kiểm tra kết nối",
+        "refresh": "Đọc lại hồ sơ",
+        "refreshing": "Đang đọc…",
+        "repair": "Sửa webhook",
+        "repairing": "Đang sửa…",
+        "close": "Đóng",
+        "refreshed": "Đã đọc lại hồ sơ cửa hàng từ Shopify.",
+        "repaired": "Đã sửa webhook: tạo {created}, xoá {removed}.",
+        "repairedWithFailures": "Đã sửa webhook: tạo {created}, xoá {removed}. Bị từ chối: {topics}.",
+        "sync": "Đồng bộ đơn",
+        "syncing": "Đang đồng bộ…",
+        "synced": "Đã đồng bộ {imported} đơn từ Shopify."
       }
     },
     "orders": {
@@ -1203,14 +1343,17 @@
       "description": "Mọi đơn hàng trên các cửa hàng bạn được cấp quyền, với xử lý hàng loạt.",
       "export": "Xuất file",
       "filters": {
-        "search": "Tìm kiếm",
+        "search": "Search",
         "fulfillment": "Xử lý",
         "open": "Chưa xử lý",
         "all": "Tất cả",
         "fulfilled": "Đã xử lý",
         "unfulfilled": "Chưa xử lý",
         "store": "Cửa hàng",
-        "allStores": "Mọi cửa hàng"
+        "allStores": "Mọi cửa hàng",
+        "searchPlaceholder": "Order, customer, product",
+        "payment": "Payment",
+        "returns": "Returns"
       },
       "loading": "Đang tải đơn hàng…",
       "empty": "Không có đơn hàng nào khớp bộ lọc.",
@@ -1221,7 +1364,11 @@
         "financial": "Tài chính",
         "fulfillment": "Xử lý",
         "total": "Tổng",
-        "created": "Tạo lúc"
+        "created": "Tạo lúc",
+        "orderStatus": "Order status",
+        "payment": "Payment",
+        "returns": "Returns",
+        "actions": "Actions"
       },
       "selectAll": "Chọn mọi đơn chưa xử lý",
       "selectOrder": "Chọn đơn {order}",
@@ -1232,7 +1379,129 @@
         "number": "Mã vận đơn",
         "url": "URL vận đơn"
       },
-      "fulfillSelected": "Xử lý {count} đơn đã chọn"
+      "fulfillSelected": "Xử lý {count} đơn đã chọn",
+      "sections": {
+        "board": "Bảng đơn",
+        "drafts": "Đơn nháp",
+        "abandoned": "Giỏ bỏ quên"
+      },
+      "views": {
+        "label": "Order views",
+        "open": "Open",
+        "unfulfilled": "Unfulfilled",
+        "unpaid": "Unpaid",
+        "archived": "Archived",
+        "all": "All"
+      },
+      "menu": {
+        "view": "View order",
+        "archive": "Archive",
+        "unarchive": "Unarchive",
+        "markPaid": "Mark as paid",
+        "hold": "Hold fulfillment",
+        "release": "Release hold",
+        "cancel": "Cancel order"
+      },
+      "actions": {
+        "reason": "Reason",
+        "note": "Note",
+        "restock": "Restock inventory",
+        "notifyCustomer": "Notify the customer",
+        "noRefund": "Cancelling from MES never issues a refund; refunds stay in Shopify admin.",
+        "cancelAction": "Close",
+        "confirm": "Confirm",
+        "working": "Working…",
+        "archive": {
+          "title": "Archive order {order}?",
+          "description": "An archived order leaves the open views until it is unarchived.",
+          "confirm": "The order will be archived in its store and hidden from the open views."
+        },
+        "unarchive": {
+          "title": "Unarchive order {order}?",
+          "description": "The order returns to the open views.",
+          "confirm": "The order will be reopened in its store."
+        },
+        "markPaid": {
+          "title": "Mark order {order} as paid?",
+          "description": "Use this for payment collected outside checkout.",
+          "confirm": "The store will record the payment and the timeline will show it."
+        },
+        "cancel": {
+          "title": "Cancel order {order}?",
+          "description": "Cancelling is permanent for the order. No refund is issued from MES.",
+          "confirm": "The order will be cancelled in its store."
+        },
+        "hold": {
+          "title": "Hold fulfillment for {order}?",
+          "description": "Held orders cannot be fulfilled until the hold is released.",
+          "confirm": "Every open fulfillment will be held."
+        },
+        "release": {
+          "title": "Release the hold on {order}?",
+          "description": "Releasing lets the order be fulfilled again.",
+          "confirm": "Every hold on this order will be released."
+        }
+      },
+      "detail": {
+        "title": "Order {order}",
+        "description": "Live detail from the store: items, money, history, and the actions the store allows.",
+        "loading": "Loading the order…",
+        "risk": "Risk: {recommendation}",
+        "money": {
+          "title": "Money",
+          "subtotal": "Subtotal",
+          "discount": "Discounts",
+          "shipping": "Shipping",
+          "tax": "Tax",
+          "total": "Total",
+          "refunded": "Refunded",
+          "outstanding": "Outstanding",
+          "presentment": "Customer paid ({currency})"
+        },
+        "customer": {
+          "title": "Customer"
+        },
+        "addresses": {
+          "title": "Addresses",
+          "shipping": "Shipping",
+          "billing": "Billing"
+        },
+        "lineItems": {
+          "title": "Items",
+          "item": "Item",
+          "sku": "SKU",
+          "quantity": "Qty",
+          "unitPrice": "Unit price",
+          "total": "Total"
+        },
+        "fulfil": {
+          "title": "Fulfil items",
+          "hint": "Enter how many units to ship; the rest stays fulfillable.",
+          "remaining": "Remaining",
+          "quantity": "Ship",
+          "quantityFor": "Quantity for {item}",
+          "company": "Tracking company",
+          "number": "Tracking number",
+          "url": "Tracking URL",
+          "submit": "Fulfil {count} line(s)",
+          "trackingRequired": "Enter a tracking company and number before fulfilling."
+        },
+        "history": {
+          "fulfillments": "Fulfillments",
+          "refunds": "Refunds",
+          "returns": "Returns",
+          "timeline": "Timeline",
+          "none": "Nothing yet"
+        },
+        "actions": {
+          "archive": "Archive",
+          "unarchive": "Unarchive",
+          "markPaid": "Mark as paid",
+          "hold": "Hold",
+          "release": "Release",
+          "cancel": "Cancel order"
+        }
+      }
     },
     "catalog": {
       "eyebrow": "Thương mại",
@@ -1254,7 +1523,27 @@
       "edit": "Sửa",
       "editQuantity": "Số lượng tồn",
       "editPrice": "Giá",
-      "syncAll": "Áp dụng cho mọi biến thể {sku}"
+      "syncAll": "Áp dụng cho mọi biến thể {sku}",
+      "addProduct": "Thêm sản phẩm",
+      "createTitle": "Thêm sản phẩm",
+      "createDescription": "Sản phẩm được tạo trong Shopify và hiển thị ngay trên bảng danh mục.",
+      "editProduct": "Sửa sản phẩm",
+      "editTitle": "Sửa sản phẩm",
+      "editDescription": "Cập nhật tên, định danh và trạng thái xuất bản của sản phẩm.",
+      "deleteProduct": "Xoá sản phẩm",
+      "deleteTitle": "Xoá {title}?",
+      "deleteDescription": "Sản phẩm sẽ bị xoá trong Shopify và khỏi bảng. Không thể hoàn tác.",
+      "fieldTitle": "Tên",
+      "fieldHandle": "Định danh",
+      "fieldStatus": "Trạng thái",
+      "fieldDescription": "Mô tả (HTML)",
+      "save": "Lưu",
+      "confirmDelete": "Xoá",
+      "status": {
+        "DRAFT": "Nháp",
+        "ACTIVE": "Đang bán",
+        "ARCHIVED": "Lưu trữ"
+      }
     },
     "customers": {
       "eyebrow": "Thương mại",
@@ -1275,7 +1564,12 @@
       "review": "Xem xét",
       "notes": "Ghi chú",
       "blacklistAction": "Thêm vào danh sách đen",
-      "clearAction": "Xóa cờ"
+      "clearAction": "Xóa cờ",
+      "sections": {
+        "profiles": "Hồ sơ",
+        "segments": "Phân khúc",
+        "companies": "Công ty"
+      }
     },
     "finance": {
       "eyebrow": "Thương mại",
@@ -1334,11 +1628,417 @@
         "detail": "Chi tiết hành động",
         "detailPlaceholder": "FRAUD_RISK / SHOPTIFY_LOW_STOCK",
         "condition": "Trường điều kiện",
-        "save": "Lưu quy tắc"
+        "save": "Lưu quy tắc",
+        "operator": "Toán tử",
+        "value": "Giá trị",
+        "exceptionReason": "Lý do ngoại lệ",
+        "template": "Thông báo",
+        "note": "Ghi chú nội bộ",
+        "notePlaceholder": "Chỉ đội ngũ nhìn thấy",
+        "conditionPlaceholder": "Không điều kiện"
       }
     },
     "noAccessTitle": "Không có quyền Shopify",
-    "noAccessDescription": "Ứng dụng Shopify bị ẩn với vai trò của bạn. Quyền thương mại được cấp cho các vai trò kỹ thuật qua ma trận phân quyền."
+    "noAccessDescription": "Ứng dụng Shopify bị ẩn với vai trò của bạn. Quyền thương mại được cấp cho các vai trò kỹ thuật qua ma trận phân quyền.",
+    "management": {
+      "store": "Cửa hàng",
+      "chooseStore": "Chọn cửa hàng",
+      "noStores": "Chưa có cửa hàng Shopify đang hoạt động",
+      "noStoresHint": "Hãy kết nối và kích hoạt cửa hàng ở màn hình Cửa hàng trước.",
+      "previous": "Trước",
+      "next": "Sau"
+    },
+    "products": {
+      "title": "Sản phẩm",
+      "sections": {
+        "catalog": "Danh mục",
+        "collections": "Bộ sưu tập",
+        "inventory": "Tồn kho",
+        "purchaseOrders": "Đơn nhập hàng",
+        "transfers": "Chuyển kho",
+        "giftCards": "Thẻ quà tặng"
+      }
+    },
+    "drafts": {
+      "title": "Đơn nháp",
+      "description": "Đơn chưa hoàn tất; sẽ trở thành đơn thật khi hoàn tất trong Shopify.",
+      "search": "Tìm đơn nháp",
+      "create": "Tạo đơn nháp",
+      "complete": "Hoàn tất",
+      "delete": "Xoá",
+      "empty": "Không có đơn nháp",
+      "table": {
+        "name": "Đơn nháp",
+        "customer": "Khách hàng",
+        "items": "Mặt hàng",
+        "total": "Tổng",
+        "status": "Trạng thái",
+        "paymentTerms": "Điều khoản thanh toán"
+      },
+      "createTitle": "Tạo đơn nháp",
+      "createDescription": "Một dòng hàng tự do; dòng theo biến thể được thêm ở bảng đơn.",
+      "email": "Email khách hàng",
+      "note": "Ghi chú",
+      "item": "Tên mặt hàng",
+      "quantity": "Số lượng",
+      "unitPrice": "Đơn giá",
+      "invoice": "Hoá đơn",
+      "invoiceSent": "Đã gửi hoá đơn",
+      "invoiceTitle": "Gửi hoá đơn cho {name}",
+      "invoiceDescription": "Khách hàng nhận được liên kết thanh toán bảo mật cho đơn nháp này.",
+      "invoiceSubject": "Tiêu đề",
+      "invoiceMessage": "Lời nhắn",
+      "invoiceLink": "Liên kết hoá đơn",
+      "sendInvoice": "Gửi hoá đơn",
+      "sending": "Đang gửi…",
+      "markPaid": "Đánh dấu đã thanh toán",
+      "duplicate": "Nhân bản",
+      "paymentTerms": "Điều khoản thanh toán",
+      "dueInDays": "Số ngày đến hạn",
+      "dueDate": "Ngày đến hạn",
+      "depositPercent": "Đặt cọc %",
+      "calculate": "Tính tổng",
+      "calculated": "Tổng {total} · cần trả ngay {dueNow}",
+      "dueNow": "Đến hạn thanh toán",
+      "deposit": "Đặt cọc {percent}%",
+      "terms": {
+        "none": "Không có điều khoản",
+        "receipt": "Trả ngay khi nhận hoá đơn",
+        "net": "Trả trong {days} ngày",
+        "netDue": "Trả trong {days} ngày · hạn {date}",
+        "fixed": "Đến hạn {due}"
+      }
+    },
+    "checkouts": {
+      "title": "Giỏ hàng bỏ quên",
+      "description": "Giỏ khách đã bắt đầu nhưng chưa hoàn tất; mở liên kết khôi phục để theo dõi.",
+      "search": "Tìm giỏ hàng",
+      "recover": "Mở liên kết khôi phục",
+      "empty": "Không có giỏ hàng bỏ quên",
+      "table": {
+        "checkout": "Giỏ hàng",
+        "customer": "Khách hàng",
+        "items": "Mặt hàng",
+        "total": "Tổng"
+      },
+      "convert": "Create draft",
+      "copyLink": "Copy link",
+      "copied": "Copied"
+    },
+    "collections": {
+      "title": "Bộ sưu tập",
+      "description": "Bộ sưu tập thủ công và tự động, kèm số sản phẩm.",
+      "search": "Tìm bộ sưu tập",
+      "create": "Tạo bộ sưu tập",
+      "delete": "Xoá",
+      "empty": "Không có bộ sưu tập",
+      "table": {
+        "title": "Tên",
+        "handle": "Định danh",
+        "products": "Sản phẩm"
+      },
+      "createTitle": "Tạo bộ sưu tập",
+      "createDescription": "Shopify tự tạo định danh khi để trống.",
+      "descriptionLabel": "Mô tả (HTML)"
+    },
+    "inventory": {
+      "title": "Tồn kho",
+      "description": "Tồn kho theo địa điểm cho một biến thể, và điều chỉnh số lượng rõ ràng.",
+      "variant": "Biến thể",
+      "chooseVariant": "Chọn biến thể",
+      "location": "Địa điểm",
+      "chooseLocation": "Chọn địa điểm",
+      "empty": "Biến thể này chưa có mức tồn kho",
+      "table": {
+        "location": "Địa điểm",
+        "available": "Khả dụng",
+        "incoming": "Đang về",
+        "committed": "Đã giữ"
+      },
+      "delta": "Điều chỉnh",
+      "adjust": "Áp dụng điều chỉnh"
+    },
+    "purchaseOrders": {
+      "title": "Đơn nhập hàng",
+      "description": "Đơn nhập hàng như Shopify báo về.",
+      "search": "Tìm đơn nhập hàng",
+      "readOnly": "Chỉ đọc ở phiên bản API Shopify đã ghim; thao tác ghi chỉ có ở API unstable.",
+      "empty": "Không có đơn nhập hàng",
+      "table": {
+        "name": "Tên",
+        "status": "Trạng thái",
+        "origin": "Nguồn",
+        "destination": "Đích",
+        "items": "Dòng hàng"
+      }
+    },
+    "transfers": {
+      "title": "Chuyển kho",
+      "description": "Hàng chuyển giữa các địa điểm, từ nháp đến sẵn sàng gửi.",
+      "create": "Tạo chuyển kho",
+      "empty": "Không có chuyển kho",
+      "table": {
+        "name": "Chuyển kho",
+        "status": "Trạng thái",
+        "origin": "Nguồn",
+        "destination": "Đích",
+        "quantity": "Đã nhận"
+      },
+      "ready": "Đánh dấu sẵn sàng",
+      "cancel": "Huỷ",
+      "createTitle": "Tạo chuyển kho",
+      "createDescription": "Chuyển kho cần mặt hàng tồn kho, nguồn và đích.",
+      "inventoryItem": "ID mặt hàng tồn kho",
+      "quantity": "Số lượng",
+      "note": "Ghi chú"
+    },
+    "giftCards": {
+      "title": "Thẻ quà tặng",
+      "description": "Thẻ đã phát hành, số dư và trạng thái.",
+      "issue": "Phát hành thẻ",
+      "deactivate": "Vô hiệu hoá",
+      "empty": "Không có thẻ quà tặng",
+      "enabled": "Đang bật",
+      "disabled": "Đã tắt",
+      "table": {
+        "code": "Mã",
+        "balance": "Số dư",
+        "initial": "Giá trị ban đầu",
+        "status": "Trạng thái"
+      },
+      "issueTitle": "Phát hành thẻ quà tặng",
+      "issueDescription": "Thẻ được tạo trong Shopify và số dư được đọc lại.",
+      "amount": "Số tiền",
+      "currency": "Tiền tệ",
+      "expiresOn": "Hết hạn",
+      "note": "Ghi chú"
+    },
+    "segments": {
+      "title": "Phân khúc khách hàng",
+      "description": "Các phân khúc Shopify và thành viên hiện tại.",
+      "create": "Tạo phân khúc",
+      "delete": "Xoá",
+      "members": "Thành viên",
+      "empty": "Không có phân khúc",
+      "table": {
+        "name": "Tên",
+        "query": "Truy vấn",
+        "member": "Thành viên",
+        "email": "Email",
+        "spent": "Đã chi"
+      },
+      "createTitle": "Tạo phân khúc",
+      "createDescription": "Truy vấn dùng cú pháp phân khúc khách hàng của Shopify.",
+      "membersTitle": "Thành viên của {name}",
+      "noMembers": "Không có thành viên"
+    },
+    "companies": {
+      "title": "Công ty",
+      "description": "Công ty B2B và các địa điểm.",
+      "search": "Tìm công ty",
+      "create": "Tạo công ty",
+      "edit": "Lưu",
+      "empty": "Không có công ty",
+      "notB2b": "Công ty cần gói Shopify có bật B2B.",
+      "table": {
+        "name": "Tên",
+        "locations": "Địa điểm",
+        "note": "Ghi chú"
+      },
+      "createTitle": "Tạo công ty",
+      "editTitle": "Sửa công ty",
+      "createDescription": "Công ty là đơn vị mua hàng B2B của cửa hàng.",
+      "locationName": "Tên địa điểm đầu tiên"
+    },
+    "discounts": {
+      "title": "Giảm giá",
+      "description": "Giảm giá theo mã và tự động, kèm mức dùng và trạng thái.",
+      "search": "Tìm giảm giá",
+      "create": "Tạo giảm giá",
+      "edit": "Lưu",
+      "delete": "Xoá",
+      "activate": "Kích hoạt",
+      "deactivate": "Tạm dừng",
+      "empty": "Không có giảm giá",
+      "table": {
+        "title": "Tên",
+        "kind": "Loại",
+        "value": "Giá trị",
+        "status": "Trạng thái",
+        "usage": "Đã dùng"
+      },
+      "kind": {
+        "CODE_BASIC": "Mã · giảm tiền",
+        "AUTOMATIC_BASIC": "Tự động · giảm tiền",
+        "CODE_FREE_SHIPPING": "Mã · miễn phí vận chuyển",
+        "AUTOMATIC_FREE_SHIPPING": "Tự động · miễn phí vận chuyển"
+      },
+      "createTitle": "Tạo giảm giá",
+      "editTitle": "Sửa giảm giá",
+      "createDescription": "Theo phần trăm hoặc số tiền cố định; giảm giá hết hạn chỉ đọc.",
+      "code": "Mã",
+      "percentage": "Giảm theo %",
+      "amount": "Giảm theo tiền",
+      "currency": "Tiền tệ",
+      "startsAt": "Bắt đầu",
+      "endsAt": "Kết thúc"
+    },
+    "analytics": {
+      "title": "Phân tích thương mại",
+      "description": "Doanh thu, đơn hàng, sản phẩm, giảm giá, khách hàng và tồn kho trong kỳ đã chọn.",
+      "store": "Cửa hàng",
+      "allStores": "Mọi cửa hàng đủ điều kiện",
+      "from": "Từ",
+      "to": "Đến",
+      "revenue": "Doanh thu",
+      "orders": "Đơn hàng",
+      "averageOrderValue": "Giá trị đơn trung bình",
+      "abandoned": "Bỏ quên",
+      "abandonedValue": "{count} giỏ · {value}",
+      "ordersByStatus": "Đơn theo trạng thái thanh toán",
+      "status": "Trạng thái",
+      "count": "Số lượng",
+      "topProducts": "Sản phẩm bán chạy",
+      "product": "Sản phẩm",
+      "sku": "SKU",
+      "units": "Số lượng",
+      "discountUsage": "Mức dùng giảm giá",
+      "code": "Mã",
+      "amount": "Số tiền",
+      "customerGrowth": "Tăng trưởng khách hàng",
+      "period": "Kỳ",
+      "customers": "Khách hàng",
+      "inventoryRisk": "Tồn kho dưới mức tối thiểu",
+      "available": "Khả dụng",
+      "minimum": "Tối thiểu",
+      "empty": "Không có dữ liệu trong kỳ",
+      "backfillStore": "Cửa hàng nạp bổ sung",
+      "backfill": "Nạp đơn gần đây",
+      "backfillDone": "Đã nhập {imported} đơn từ {pages} trang.",
+      "backfillHint": "Chạy nạp đơn gần đây để có dữ liệu sản phẩm."
+    },
+    "nav": {
+      "label": "Các mục thương mại Shopify",
+      "stores": "Cửa hàng",
+      "orders": "Đơn hàng",
+      "products": "Sản phẩm",
+      "customers": "Khách hàng",
+      "discounts": "Giảm giá",
+      "analytics": "Phân tích",
+      "finance": "Tài chính",
+      "automation": "Tự động hoá"
+    },
+    "labels": {
+      "status": {
+        "ACTIVE": "Đang hoạt động",
+        "INACTIVE": "Tạm dừng",
+        "DRAFT": "Nháp",
+        "ARCHIVED": "Lưu trữ",
+        "SCHEDULED": "Đã lên lịch",
+        "PAID": "Đã thanh toán",
+        "PENDING": "Chờ xử lý",
+        "AUTHORIZED": "Đã uỷ quyền",
+        "PARTIALLY_PAID": "Thanh toán một phần",
+        "REFUNDED": "Đã hoàn tiền",
+        "PARTIALLY_REFUNDED": "Hoàn tiền một phần",
+        "VOIDED": "Đã huỷ",
+        "EXPIRED": "Hết hạn",
+        "FULFILLED": "Đã giao",
+        "UNFULFILLED": "Chưa giao",
+        "PARTIAL": "Giao một phần",
+        "RESTOCKED": "Đã nhập lại kho",
+        "IN_TRANSIT": "Đang vận chuyển",
+        "DELIVERED": "Đã giao đến",
+        "CANCELLED": "Đã huỷ",
+        "CANCELED": "Đã huỷ",
+        "READY_TO_SHIP": "Sẵn sàng gửi",
+        "RECEIVED": "Đã nhận",
+        "CLOSED": "Đã đóng",
+        "ORDERED": "Đã đặt hàng",
+        "FAILED": "Thất bại",
+        "OPEN": "Đang mở",
+        "PARTIALLY_FULFILLED": "Giao một phần",
+        "PENDING_FULFILLMENT": "Chờ giao hàng",
+        "IN_PROGRESS": "Đang xử lý",
+        "ON_HOLD": "Đang giữ",
+        "REQUEST_DECLINED": "Yêu cầu bị từ chối",
+        "FULFILLMENT_NOT_REQUIRED": "Không cần giao",
+        "NO_RETURN": "Không hoàn hàng",
+        "RETURN_REQUESTED": "Yêu cầu hoàn hàng",
+        "RETURNED": "Đã hoàn hàng",
+        "RETURN_FAILED": "Hoàn hàng thất bại",
+        "INSPECTION_COMPLETE": "Đã kiểm hàng",
+        "COMPLETED": "Đã hoàn tất",
+        "INVOICE_SENT": "Đã gửi hoá đơn"
+      },
+      "exception": {
+        "FRAUD_RISK": "Rủi ro gian lận",
+        "SHOPTIFY_LOW_STOCK": "Tồn kho thấp"
+      },
+      "trigger": {
+        "ORDER_CREATED": "Đơn hàng được tạo",
+        "ORDER_UPDATED": "Đơn hàng được cập nhật",
+        "ORDER_EXCEPTION": "Đơn hàng bị đánh dấu ngoại lệ",
+        "STOCK_LOW": "Tồn kho dưới mức tối thiểu",
+        "REFUND_CREATED": "Hoàn tiền được tạo",
+        "PAYOUT_FAILED": "Thanh toán thất bại"
+      },
+      "action": {
+        "flag_exception": "Đánh dấu ngoại lệ",
+        "annotate": "Thêm ghi chú nội bộ",
+        "notify": "Gửi thông báo"
+      },
+      "condition": {
+        "total_price": "Tổng đơn hàng",
+        "financial_status": "Trạng thái thanh toán",
+        "fulfillment_status": "Trạng thái giao hàng",
+        "customer_email": "Email khách hàng",
+        "has_exception": "Có ngoại lệ",
+        "store_id": "Cửa hàng"
+      },
+      "operator": {
+        "equals": "Bằng",
+        "not_equals": "Không bằng",
+        "gt": "Lớn hơn",
+        "gte": "Lớn hơn hoặc bằng",
+        "lt": "Nhỏ hơn",
+        "lte": "Nhỏ hơn hoặc bằng",
+        "contains": "Chứa"
+      },
+      "template": {
+        "SHOPTIFY_ORDER_CREATED": "Đơn mới",
+        "SHOPTIFY_ORDER_PAID": "Đơn đã thanh toán",
+        "SHOPTIFY_ORDER_FULFILLED": "Đơn đã giao",
+        "SHOPTIFY_ABANDONED_CHECKOUT": "Giỏ hàng bỏ quên",
+        "SHOPTIFY_LOW_STOCK": "Tồn kho thấp",
+        "SHOPTIFY_CUSTOMER_CREATED": "Khách hàng mới",
+        "SHOPTIFY_DISCOUNT_CHANGED": "Giảm giá thay đổi",
+        "SHOPTIFY_GIFT_CARD_ISSUED": "Thẻ quà tặng được phát hành"
+      },
+      "risk": {
+        "ACCEPT": "Chấp nhận",
+        "INVESTIGATE": "Cần điều tra",
+        "CANCEL": "Huỷ",
+        "NONE": "Không rủi ro"
+      },
+      "cancelReason": {
+        "CUSTOMER": "Khách đổi ý",
+        "DECLINED": "Thanh toán bị từ chối",
+        "FRAUD": "Nghi ngờ gian lận",
+        "INVENTORY": "Hết hàng",
+        "STAFF": "Nhân viên nhập sai",
+        "OTHER": "Khác"
+      },
+      "holdReason": {
+        "PAYMENT_PENDING": "Chờ thanh toán",
+        "HIGH_RISK": "Rủi ro gian lận cao",
+        "ADDRESS_ISSUE": "Địa chỉ cần sửa",
+        "OUT_OF_STOCK": "Hết hàng",
+        "DELIVERY_DATE_UNKNOWN": "Chưa rõ ngày giao",
+        "CUSTOMER_REQUEST": "Khách yêu cầu chờ",
+        "OTHER": "Khác"
+      }
+    }
   },
   "notifications": {
     "title": "Thông báo",
@@ -1378,7 +2078,16 @@
       "PENALTY_LEAVE_ASSIGNED": "Bạn bị ghi ngày nghỉ phạt {leaveCode} vào {workDate}",
       "VIOLATION_TICKET_SUBMITTED": "Phiếu vi phạm {violationTicketCode} chờ bạn xác nhận",
       "VIOLATION_TICKET_CONFIRMED": "Phiếu vi phạm {violationTicketCode} đã được xác nhận",
-      "VIOLATION_TICKET_REJECTED": "Phiếu vi phạm {violationTicketCode} bị từ chối"
+      "VIOLATION_TICKET_REJECTED": "Phiếu vi phạm {violationTicketCode} bị từ chối",
+      "SHOPTIFY_ORDER_CREATED": "Đơn mới {orderNumber} trên {shopDomain} ({total} {currency})",
+      "SHOPTIFY_ORDER_PAID": "Đơn {orderNumber} đã thanh toán trên {shopDomain}",
+      "SHOPTIFY_ORDER_FULFILLED": "Đơn {orderNumber} đã giao trên {shopDomain}",
+      "SHOPTIFY_ORDER_CANCELLED": "Đơn {orderNumber} đã huỷ trên {shopDomain}",
+      "SHOPTIFY_REFUND_CREATED": "Đã ghi nhận hoàn tiền {amount} {currency} cho đơn {orderId}",
+      "SHOPTIFY_ABANDONED_CHECKOUT": "Giỏ hàng bỏ quên {checkoutName} trên {shopDomain} ({total} {currency})",
+      "SHOPTIFY_CUSTOMER_CREATED": "Khách hàng mới {customerName} trên {shopDomain}",
+      "SHOPTIFY_DISCOUNT_CHANGED": "Giảm giá {discountTitle} vừa được cập nhật ({discountAction}) trên {shopDomain}",
+      "SHOPTIFY_GIFT_CARD_ISSUED": "Đã phát hành thẻ quà tặng đuôi {lastCharacters} trị giá {amount} {currency}"
     }
   },
   "bugReports": {

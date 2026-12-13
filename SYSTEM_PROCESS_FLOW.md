@@ -265,8 +265,9 @@ $$\text{Total Performance Score} = \text{Total Bonus Points (+)} - \text{Total P
 
 #### 1. Core Administration Functions:
 
-* **User Directory:** Manage accounts (View, Create, Edit, Reset Password, Soft Delete).
+* **User Directory:** Manage accounts (View, Create, Edit, Reset Password, Soft Delete) và đặt **quyền riêng theo từng người dùng** (cấp thêm hoặc thu hồi một quyền so với vai trò — thu hồi luôn thắng cấp).
 * **Org Structure Management:** Manage Departments/Divisions, configure the **Auto-forking Engine** mechanism.
+* **RBAC Permission Matrix:** Bảng ma trận vai trò × quyền, nhóm theo module; cấp/thu hồi từng quyền hoặc hàng loạt (có xác nhận); tạo **vai trò tùy chỉnh** bên cạnh 5 vai trò hệ thống (vai trò hệ thống không xóa được, mang phạm vi dữ liệu mặc định). Mọi thay đổi có hiệu lực ngay ở server, không cần triển khai lại, và được ghi vào nhật ký kiểm toán.
 * **System Audit Logs:** Record the entire history of technical interventions (User, Action, Field Changes, Timestamp, IP Address).
 * **Telegram Webhook Settings:** Configure the Telegram Bot, alert group Chat ID, and Webhook URL endpoints.
 
@@ -277,6 +278,7 @@ $$\text{Total Performance Score} = \text{Total Bonus Points (+)} - \text{Total P
 
 * **HR Manager:** Sees the *User Directory* menu for personnel management; the RBAC and Webhook menus are hidden.
 * **Technical Lead / Super Admin:** Shows 100% of all the technical configuration menus.
+* **Ghi chú quyền hạn:** Menu hiển thị theo **tập quyền hiệu lực** của người dùng (vai trò + quyền riêng), nên việc cấp/thu hồi quyền trong ma trận RBAC thay đổi ngay những gì ứng dụng hiển thị — không cần bản triển khai mới.
 
 ---
 

@@ -7,6 +7,8 @@
  * stringified JSON.
  */
 
+import type { ShoptifyStoreGroup } from "../../db/enums";
+import { SHOPTIFY_STORE_GROUPS } from "../../db/enums";
 import type {
 	ShoptifyAutomationRuleRow,
 	ShoptifyCustomerRow,
@@ -26,19 +28,86 @@ export interface ShoptifyStoreShape {
 	shopDomain: string;
 	currency: string;
 	scopes: string[] | null;
+	managedGroups: ShoptifyStoreGroup[];
+	ianaTimezone: string | null;
+	countryCode: string | null;
+	primaryDomain: string | null;
+	contactEmail: string | null;
+	planName: string | null;
+	profileSyncedAt: Date | null;
+	webhookCheckedAt: Date | null;
+	webhookCallbackUrl: string | null;
+	webhookMissingTopics: string[];
+	webhookStaleCount: number;
 	isActive: boolean;
 	lastSyncAt: Date | null;
 	createdAt: Date;
 	updatedAt: Date;
 }
 
+interface StoredWebhookSummary {
+	checkedAt: Date | null;
+	callbackUrl: string | null;
+	missingTopics: string[];
+	staleCount: number;
+}
+
+/** Parse the stored webhook inspection JSON; corrupt text reads as never checked. */
+function storedWebhookSummary(value: string | null): StoredWebhookSummary {
+	if (!value) {
+		return {
+			checkedAt: null,
+			callbackUrl: null,
+			missingTopics: [],
+			staleCount: 0,
+		};
+	}
+	try {
+		const parsed = JSON.parse(value) as {
+			checkedAt?: string;
+			callbackUrl?: string | null;
+			missingTopics?: string[];
+			staleCount?: number;
+		};
+		return {
+			checkedAt: parsed.checkedAt ? new Date(parsed.checkedAt) : null,
+			callbackUrl: parsed.callbackUrl ?? null,
+			missingTopics: Array.isArray(parsed.missingTopics)
+				? parsed.missingTopics
+				: [],
+			staleCount: parsed.staleCount ?? 0,
+		};
+	} catch {
+		return {
+			checkedAt: null,
+			callbackUrl: null,
+			missingTopics: [],
+			staleCount: 0,
+		};
+	}
+}
+
 export function toStore(row: ShoptifyStoreRow): ShoptifyStoreShape {
+	const webhook = storedWebhookSummary(row.webhookHealth);
 	return {
 		id: row.id,
 		name: row.name,
 		shopDomain: row.shopDomain,
 		currency: row.currency,
 		scopes: row.scopes ? row.scopes.split(",").filter(Boolean) : null,
+		managedGroups: SHOPTIFY_STORE_GROUPS.filter((group) =>
+			row.managedGroups.includes(group),
+		),
+		ianaTimezone: row.ianaTimezone ?? null,
+		countryCode: row.countryCode ?? null,
+		primaryDomain: row.primaryDomain ?? null,
+		contactEmail: row.contactEmail ?? null,
+		planName: row.planName ?? null,
+		profileSyncedAt: row.profileSyncedAt ?? null,
+		webhookCheckedAt: webhook.checkedAt,
+		webhookCallbackUrl: webhook.callbackUrl,
+		webhookMissingTopics: webhook.missingTopics,
+		webhookStaleCount: webhook.staleCount,
 		isActive: row.isActive,
 		lastSyncAt: row.lastSyncAt ?? null,
 		createdAt: row.createdAt,
@@ -105,8 +174,19 @@ export interface ShoptifyOrderShape {
 	shippingAddress: unknown | null;
 	financialStatus: string | null;
 	fulfillmentStatus: string | null;
+	/** Admin order status: OPEN, ARCHIVED, or CANCELED. */
+	orderStatus: string;
+	/** Display-grade payment status from the live read, e.g. PARTIALLY_PAID. */
+	paymentStatus: string | null;
+	/** Return status from the live read, e.g. RETURN_REQUESTED. */
+	returnStatus: string | null;
 	totalPrice: number;
 	currency: string;
+	/** Presentment money when the customer paid in another currency. */
+	presentmentCurrency: string | null;
+	presentmentTotal: number | null;
+	cancelledAt: Date | null;
+	closedAt: Date | null;
 	tags: string[] | null;
 	note: string | null;
 	hasException: boolean;
@@ -139,8 +219,15 @@ export function toOrder(
 		shippingAddress: parseJson(row.shippingAddress),
 		financialStatus: row.financialStatus,
 		fulfillmentStatus: row.fulfillmentStatus,
+		orderStatus: row.orderStatus,
+		paymentStatus: row.paymentStatus,
+		returnStatus: row.returnStatus,
 		totalPrice: row.totalPrice,
 		currency: row.currency,
+		presentmentCurrency: row.presentmentCurrency,
+		presentmentTotal: row.presentmentTotal,
+		cancelledAt: row.cancelledAt,
+		closedAt: row.closedAt,
 		tags: row.tags ? row.tags.split(",").filter(Boolean) : null,
 		note: row.note,
 		hasException: row.hasException,

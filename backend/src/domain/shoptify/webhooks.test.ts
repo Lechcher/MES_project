@@ -78,6 +78,8 @@ describe("webhookHeaders", () => {
 			topic: "orders/create",
 			shopDomain: "shop.myshopify.com",
 			hmacHeader: "sig",
+			webhookId: null,
+			timestamp: null,
 		});
 	});
 });
@@ -131,7 +133,7 @@ describe("intakeWebhook", () => {
 		expect(published).toEqual([]);
 	});
 
-	test("answers 404 for an unknown shop and 400 for malformed JSON", async () => {
+	test("hides an unknown shop behind 401 and rejects malformed JSON with 400", async () => {
 		const { rawBody, hmacHeader } = signedRequest("{}");
 		const unknown = await intakeWebhook(
 			{ resolveStore: async () => null, publish: async () => {} },
@@ -142,7 +144,8 @@ describe("intakeWebhook", () => {
 				hmacHeader,
 			},
 		);
-		expect(unknown.status).toBe(404);
+		// Uniform 401: an unauthenticated caller cannot probe connected shops.
+		expect(unknown.status).toBe(401);
 
 		const { rawBody: body, hmacHeader: sig } = signedRequest("not-json");
 		const malformed = await intakeWebhook(

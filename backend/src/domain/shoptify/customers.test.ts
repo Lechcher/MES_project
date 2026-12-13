@@ -9,10 +9,15 @@ import {
 	systemAuditLogs,
 	user,
 } from "../../db/schema";
-import { createTestDatabase, type TestDatabase } from "../../db/test-db";
+import {
+	createTestDatabase,
+	TEST_DEPARTMENT_ID,
+	type TestDatabase,
+} from "../../db/test-db";
 import { createContext } from "../../graphql/context";
 import {
 	listCustomers,
+	recomputeCustomerTotals,
 	refreshCustomerForOrder,
 	setCustomerFlags,
 } from "./customers";
@@ -40,6 +45,7 @@ async function setup() {
 		name: "Admin",
 		email: "admin@example.com",
 		userCode: "ADMIN-1",
+		departmentId: TEST_DEPARTMENT_ID,
 	});
 	return { db, adminId, config: loadConfig({ NODE_ENV: "test" }) };
 }
@@ -186,5 +192,75 @@ describe("customer flags", () => {
 			.from(shoptifyCustomers)
 			.where(eq(shoptifyCustomers.id, customerId));
 		expect(profile.isBlacklisted).toBe(true);
+	});
+});
+
+describe("customer management groups", () => {
+	async function hiddenBuyer(db: DatabaseHandle) {
+		await seedSameBuyerTwoStores(db);
+		await refreshCustomerForOrder(db, {
+			email: "buyer@example.com",
+			orderTotal: 3000,
+		});
+		await refreshCustomerForOrder(db, {
+			email: "buyer@example.com",
+			orderTotal: 4550,
+		});
+		const [customer] = await db.select().from(shoptifyCustomers);
+		await db
+			.update(shoptifyStores)
+			.set({ managedGroups: ["ORDERS"] })
+			.where(eq(shoptifyStores.shopDomain, "store-b.myshopify.com"));
+		await recomputeCustomerTotals(db, customer?.id ?? "");
+		return customer;
+	}
+
+	test("aggregates exclude orders from stores outside CUSTOMERS", async () => {
+		const { db } = await setup();
+		await hiddenBuyer(db);
+
+		const { rows } = await listCustomers(db, {}, { offset: 0, limit: 20 });
+		expect(rows).toHaveLength(1);
+		expect(rows[0]?.totalOrdersCount).toBe(1);
+		expect(rows[0]?.totalSpent).toBe(3000);
+	});
+
+	test("a profile with no contributing order is not listed or flaggable", async () => {
+		const { db, adminId, config } = await setup();
+		const customer = await hiddenBuyer(db);
+		await db
+			.update(shoptifyStores)
+			.set({ managedGroups: ["ORDERS"] })
+			.where(eq(shoptifyStores.shopDomain, "store-a.myshopify.com"));
+		await recomputeCustomerTotals(db, customer?.id ?? "");
+
+		const { rows, totalCount } = await listCustomers(
+			db,
+			{},
+			{ offset: 0, limit: 20 },
+		);
+		expect(rows).toEqual([]);
+		expect(totalCount).toBe(0);
+
+		const ctx = createContext({
+			db,
+			config,
+			request: { ipAddress: null, userAgent: "test" },
+			viewer: {
+				id: adminId,
+				userCode: "ADMIN-1",
+				fullName: "Admin",
+				email: "admin@example.com",
+				departmentId: null,
+				isActive: true,
+				roleCodes: ["SUPER_ADMIN"],
+			},
+		});
+		await expect(
+			setCustomerFlags(ctx, {
+				customerId: customer?.id ?? "",
+				isBlacklisted: true,
+			}),
+		).rejects.toMatchObject({ code: "NOT_FOUND" });
 	});
 });

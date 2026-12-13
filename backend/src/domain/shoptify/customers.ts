@@ -8,13 +8,29 @@
  * this module handles and never drift.
  */
 
-import { and, eq, or, sql } from "drizzle-orm";
+import { and, eq, inArray, or, sql } from "drizzle-orm";
 import type { DatabaseHandle } from "../../db";
-import { shoptifyCustomers, shoptifyOrders } from "../../db/schema";
+import {
+	shoptifyCustomers,
+	shoptifyOrders,
+	shoptifyStores,
+} from "../../db/schema";
 import type { ViewerContext } from "../../graphql/context";
 import { DomainError } from "../../graphql/errors";
 import { recordAuditEvent } from "../audit";
 import { toCustomer } from "./shapes";
+import { storesManagingGroup } from "./store-groups";
+
+/** Orders that contribute to customer aggregates: active CUSTOMERS stores. */
+function contributedByManagedStore() {
+	return sql`exists (
+		select 1 from shoptify_orders o
+		join shoptify_stores s on s.id = o.store_id
+		where (o.customer_email = ${shoptifyCustomers.email} or o.customer_phone = ${shoptifyCustomers.phone})
+			and s.is_active = true
+			and s.managed_groups @> array['CUSTOMERS']::text[]
+	)`;
+}
 
 /** Filter shape shared by the GraphQL input and the domain. */
 export interface CustomerFilter {
@@ -97,7 +113,12 @@ export async function recomputeCustomerTotals(
 			spent: sql<number>`coalesce(sum(${shoptifyOrders.totalPrice}), 0)`,
 		})
 		.from(shoptifyOrders)
-		.where(or(...match));
+		.where(
+			and(
+				or(...match),
+				inArray(shoptifyOrders.storeId, storesManagingGroup(db, "CUSTOMERS")),
+			),
+		);
 
 	await db
 		.update(shoptifyCustomers)
@@ -114,7 +135,11 @@ export async function listCustomers(
 	filter: CustomerFilter,
 	page: { offset: number; limit: number },
 ): Promise<{ rows: ReturnType<typeof toCustomer>[]; totalCount: number }> {
-	const conditions = [];
+	const conditions = [
+		// A profile is only visible while at least one order behind it comes
+		// from an active store managing CUSTOMERS.
+		contributedByManagedStore(),
+	];
 	if (filter.isBlacklisted !== undefined)
 		conditions.push(eq(shoptifyCustomers.isBlacklisted, filter.isBlacklisted));
 	if (filter.isHighRisk !== undefined)
@@ -168,6 +193,16 @@ export async function setCustomerFlags(
 	if (!existing) {
 		throw new DomainError("NOT_FOUND", "Customer not found.");
 	}
+	const [visible] = await ctx.db
+		.select({ one: sql`1` })
+		.from(shoptifyCustomers)
+		.where(
+			and(eq(shoptifyCustomers.id, existing.id), contributedByManagedStore()),
+		)
+		.limit(1);
+	if (!visible) {
+		throw new DomainError("NOT_FOUND", "Customer not found.");
+	}
 
 	const changes: Record<string, unknown> = {};
 	if (input.isBlacklisted !== undefined)
@@ -201,4 +236,22 @@ export async function setCustomerFlags(
 		.limit(1);
 	if (!updated) throw new DomainError("NOT_FOUND", "Customer not found.");
 	return toCustomer(updated);
+}
+
+/**
+ * Recompute every profile's aggregates from the orders that count right now.
+ *
+ * Called when a store's CUSTOMERS membership changes and after a store is
+ * deleted: stored totals are derived data, and both events change which orders
+ * contribute.
+ */
+export async function recomputeAllCustomerTotals(
+	db: DatabaseHandle,
+): Promise<void> {
+	const rows = await db
+		.select({ id: shoptifyCustomers.id })
+		.from(shoptifyCustomers);
+	for (const row of rows) {
+		await recomputeCustomerTotals(db, row.id);
+	}
 }

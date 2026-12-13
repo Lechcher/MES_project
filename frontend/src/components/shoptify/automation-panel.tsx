@@ -35,6 +35,7 @@ import {
   SHOPTIFY_SAVE_RULE_MUTATION,
 } from "@/lib/mes/queries/shoptify";
 import { useApiQuery } from "@/lib/mes/queries/use-api";
+import { useCodeLabel } from "./shoptify-format";
 
 interface ShoptifyRule {
   id: string;
@@ -57,6 +58,34 @@ const TRIGGERS = [
 
 const ACTION_TYPES = ["flag_exception", "annotate", "notify"] as const;
 
+const EXCEPTION_REASONS = ["FRAUD_RISK", "SHOPTIFY_LOW_STOCK"] as const;
+
+const TEMPLATES = [
+  "SHOPTIFY_ORDER_CREATED",
+  "SHOPTIFY_ORDER_PAID",
+  "SHOPTIFY_ORDER_FULFILLED",
+  "SHOPTIFY_ABANDONED_CHECKOUT",
+  "SHOPTIFY_LOW_STOCK",
+] as const;
+
+const CONDITION_FIELDS = [
+  "total_price",
+  "financial_status",
+  "fulfillment_status",
+  "customer_email",
+  "has_exception",
+] as const;
+
+const OPERATORS = [
+  "equals",
+  "not_equals",
+  "gt",
+  "gte",
+  "lt",
+  "lte",
+  "contains",
+] as const;
+
 /**
  * Automation rule management (v1 action set: local annotation, exception
  * flag, or a platform notification). Conditions are simple predicates on the
@@ -64,11 +93,14 @@ const ACTION_TYPES = ["flag_exception", "annotate", "notify"] as const;
  */
 export function AutomationPanel() {
   const t = useTranslations("shoptify.automation");
+  const label = useCodeLabel();
   const [name, setName] = useState("");
   const [trigger, setTrigger] = useState<string>("ORDER_CREATED");
   const [actionType, setActionType] = useState<string>("flag_exception");
-  const [actionDetail, setActionDetail] = useState("");
+  const [actionDetail, setActionDetail] = useState("FRAUD_RISK");
   const [conditionField, setConditionField] = useState("");
+  const [conditionOperator, setConditionOperator] = useState("equals");
+  const [conditionValue, setConditionValue] = useState("true");
   const [submitError, setSubmitError] = useState<string | null>(null);
 
   const { data, loading, error, refetch } = useApiQuery<{
@@ -101,9 +133,9 @@ export function AutomationPanel() {
                   ? null
                   : [
                       {
-                        field: conditionField.trim(),
-                        operator: "equals",
-                        value: "true",
+                        field: conditionField,
+                        operator: conditionOperator,
+                        value: conditionValue.trim() || "true",
                       },
                     ],
               isActive: true,
@@ -210,6 +242,10 @@ export function AutomationPanel() {
           <Select
             value={trigger}
             onValueChange={(value) => setTrigger(value ?? "ORDER_CREATED")}
+            items={TRIGGERS.map((value) => ({
+              value,
+              label: label("trigger", value),
+            }))}
           >
             <SelectTrigger>
               <SelectValue />
@@ -217,7 +253,7 @@ export function AutomationPanel() {
             <SelectContent>
               {TRIGGERS.map((value) => (
                 <SelectItem key={value} value={value}>
-                  {value}
+                  {label("trigger", value)}
                 </SelectItem>
               ))}
             </SelectContent>
@@ -227,7 +263,21 @@ export function AutomationPanel() {
           <Label>{t("form.action")}</Label>
           <Select
             value={actionType}
-            onValueChange={(value) => setActionType(value ?? "flag_exception")}
+            onValueChange={(value) => {
+              const next = value ?? "flag_exception";
+              setActionType(next);
+              setActionDetail(
+                next === "flag_exception"
+                  ? "FRAUD_RISK"
+                  : next === "notify"
+                    ? "SHOPTIFY_ORDER_CREATED"
+                    : "",
+              );
+            }}
+            items={ACTION_TYPES.map((value) => ({
+              value,
+              label: label("action", value),
+            }))}
           >
             <SelectTrigger>
               <SelectValue />
@@ -235,29 +285,115 @@ export function AutomationPanel() {
             <SelectContent>
               {ACTION_TYPES.map((value) => (
                 <SelectItem key={value} value={value}>
-                  {value}
+                  {label("action", value)}
                 </SelectItem>
               ))}
             </SelectContent>
           </Select>
         </div>
-        <div className="flex flex-col gap-1">
-          <Label htmlFor="action-detail">{t("form.detail")}</Label>
-          <Input
-            id="action-detail"
-            value={actionDetail}
-            onChange={(event) => setActionDetail(event.target.value)}
-            placeholder={t("form.detailPlaceholder")}
-          />
-        </div>
-        <div className="flex flex-col gap-1 md:col-span-2">
-          <Label htmlFor="condition-field">{t("form.condition")}</Label>
-          <Input
-            id="condition-field"
-            value={conditionField}
-            onChange={(event) => setConditionField(event.target.value)}
-            placeholder="total_price"
-          />
+        {actionType === "annotate" ? (
+          <div className="flex flex-col gap-1">
+            <Label htmlFor="action-note">{t("form.note")}</Label>
+            <Input
+              id="action-note"
+              value={actionDetail}
+              onChange={(event) => setActionDetail(event.target.value)}
+              placeholder={t("form.notePlaceholder")}
+            />
+          </div>
+        ) : (
+          <div className="flex flex-col gap-1">
+            <Label htmlFor="action-detail">
+              {actionType === "notify"
+                ? t("form.template")
+                : t("form.exceptionReason")}
+            </Label>
+            <Select
+              value={actionDetail}
+              onValueChange={(value) => setActionDetail(value ?? "")}
+              items={
+                actionType === "notify"
+                  ? TEMPLATES.map((value) => ({
+                      value,
+                      label: label("template", value),
+                    }))
+                  : EXCEPTION_REASONS.map((value) => ({
+                      value,
+                      label: label("exception", value),
+                    }))
+              }
+            >
+              <SelectTrigger id="action-detail">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {(actionType === "notify" ? TEMPLATES : EXCEPTION_REASONS).map(
+                  (value) => (
+                    <SelectItem key={value} value={value}>
+                      {label(
+                        actionType === "notify" ? "template" : "exception",
+                        value,
+                      )}
+                    </SelectItem>
+                  ),
+                )}
+              </SelectContent>
+            </Select>
+          </div>
+        )}
+        <div className="grid gap-3 md:col-span-2 md:grid-cols-3">
+          <div className="flex flex-col gap-1">
+            <Label htmlFor="condition-field">{t("form.condition")}</Label>
+            <Select
+              value={conditionField}
+              onValueChange={(value) => setConditionField(value ?? "")}
+              items={CONDITION_FIELDS.map((value) => ({
+                value,
+                label: label("condition", value),
+              }))}
+            >
+              <SelectTrigger id="condition-field">
+                <SelectValue placeholder={t("form.conditionPlaceholder")} />
+              </SelectTrigger>
+              <SelectContent>
+                {CONDITION_FIELDS.map((value) => (
+                  <SelectItem key={value} value={value}>
+                    {label("condition", value)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="flex flex-col gap-1">
+            <Label htmlFor="condition-operator">{t("form.operator")}</Label>
+            <Select
+              value={conditionOperator}
+              onValueChange={(value) => setConditionOperator(value ?? "equals")}
+              items={OPERATORS.map((value) => ({
+                value,
+                label: label("operator", value),
+              }))}
+            >
+              <SelectTrigger id="condition-operator">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {OPERATORS.map((value) => (
+                  <SelectItem key={value} value={value}>
+                    {label("operator", value)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="flex flex-col gap-1">
+            <Label htmlFor="condition-value">{t("form.value")}</Label>
+            <Input
+              id="condition-value"
+              value={conditionValue}
+              onChange={(event) => setConditionValue(event.target.value)}
+            />
+          </div>
         </div>
         <div className="md:col-span-2">
           <Button onClick={runSave}>

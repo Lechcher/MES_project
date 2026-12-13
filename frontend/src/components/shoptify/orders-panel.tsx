@@ -1,6 +1,16 @@
 "use client";
 
-import { Package } from "lucide-react";
+/**
+ * Cross-store order board.
+ *
+ * Mirrors the admin's views (all, open, unfulfilled, unpaid, archived) and
+ * keeps the four status dimensions visible per row; opening a row shows the
+ * live admin detail, and the lifecycle actions confirm before they write. Bulk
+ * fulfillment keeps its tracking form, now sharing the same per-order write
+ * path as a single-order fulfilment.
+ */
+
+import { MoreHorizontal, Package } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useMemo, useState } from "react";
 import { AppPageHeader } from "@/components/shared/app-page-header";
@@ -11,8 +21,16 @@ import {
   ErrorState,
   LoadingState,
 } from "@/components/shared/query-states";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -38,7 +56,18 @@ import {
   SHOPTIFY_ORDERS_QUERY,
 } from "@/lib/mes/queries/shoptify";
 import { useApiQuery } from "@/lib/mes/queries/use-api";
-import { useMoneyFormatter } from "./shoptify-format";
+import { useViewer } from "@/lib/mes/session";
+import { OrderActionDialog } from "./order-action-dialog";
+import { OrderDetailDialog } from "./order-detail-dialog";
+import {
+  canManageOrders,
+  type OrderAction,
+  type OrderView,
+  orderDisplayLabel,
+  orderListVariables,
+} from "./order-view-model";
+import { useCodeLabel, useMoneyFormatter } from "./shoptify-format";
+import { useSurfaceStores } from "./surface-kit";
 
 interface ShoptifyOrder {
   id: string;
@@ -49,8 +78,13 @@ interface ShoptifyOrder {
   customerEmail: string | null;
   financialStatus: string | null;
   fulfillmentStatus: string | null;
+  orderStatus: string;
+  paymentStatus: string | null;
+  returnStatus: string | null;
   totalPrice: number;
   currency: string;
+  presentmentCurrency: string | null;
+  presentmentTotal: number | null;
   tags: string[] | null;
   hasException: boolean;
   exceptionReason: string | null;
@@ -59,18 +93,45 @@ interface ShoptifyOrder {
 
 const PAGE_SIZE = 20;
 
-/**
- * Cross-store order board: filters over every permitted store, order detail
- * feedback, and bulk fulfillment with tracking. Selection is the only bulk
- * action this panel ships; refunds and edits land in later changes.
- */
+/** The admin's order views, in the order the admin lists them. */
+const VIEWS: readonly OrderView[] = [
+  "OPEN",
+  "UNFULFILLED",
+  "UNPAID",
+  "ARCHIVED",
+  "ALL",
+];
+
+const PAYMENT_STATUSES = [
+  "PAID",
+  "PARTIALLY_PAID",
+  "PENDING",
+  "AUTHORIZED",
+  "EXPIRED",
+  "REFUNDED",
+  "PARTIALLY_REFUNDED",
+  "VOIDED",
+] as const;
+
+const RETURN_STATUSES = [
+  "RETURN_REQUESTED",
+  "IN_PROGRESS",
+  "RETURNED",
+  "INSPECTION_COMPLETE",
+  "RETURN_FAILED",
+] as const;
+
 export function OrdersPanel() {
   const t = useTranslations("shoptify.orders");
   const format = useMesFormat();
   const money = useMoneyFormatter();
+  const label = useCodeLabel();
+  const viewer = useViewer();
   const [offset, setOffset] = useState(0);
+  const [view, setView] = useState<OrderView>("OPEN");
   const [storeFilter, setStoreFilter] = useState<string>("all");
-  const [fulfillmentFilter, setFulfillmentFilter] = useState<string>("open");
+  const [paymentFilter, setPaymentFilter] = useState<string>("all");
+  const [returnFilter, setReturnFilter] = useState<string>("all");
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [tracking, setTracking] = useState({
@@ -79,19 +140,35 @@ export function OrdersPanel() {
     url: "",
   });
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [detailId, setDetailId] = useState<string | null>(null);
+  const [action, setAction] = useState<OrderAction | null>(null);
+  const [actionTarget, setActionTarget] = useState<{
+    id: string;
+    storeId: string;
+    orderNumber: string | null;
+  } | null>(null);
+
+  const canWrite = canManageOrders(viewer?.permissionCodes ?? []);
+  const viewLabel: Record<OrderView, string> = {
+    OPEN: t("views.open"),
+    UNFULFILLED: t("views.unfulfilled"),
+    UNPAID: t("views.unpaid"),
+    ARCHIVED: t("views.archived"),
+    ALL: t("views.all"),
+  };
 
   const variables = useMemo(
-    () => ({
-      filter: {
-        storeId: storeFilter === "all" ? undefined : storeFilter,
-        fulfillmentStatus:
-          fulfillmentFilter === "all" ? undefined : fulfillmentFilter,
-        search: search.trim() === "" ? undefined : search.trim(),
-      },
-      offset,
-      limit: PAGE_SIZE,
-    }),
-    [offset, storeFilter, fulfillmentFilter, search],
+    () =>
+      orderListVariables({
+        view,
+        storeId: storeFilter,
+        paymentStatus: paymentFilter,
+        returnStatus: returnFilter,
+        search,
+        offset,
+        limit: PAGE_SIZE,
+      }),
+    [view, storeFilter, paymentFilter, returnFilter, search, offset],
   );
 
   const { data, loading, error, refetch } = useApiQuery<{
@@ -108,11 +185,45 @@ export function OrdersPanel() {
 
   const orders = data?.shoptifyOrders.nodes ?? [];
   const pageInfo = data?.shoptifyOrders.pageInfo;
-  const openOrders = orders.filter(
+  const fulfillable = orders.filter(
     (order) =>
-      order.fulfillmentStatus !== "FULFILLED" &&
-      order.fulfillmentStatus !== "fulfilled",
+      order.orderStatus !== "CANCELED" &&
+      order.orderStatus !== "ARCHIVED" &&
+      !["FULFILLED", "fulfilled", "FULFILLMENT_NOT_REQUIRED"].includes(
+        order.fulfillmentStatus ?? "",
+      ),
   );
+  const { stores: storeDirectory } = useSurfaceStores();
+  const storeNames = useMemo(() => {
+    const names = new Map<string, string>();
+    for (const store of storeDirectory) names.set(store.id, store.name);
+    return names;
+  }, [storeDirectory]);
+  const stores = useMemo(
+    () =>
+      orders
+        .filter(
+          (order, index, all) =>
+            all.findIndex((other) => other.storeId === order.storeId) === index,
+        )
+        .map((order) => ({
+          value: order.storeId,
+          label: order.storeName ?? storeNames.get(order.storeId) ?? "—",
+        })),
+    [orders, storeNames],
+  );
+
+  function openAction(
+    nextAction: OrderAction,
+    order: Pick<ShoptifyOrder, "id" | "storeId" | "orderNumber">,
+  ) {
+    setActionTarget({
+      id: order.id,
+      storeId: order.storeId,
+      orderNumber: order.orderNumber,
+    });
+    setAction(nextAction);
+  }
 
   async function runBulkFulfill() {
     if (
@@ -171,7 +282,30 @@ export function OrdersPanel() {
         }
       />
 
-      <div className="grid gap-3 md:grid-cols-3">
+      <div
+        className="flex flex-wrap gap-1"
+        role="tablist"
+        aria-label={t("views.label")}
+      >
+        {VIEWS.map((entry) => (
+          <Button
+            key={entry}
+            role="tab"
+            aria-selected={view === entry}
+            variant={view === entry ? "default" : "outline"}
+            size="sm"
+            onClick={() => {
+              setView(entry);
+              setOffset(0);
+              setSelected(new Set());
+            }}
+          >
+            {viewLabel[entry]}
+          </Button>
+        ))}
+      </div>
+
+      <div className="grid gap-3 md:grid-cols-4">
         <div className="flex flex-col gap-1">
           <Label htmlFor="order-search">{t("filters.search")}</Label>
           <Input
@@ -181,30 +315,64 @@ export function OrdersPanel() {
               setSearch(event.target.value);
               setOffset(0);
             }}
-            placeholder="#1001"
+            placeholder={t("filters.searchPlaceholder")}
           />
         </div>
         <div className="flex flex-col gap-1">
-          <Label>{t("filters.fulfillment")}</Label>
+          <Label>{t("filters.payment")}</Label>
           <Select
-            value={fulfillmentFilter}
+            value={paymentFilter}
             onValueChange={(value) => {
-              setFulfillmentFilter(value ?? "open");
+              setPaymentFilter(value ?? "all");
               setOffset(0);
             }}
+            items={[
+              { value: "all", label: t("filters.all") },
+              ...PAYMENT_STATUSES.map((code) => ({
+                value: code,
+                label: label("status", code),
+              })),
+            ]}
           >
             <SelectTrigger>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="open">{t("filters.open")}</SelectItem>
               <SelectItem value="all">{t("filters.all")}</SelectItem>
-              <SelectItem value="FULFILLED">
-                {t("filters.fulfilled")}
-              </SelectItem>
-              <SelectItem value="UNFULFILLED">
-                {t("filters.unfulfilled")}
-              </SelectItem>
+              {PAYMENT_STATUSES.map((code) => (
+                <SelectItem key={code} value={code}>
+                  {label("status", code)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+        <div className="flex flex-col gap-1">
+          <Label>{t("filters.returns")}</Label>
+          <Select
+            value={returnFilter}
+            onValueChange={(value) => {
+              setReturnFilter(value ?? "all");
+              setOffset(0);
+            }}
+            items={[
+              { value: "all", label: t("filters.all") },
+              ...RETURN_STATUSES.map((code) => ({
+                value: code,
+                label: label("status", code),
+              })),
+            ]}
+          >
+            <SelectTrigger>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">{t("filters.all")}</SelectItem>
+              {RETURN_STATUSES.map((code) => (
+                <SelectItem key={code} value={code}>
+                  {label("status", code)}
+                </SelectItem>
+              ))}
             </SelectContent>
           </Select>
         </div>
@@ -216,24 +384,18 @@ export function OrdersPanel() {
               setStoreFilter(value ?? "all");
               setOffset(0);
             }}
+            items={[{ value: "all", label: t("filters.allStores") }, ...stores]}
           >
             <SelectTrigger>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="all">{t("filters.allStores")}</SelectItem>
-              {orders
-                .filter(
-                  (order, index, all) =>
-                    all.findIndex(
-                      (other) => other.storeId === order.storeId,
-                    ) === index,
-                )
-                .map((order) => (
-                  <SelectItem key={order.storeId} value={order.storeId}>
-                    {order.storeName ?? order.storeId}
-                  </SelectItem>
-                ))}
+              {stores.map((store) => (
+                <SelectItem key={store.value} value={store.value}>
+                  {store.label}
+                </SelectItem>
+              ))}
             </SelectContent>
           </Select>
         </div>
@@ -256,27 +418,31 @@ export function OrdersPanel() {
                     <Checkbox
                       aria-label={t("selectAll")}
                       checked={
-                        openOrders.length > 0 &&
-                        openOrders.every((order) => selected.has(order.id))
+                        fulfillable.length > 0 &&
+                        fulfillable.every((order) => selected.has(order.id))
                       }
                       onCheckedChange={(checked) =>
                         setSelected(
                           checked
-                            ? new Set(openOrders.map((order) => order.id))
+                            ? new Set(fulfillable.map((order) => order.id))
                             : new Set(),
                         )
                       }
                     />
                   </TableHead>
                   <TableHead>{t("table.order")}</TableHead>
-                  <TableHead>{t("table.store")}</TableHead>
                   <TableHead>{t("table.customer")}</TableHead>
-                  <TableHead>{t("table.financial")}</TableHead>
+                  <TableHead>{t("table.orderStatus")}</TableHead>
+                  <TableHead>{t("table.payment")}</TableHead>
                   <TableHead>{t("table.fulfillment")}</TableHead>
+                  <TableHead>{t("table.returns")}</TableHead>
                   <TableHead className="text-right">
                     {t("table.total")}
                   </TableHead>
                   <TableHead>{t("table.created")}</TableHead>
+                  <TableHead className="w-10">
+                    <span className="sr-only">{t("table.actions")}</span>
+                  </TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -285,11 +451,13 @@ export function OrdersPanel() {
                     <TableCell>
                       <Checkbox
                         aria-label={t("selectOrder", {
-                          order: order.orderNumber ?? order.shopifyOrderId,
+                          order: orderDisplayLabel(
+                            order.orderNumber,
+                            order.shopifyOrderId,
+                          ),
                         })}
                         disabled={
-                          order.fulfillmentStatus === "FULFILLED" ||
-                          order.fulfillmentStatus === "fulfilled"
+                          !fulfillable.some((entry) => entry.id === order.id)
                         }
                         checked={selected.has(order.id)}
                         onCheckedChange={(checked) =>
@@ -303,26 +471,117 @@ export function OrdersPanel() {
                       />
                     </TableCell>
                     <TableCell className="font-medium">
-                      {order.orderNumber ?? order.shopifyOrderId}
+                      <button
+                        type="button"
+                        className="text-left underline-offset-4 hover:underline"
+                        onClick={() => setDetailId(order.id)}
+                      >
+                        {orderDisplayLabel(
+                          order.orderNumber,
+                          order.shopifyOrderId,
+                        )}
+                      </button>
+                      <span className="ml-2 text-xs text-muted-foreground">
+                        {order.storeName ??
+                          storeNames.get(order.storeId) ??
+                          "—"}
+                      </span>
                       {order.hasException ? (
                         <span className="ml-2 text-xs text-destructive">
-                          {order.exceptionReason ?? t("exception")}
+                          {order.exceptionReason
+                            ? label("exception", order.exceptionReason)
+                            : t("exception")}
                         </span>
                       ) : null}
                     </TableCell>
-                    <TableCell>{order.storeName ?? order.storeId}</TableCell>
                     <TableCell>{order.customerEmail ?? "—"}</TableCell>
-                    <TableCell>{order.financialStatus ?? "—"}</TableCell>
                     <TableCell>
-                      {order.fulfillmentStatus ?? t("unfulfilled")}
+                      <Badge variant="outline">
+                        {label("status", order.orderStatus)}
+                      </Badge>
+                    </TableCell>
+                    <TableCell>
+                      {label("status", order.paymentStatus)}
+                    </TableCell>
+                    <TableCell>
+                      {order.fulfillmentStatus
+                        ? label("status", order.fulfillmentStatus)
+                        : t("unfulfilled")}
+                    </TableCell>
+                    <TableCell>
+                      {order.returnStatus
+                        ? label("status", order.returnStatus)
+                        : "—"}
                     </TableCell>
                     <TableCell className="text-right">
                       {money(order.totalPrice, order.currency)}
+                      {order.presentmentCurrency ? (
+                        <span className="block text-xs text-muted-foreground">
+                          {money(
+                            order.presentmentTotal,
+                            order.presentmentCurrency,
+                          )}
+                        </span>
+                      ) : null}
                     </TableCell>
                     <TableCell>
                       {order.shopifyCreatedAt
                         ? format.dateTime(order.shopifyCreatedAt)
                         : "—"}
+                    </TableCell>
+                    <TableCell>
+                      {canWrite ? (
+                        <DropdownMenu>
+                          <DropdownMenuTrigger
+                            className="flex size-6 items-center justify-center text-muted-foreground hover:text-foreground"
+                            aria-label={t("table.actions")}
+                          >
+                            <MoreHorizontal className="size-4" aria-hidden />
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end">
+                            <DropdownMenuItem
+                              onSelect={() => setDetailId(order.id)}
+                            >
+                              {t("menu.view")}
+                            </DropdownMenuItem>
+                            <DropdownMenuSeparator />
+                            {order.orderStatus === "ARCHIVED" ? (
+                              <DropdownMenuItem
+                                onSelect={() => openAction("unarchive", order)}
+                              >
+                                {t("menu.unarchive")}
+                              </DropdownMenuItem>
+                            ) : (
+                              <DropdownMenuItem
+                                onSelect={() => openAction("archive", order)}
+                              >
+                                {t("menu.archive")}
+                              </DropdownMenuItem>
+                            )}
+                            <DropdownMenuItem
+                              onSelect={() => openAction("markPaid", order)}
+                            >
+                              {t("menu.markPaid")}
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                              onSelect={() => openAction("hold", order)}
+                            >
+                              {t("menu.hold")}
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                              onSelect={() => openAction("release", order)}
+                            >
+                              {t("menu.release")}
+                            </DropdownMenuItem>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem
+                              onSelect={() => openAction("cancel", order)}
+                            >
+                              {t("menu.cancel")}
+                            </DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      ) : null}
                     </TableCell>
                   </TableRow>
                 ))}
@@ -393,6 +652,32 @@ export function OrdersPanel() {
           {submitError}
         </p>
       ) : null}
+
+      <OrderDetailDialog
+        orderId={detailId}
+        open={detailId !== null}
+        onOpenChange={(open) => {
+          if (!open) setDetailId(null);
+        }}
+        canWrite={canWrite}
+        onAction={(nextAction, order) => openAction(nextAction, order)}
+        onChanged={() => refetch()}
+      />
+
+      <OrderActionDialog
+        action={action}
+        target={actionTarget}
+        open={action !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setAction(null);
+            setActionTarget(null);
+          }
+        }}
+        onDone={() => {
+          refetch();
+        }}
+      />
     </section>
   );
 }

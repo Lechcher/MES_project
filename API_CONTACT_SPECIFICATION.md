@@ -156,6 +156,9 @@ type Session {
 type Viewer {
   user: User!
   session: Session!
+  # The caller's effective permission codes — role grants plus per-user
+  # grants minus per-user denies — the same set the server enforces.
+  permissionCodes: [String!]!
 }
 ```
 
@@ -454,9 +457,15 @@ type Department {
 
 type Role {
   id: ID!
-  code: RoleCode!
+  # The five system codes, or a custom role's code.
+  code: String!
   name: String!
   description: String
+  # True for the five seeded system roles: fixed identity, never deletable.
+  isSystem: Boolean!
+  # A custom role's own data scope; null for system roles.
+  dataScope: String
+  memberCount: Int!
   permissions: [Permission!]!
   createdAt: DateTime!
   updatedAt: DateTime!
@@ -467,6 +476,16 @@ type Permission {
   code: String!
   moduleCode: String!
   description: String
+}
+
+# One user's permissions: role grants, per-user overrides, effective set.
+type UserPermissions {
+  userId: ID!
+  roleCodes: [String!]!
+  roleGrants: [String!]!
+  grants: [String!]!
+  denies: [String!]!
+  effective: [String!]!
 }
 
 type UserRole {
@@ -780,6 +799,10 @@ input CancelTaskInput {
   reason: String!
 }
 ```
+
+
+
+
 
 #### Operations
 
@@ -1398,6 +1421,19 @@ extend type Mutation {
 
 The administration center for authorization, organization management, audit logging, and connection configuration.
 
+#### Authorization is data
+
+Every protected operation names exactly one permission code, and the server
+resolves each caller's effective permission set per request: the codes their
+roles grant (the permission matrix), plus their per-user grants, minus their
+per-user denies — a deny always wins. Changing the matrix or an override in
+this app therefore changes what the server enforces on the next request,
+without a deployment. The five seeded roles carry the reviewed default
+grants; custom roles are created beside them with their own data scope, and
+the system roles are fixed. Denying oneself the RBAC-manage permission is
+refused so an administrator cannot lock themselves out of this app, and a
+role that is a user's only role cannot be deleted.
+
 #### Types
 
 ```graphql
@@ -1566,6 +1602,7 @@ input NotificationFilter {
 | `departments` | query | `: [Department!]!` | SA, TL, HR, DH | org structure; DH `DEPARTMENT_ONLY` |
 | `roles` | query | `: [Role!]!` | SA, TL | RBAC |
 | `permissions` | query | `: [Permission!]!` | SA, TL | RBAC |
+| `userPermissions` | query | `(userId: ID!): UserPermissions!` | SA, TL | one user's role grants, per-user overrides, and effective set |
 | `createUser` | mutation | `(input: CreateUserInput!): User!` | SA, HR | account lifecycle |
 | `updateUser` | mutation | `(input: UpdateUserInput!): User!` | SA, HR | account lifecycle |
 | `resetUserPassword` | mutation | `(userId: ID!, newPassword: String!): Boolean!` | SA, HR | account lifecycle |
@@ -1573,6 +1610,10 @@ input NotificationFilter {
 | `createDepartment` | mutation | `(input: CreateDepartmentInput!): Department!` | SA, TL | org structure |
 | `updateDepartment` | mutation | `(input: UpdateDepartmentInput!): Department!` | SA, TL | org structure |
 | `updateRolePermissions` | mutation | `(input: UpdateRolePermissionsInput!): Role!` | **SA, TL only** | RBAC |
+| `createRole` | mutation | `(input: CreateRoleInput!): Role!` | **SA, TL only** | custom role (code, name, description, data scope) |
+| `updateRole` | mutation | `(input: UpdateRoleInput!): Role!` | **SA, TL only** | custom role edits; system roles are fixed |
+| `deleteRole` | mutation | `(id: ID!): Boolean!` | **SA, TL only** | custom role delete; system roles and sole roles refused |
+| `updateUserPermissions` | mutation | `(input: UpdateUserPermissionsInput!): UserPermissions!` | **SA, TL only** | per-user grants/denies; a deny always wins |
 | `systemAuditLogs` | query | `(filter: AuditLogFilter, offset, limit): SystemAuditLogConnection!` | SA, TL | audit trail |
 | `appSettings` | query | `(moduleCode: String): [AppSetting!]!` | SA, TL | configuration |
 | `updateAppSetting` | mutation | `(input: UpdateAppSettingInput!): AppSetting!` | SA, TL | configuration |
@@ -1780,6 +1821,43 @@ Multi-store operations: connect Shopify stores (OAuth or Custom App offline toke
 
 Money is carried as integer minor units in the row's currency (`100` = 1.00 unit); dates are `DateTime`.
 
+The module is a multi-store console: every connected store manages every commerce domain (`ORDERS`, `CATALOG`, `CUSTOMERS`, `DISCOUNTS`, `ANALYTICS`, `FINANCE`, `AUTOMATION`). The stored `managedGroups` set reports that fact; it is not user-editable and never hides a store from a surface. Listings return data from every active store, and webhook ingestion keeps every active store's history. Archive (`shoptifyDeactivateStore`) stops webhooks and hides the store without deleting data; `shoptifyRestoreStore` re-proves the stored token before reactivating; `shoptifyDeleteStore` is permanent and requires the exact shop domain.
+
+Connection upkeep is explicit. `shoptifyStores` returns the shop profile recorded at connect time (name, currency, timezone, country, primary domain, plan, contact email) and the last webhook inspection. `shoptifyRefreshStore` re-reads that profile and the granted scopes from Shopify, which repairs stores connected before the profile was read (their name was the domain and their currency the default `USD`). `shoptifyStoreHealth` proves the token still answers and compares the subscriptions Shopify actually holds with the topics this module needs, returning the granted scopes, the missing ones, the expected callback URL, missing topics, and the count of stale/duplicate subscriptions. `shoptifyRepairStoreWebhooks` deletes subscriptions left on a previous callback host and creates the missing topics, reporting per-topic failures instead of throwing. `app/uninstalled` archives the store immediately.
+
+The management surfaces are **live reads** through the Admin API with a 30-second cache: drafts, abandoned checkouts, collections, inventory, purchase orders, transfers, gift cards, segments, companies, and discounts are Shopify's data, not local mirrors. Paged lists return `pageInfo { hasNextPage endCursor }` (the vendor owns the cursor); the local order/catalog/customer boards keep their offset shape. Writes are Shopify-first — a rejected write returns `VALIDATION_FAILED` with Shopify's `field` paths and leaves MES unchanged, then the cache is invalidated and the audit event written.
+
+Known limits, stated rather than hidden:
+
+- **Shipping-label purchase is not offered.** The Admin API does not sell labels; the order board displays existing tracking numbers and URLs only.
+- **Orders older than 60 days need the `read_all_orders` scope.** Observed on `waymelo` (176 granted scopes, no `read_all_orders`): the Admin API returns only the last 60 days. The MES board keeps serving its mirror, and the detail read reports the scope failure instead of pretending the order is missing.
+- **Purchase orders are read-only** at the pinned `2026-10` version: `inventoryPurchaseOrderCreate/Update` exist only in `unstable`.
+- **Growth (attribution, campaigns) is deferred** to a later phase; the dashboard covers revenue, orders by status, AOV, top products, discount usage, customer growth, inventory risk, and abandoned value.
+- Gift cards, B2B companies, and protected customer data need the matching Shopify plan or app approval; the operation returns an actionable `VALIDATION_FAILED` instead of hiding the feature.
+
+#### Orders admin surface
+
+An order carries four independent status dimensions, mirroring the admin: **order status** (`OPEN`, `ARCHIVED`, `CANCELED`), **payment status** (`OrderDisplayFinancialStatus`: `PENDING`, `AUTHORIZED`, `PARTIALLY_PAID`, `PARTIALLY_REFUNDED`, `VOIDED`, `PAID`, `REFUNDED`, `EXPIRED`), **fulfillment status** (`OrderDisplayFulfillmentStatus`: `UNFULFILLED`, `PARTIALLY_FULFILLED`, `FULFILLED`, `RESTOCKED`, `PENDING_FULFILLMENT`, `OPEN`, `IN_PROGRESS`, `ON_HOLD`, `SCHEDULED`, `REQUEST_DECLINED`, `FULFILLMENT_NOT_REQUIRED`), and **return status** (`OrderReturnStatus`: `IN_PROGRESS`, `INSPECTION_COMPLETE`, `NO_RETURN`, `RETURNED`, `RETURN_FAILED`, `RETURN_REQUESTED`). The `Unpaid` view is `AUTHORIZED`, `PENDING`, and `PARTIALLY_PAID`; `EXPIRED` is excluded. MES stores the tokens and renders localized phrases.
+
+`shoptifyOrderDetail` is one live read (30-second cache) per order, returning line items at the prices captured when the order was placed, the money breakdown in shop and presentment currency, customer and both addresses, fulfillments with tracking, refunds, returns, the risk recommendation (`CANCEL`, `INVESTIGATE`, `ACCEPT`, `NONE`), tags, notes, and the newest timeline events.
+
+Lifecycle writes are Shopify-first: `shoptifyOrderArchive`, `shoptifyOrderUnarchive`, `shoptifyOrderCancel` (reason mandatory, **never refunds from MES**), `shoptifyOrderMarkPaid`, `shoptifyOrderHold`, and `shoptifyOrderRelease`; each re-reads the order afterwards and audits the change. Fulfilment accepts a whole order or chosen line-item quantities and reports per-order failures. Drafts add calculation, invoice delivery, payment terms with a deposit, duplicate, and checkout conversion.
+
+Operation and field names confirmed against the live `2026-10` schema on `waymelo` (they differ from older versions):
+
+| Intent | Confirmed operation |
+| --- | --- |
+| Archive / unarchive | `orderClose(input)` / `orderOpen(input)` — `orderArchive`/`orderUnarchive` no longer exist |
+| Cancel without refund | `orderCancel(orderId, reason, restock, notifyCustomer, staffNote)`, omitting `refundMethod` (an input with `originalPaymentMethodsRefund` / `storeCreditRefund`, not a boolean) |
+| Mark paid | `orderMarkAsPaid(input: { id })` |
+| Hold / release | `fulfillmentOrderHold(id, fulfillmentHold)` / `fulfillmentOrderReleaseHold(id, holdIds, externalId)` |
+| Partial fulfilment | `fulfillmentCreate(fulfillment: FulfillmentInput)` with `lineItemsByFulfillmentOrder` and per-item quantities |
+| Draft totals | `draftOrderCalculate(input)` |
+| Draft invoice | `draftOrderInvoiceSend(id, email)` |
+| Draft duplicate | `draftOrderDuplicate(id)` |
+| Draft marked paid | `draftOrderComplete(id, paymentGatewayId, sourceName)` followed by `orderMarkAsPaid` — `draftOrderMarkAsPaid` no longer exists |
+| Payment terms | `paymentTermsTemplates(paymentTermsType:)` → `{ id, dueInDays }`, then `DraftOrderInput.paymentTerms { paymentTermsTemplateId, paymentSchedules { issuedAt, dueAt } }` (a bare schedule is rejected); `DraftOrderInput.deposit { percentage }` needs a plan that offers deposits; `reserveInventoryUntil` accepted |
+
 #### Types
 
 ```graphql
@@ -1789,10 +1867,74 @@ type ShoptifyStore {
   shopDomain: String!
   currency: String!
   scopes: [String!]
+  # Commerce domains this store manages; reads only surface matching data.
+  managedGroups: [ShoptifyStoreGroup!]!
+  # Shop profile read from the Admin API at connect time and on refresh.
+  ianaTimezone: String
+  countryCode: String
+  primaryDomain: String
+  contactEmail: String
+  planName: String
+  profileSyncedAt: DateTime
+  # Last webhook inspection stored on the store; null until first checked.
+  webhookCheckedAt: DateTime
+  webhookCallbackUrl: String
+  webhookMissingTopics: [String!]!
+  webhookStaleCount: Int!
   isActive: Boolean!
   lastSyncAt: DateTime
   createdAt: DateTime!
   updatedAt: DateTime!
+}
+
+type ShoptifyStoreHealth {
+  storeId: ID!
+  checkedAt: DateTime!
+  # The token still answers; every other field is a live Shopify read.
+  tokenValid: Boolean!
+  shopName: String
+  currency: String
+  grantedScopes: [String!]!
+  missingScopes: [String!]!
+  callbackUrl: String
+  registeredTopics: [String!]!
+  missingTopics: [String!]!
+  staleCount: Int!
+  duplicateCount: Int!
+  lastSyncAt: DateTime
+}
+
+type ShoptifyWebhookFailure {
+  topic: String!
+  message: String!
+}
+
+type ShoptifyWebhookRepairResult {
+  storeId: ID!
+  created: [String!]!
+  removed: Int!
+  failed: [ShoptifyWebhookFailure!]!
+  health: ShoptifyStoreHealth!
+}
+
+type ShoptifyStoreRemovedRows {
+  orders: Int!
+  fulfillments: Int!
+  refunds: Int!
+  products: Int!
+  variants: Int!
+  payouts: Int!
+  orderExpenses: Int!
+  rules: Int!
+  sessions: Int!
+  customerProfiles: Int!
+}
+
+type ShoptifyStoreDeleteResult {
+  storeId: ID!
+  shopDomain: String!
+  removed: ShoptifyStoreRemovedRows!
+  webhookCleanupFailed: Boolean!
 }
 
   updatedAt: DateTime!
@@ -1809,9 +1951,18 @@ type ShoptifyOrder {
   shippingAddress: JSON
   financialStatus: String
   fulfillmentStatus: String
+  # OPEN | ARCHIVED | CANCELED
+  orderStatus: String!
+  paymentStatus: String
+  returnStatus: String
   # Minor units in `currency`.
   totalPrice: Int!
   currency: String!
+  # Presentment money when the customer paid in another currency.
+  presentmentCurrency: String
+  presentmentTotal: Int
+  cancelledAt: DateTime
+  closedAt: DateTime
   tags: [String!]
   note: String
   hasException: Boolean!
@@ -1932,8 +2083,13 @@ type ShoptifyOAuthBegin {
 
 input ShoptifyOrderFilter {
   storeId: ID
+  # ALL | OPEN | UNFULFILLED | UNPAID | ARCHIVED
+  view: String
   financialStatus: String
   fulfillmentStatus: String
+  orderStatus: String
+  paymentStatus: String
+  returnStatus: String
   hasException: Boolean
   createdAfter: DateTime
   createdBefore: DateTime
@@ -1955,6 +2111,11 @@ input ShoptifyCustomerFilter {
 input ShoptifyConnectStoreInput {
   shopDomain: String!
   accessToken: String!
+}
+
+input ShoptifyDeleteStoreInput {
+  storeId: ID!
+  confirmShopDomain: String!
 }
 
 input ShoptifyOrderFlagsInput {
@@ -2025,6 +2186,16 @@ enum ShoptifyPayoutStatus {
   FAILED
 }
 
+enum ShoptifyStoreGroup {
+  ORDERS
+  CATALOG
+  CUSTOMERS
+  DISCOUNTS
+  ANALYTICS
+  FINANCE
+  AUTOMATION
+}
+
 enum ShoptifyExceptionReason {
   ADDRESS_INVALID
   PAYMENT_HELD
@@ -2044,13 +2215,753 @@ enum ShoptifyAutomationTrigger {
 }
 ```
 
+
+The commerce management types, inputs, and enums:
+
+```graphql
+# ---- Commerce management surfaces (live reads from Shopify) -------- #
+
+enum ShoptifyDiscountKind {
+  CODE_BASIC
+  AUTOMATIC_BASIC
+  CODE_FREE_SHIPPING
+  AUTOMATIC_FREE_SHIPPING
+}
+
+enum ShoptifyGiftCardAdjustMode {
+  CREDIT
+  DEBIT
+}
+
+enum ShoptifyCollectionProductMode {
+  ADD
+  REMOVE
+}
+
+# Cursor page info for a live Shopify list: Shopify owns the cursor, so the
+# shape does not pretend the data is local.
+type ShoptifyPageInfo {
+  hasNextPage: Boolean!
+  endCursor: String
+}
+
+type ShoptifyDraftLineItem {
+  title: String!
+  quantity: Int!
+}
+
+type ShoptifyDraftOrder {
+  id: String!
+  name: String!
+  email: String
+  status: String!
+  # Minor units in "currency".
+  total: Int!
+  currency: String!
+  customerName: String
+  lineItems: [ShoptifyDraftLineItem!]!
+  orderId: String
+  orderName: String
+  invoiceUrl: String
+  invoiceSentAt: DateTime
+  # RECEIPT | NET | FIXED, as the store reports it.
+  paymentTermsType: String
+  dueInDays: Int
+  # Shopify's `paymentTerms.due` flag: a schedule is due now.
+  dueNow: Boolean!
+  # The first scheduled payment's due date.
+  dueAt: DateTime
+  depositPercentage: Float
+  createdAt: DateTime
+  updatedAt: DateTime
+}
+
+type ShoptifyDraftOrderConnection {
+  nodes: [ShoptifyDraftOrder!]!
+  pageInfo: ShoptifyPageInfo!
+}
+
+type ShoptifyAbandonedCheckout {
+  id: String!
+  name: String!
+  # Minor units in "currency".
+  total: Int!
+  currency: String!
+  customerName: String
+  customerEmail: String
+  recoveryUrl: String
+  lineItemCount: Int!
+  lineItems: [ShoptifyDraftLineItem!]!
+  createdAt: DateTime
+}
+
+type ShoptifyAbandonedCheckoutConnection {
+  nodes: [ShoptifyAbandonedCheckout!]!
+  pageInfo: ShoptifyPageInfo!
+}
+
+type ShoptifyCollectionProductRef {
+  id: String!
+  title: String!
+}
+
+type ShoptifyCollection {
+  id: String!
+  title: String!
+  handle: String!
+  descriptionHtml: String
+  productCount: Int!
+  products: [ShoptifyCollectionProductRef!]!
+  updatedAt: DateTime
+}
+
+type ShoptifyCollectionConnection {
+  nodes: [ShoptifyCollection!]!
+  pageInfo: ShoptifyPageInfo!
+}
+
+type ShoptifyLocation {
+  id: String!
+  name: String!
+  isActive: Boolean!
+}
+
+type ShoptifyInventoryLevel {
+  id: String!
+  locationId: String!
+  locationName: String!
+  available: Int!
+  incoming: Int!
+  committed: Int!
+}
+
+type ShoptifyVariantInventory {
+  inventoryItemId: String
+  levels: [ShoptifyInventoryLevel!]!
+}
+
+type ShoptifyPurchaseOrderLineItem {
+  id: String!
+  title: String!
+  totalQuantity: Int!
+}
+
+# Read-only at the pinned API version: writes exist only in unstable.
+type ShoptifyPurchaseOrder {
+  id: String!
+  name: String!
+  status: String!
+  currency: String!
+  orderedAt: DateTime
+  createdAt: DateTime
+  originName: String
+  destinationName: String
+  lineItems: [ShoptifyPurchaseOrderLineItem!]!
+}
+
+type ShoptifyPurchaseOrderConnection {
+  nodes: [ShoptifyPurchaseOrder!]!
+  pageInfo: ShoptifyPageInfo!
+}
+
+type ShoptifyTransferLineItem {
+  id: String!
+  title: String!
+  inventoryItemId: String
+  totalQuantity: Int!
+}
+
+type ShoptifyTransfer {
+  id: String!
+  name: String!
+  status: String!
+  totalQuantity: Int!
+  receivedQuantity: Int!
+  createdAt: DateTime
+  originName: String
+  destinationName: String
+  lineItems: [ShoptifyTransferLineItem!]!
+}
+
+type ShoptifyTransferConnection {
+  nodes: [ShoptifyTransfer!]!
+  pageInfo: ShoptifyPageInfo!
+}
+
+type ShoptifyGiftCardTransaction {
+  id: String!
+  # Minor units in "currency".
+  amount: Int!
+  currency: String!
+  processedAt: DateTime
+  note: String
+}
+
+type ShoptifyGiftCard {
+  id: String!
+  maskedCode: String!
+  lastCharacters: String!
+  enabled: Boolean!
+  isRedeemable: Boolean!
+  # Minor units in "currency".
+  balance: Int!
+  initialValue: Int!
+  currency: String!
+  expiresOn: String
+  createdAt: DateTime
+  transactions: [ShoptifyGiftCardTransaction!]!
+}
+
+type ShoptifyGiftCardConnection {
+  nodes: [ShoptifyGiftCard!]!
+  pageInfo: ShoptifyPageInfo!
+}
+
+type ShoptifySegment {
+  id: String!
+  name: String!
+  query: String!
+  createdAt: DateTime
+  lastEditDate: DateTime
+}
+
+type ShoptifySegmentConnection {
+  nodes: [ShoptifySegment!]!
+  pageInfo: ShoptifyPageInfo!
+}
+
+type ShoptifySegmentMember {
+  id: String!
+  displayName: String!
+  email: String
+  # Minor units in "currency".
+  amountSpent: Int!
+  currency: String!
+}
+
+type ShoptifySegmentMemberConnection {
+  nodes: [ShoptifySegmentMember!]!
+  pageInfo: ShoptifyPageInfo!
+}
+
+type ShoptifyCompanyLocation {
+  id: String!
+  name: String!
+}
+
+type ShoptifyCompany {
+  id: String!
+  name: String!
+  note: String
+  customerSince: DateTime
+  locations: [ShoptifyCompanyLocation!]!
+}
+
+type ShoptifyCompanyConnection {
+  nodes: [ShoptifyCompany!]!
+  pageInfo: ShoptifyPageInfo!
+}
+
+type ShoptifyDiscount {
+  id: String!
+  kind: ShoptifyDiscountKind!
+  title: String!
+  status: String!
+  startsAt: DateTime
+  endsAt: DateTime
+  summary: String
+  code: String
+  # Whole percent (10 = 10%).
+  percentage: Int
+  # Minor units in "currency".
+  amount: Int
+  currency: String
+  usageLimit: Int
+  usageCount: Int
+}
+
+type ShoptifyDiscountConnection {
+  nodes: [ShoptifyDiscount!]!
+  pageInfo: ShoptifyPageInfo!
+}
+
+type ShoptifyAnalyticsStatusRow {
+  status: String!
+  count: Int!
+  # Minor units in the store currency.
+  revenue: Int!
+}
+
+type ShoptifyAnalyticsProductRow {
+  title: String!
+  sku: String
+  units: Int!
+  revenue: Int!
+}
+
+type ShoptifyAnalyticsDiscountRow {
+  code: String!
+  orders: Int!
+  amount: Int!
+}
+
+type ShoptifyAnalyticsGrowthRow {
+  period: String!
+  count: Int!
+}
+
+type ShoptifyAnalyticsInventoryRisk {
+  variantId: ID!
+  storeId: ID!
+  storeName: String!
+  sku: String
+  available: Int!
+  minimum: Int!
+}
+
+type ShoptifyAnalyticsAbandoned {
+  count: Int!
+  value: Int!
+}
+
+type ShoptifyCommerceAnalytics {
+  # Stores managing both ANALYTICS and an active connection.
+  eligibleStores: Int!
+  # Minor units, refunded orders excluded.
+  revenue: Int!
+  orderCount: Int!
+  averageOrderValue: Int!
+  ordersByStatus: [ShoptifyAnalyticsStatusRow!]!
+  topProducts: [ShoptifyAnalyticsProductRow!]!
+  discountUsage: [ShoptifyAnalyticsDiscountRow!]!
+  customerGrowth: [ShoptifyAnalyticsGrowthRow!]!
+  inventoryRisk: [ShoptifyAnalyticsInventoryRisk!]!
+  abandoned: ShoptifyAnalyticsAbandoned!
+}
+
+type ShoptifyBackfillResult {
+  imported: Int!
+  pages: Int!
+}
+
+input ShoptifyDraftLineInput {
+  variantId: ID
+  title: String
+  quantity: Int!
+  # Minor units; only used for a custom (non-variant) line.
+  originalUnitPrice: Int
+}
+
+input ShoptifyDraftCreateInput {
+  storeId: ID!
+  customerEmail: String
+  note: String
+  tags: [String!]
+  lineItems: [ShoptifyDraftLineInput!]!
+  paymentTerms: ShoptifyDraftPaymentTermsInput
+  depositPercentage: Float
+  reserveInventoryUntil: DateTime
+}
+
+input ShoptifyDraftUpdateInput {
+  storeId: ID!
+  id: ID!
+  customerEmail: String
+  note: String
+  tags: [String!]
+  lineItems: [ShoptifyDraftLineInput!]!
+  paymentTerms: ShoptifyDraftPaymentTermsInput
+  depositPercentage: Float
+  reserveInventoryUntil: DateTime
+}
+
+input ShoptifyStoreEntityInput {
+  storeId: ID!
+  id: ID!
+}
+
+input ShoptifyCollectionInput {
+  storeId: ID!
+  title: String!
+  handle: String
+  descriptionHtml: String
+}
+
+input ShoptifyCollectionUpdateInput {
+  storeId: ID!
+  id: ID!
+  title: String!
+  handle: String
+  descriptionHtml: String
+}
+
+input ShoptifyCollectionProductsInput {
+  storeId: ID!
+  id: ID!
+  productIds: [ID!]!
+  mode: ShoptifyCollectionProductMode!
+}
+
+input ShoptifyProductCreateInput {
+  storeId: ID!
+  title: String!
+  handle: String
+  descriptionHtml: String
+  # DRAFT, ACTIVE, or ARCHIVED; defaults to DRAFT.
+  status: String
+}
+
+input ShoptifyProductUpdateInput {
+  storeId: ID!
+  # Shopify product GID, as returned by the catalog board.
+  id: ID!
+  title: String
+  handle: String
+  descriptionHtml: String
+  status: String
+}
+
+input ShoptifyProductDeleteInput {
+  storeId: ID!
+  id: ID!
+}
+
+input ShoptifyInventoryAdjustInput {
+  storeId: ID!
+  variantId: ID!
+  locationId: ID!
+  delta: Int!
+  reason: String
+}
+
+input ShoptifyTransferLineInput {
+  inventoryItemId: ID!
+  quantity: Int!
+}
+
+input ShoptifyTransferCreateInput {
+  storeId: ID!
+  originLocationId: ID!
+  destinationLocationId: ID!
+  lineItems: [ShoptifyTransferLineInput!]!
+  note: String
+  referenceName: String
+  # Client-supplied idempotency key; a retry reuses it.
+  idempotencyKey: String
+}
+
+input ShoptifyTransferItemsInput {
+  storeId: ID!
+  id: ID!
+  lineItems: [ShoptifyTransferLineInput!]!
+}
+
+input ShoptifyTransferEditInput {
+  storeId: ID!
+  id: ID!
+  note: String
+  referenceName: String
+}
+
+input ShoptifyGiftCardIssueInput {
+  storeId: ID!
+  # Minor units in "currency".
+  amount: Int!
+  currency: String!
+  code: String
+  note: String
+  # YYYY-MM-DD, as Shopify expects.
+  expiresOn: String
+}
+
+input ShoptifyGiftCardAdjustInput {
+  storeId: ID!
+  id: ID!
+  # Minor units in "currency".
+  amount: Int!
+  currency: String!
+  mode: ShoptifyGiftCardAdjustMode!
+}
+
+input ShoptifySegmentInput {
+  storeId: ID!
+  name: String!
+  query: String!
+}
+
+input ShoptifySegmentUpdateInput {
+  storeId: ID!
+  id: ID!
+  name: String
+  query: String
+}
+
+input ShoptifyCompanyInput {
+  storeId: ID!
+  name: String!
+  note: String
+  locationName: String
+}
+
+input ShoptifyCompanyUpdateInput {
+  storeId: ID!
+  id: ID!
+  name: String
+  note: String
+}
+
+input ShoptifyDiscountInput {
+  storeId: ID!
+  kind: ShoptifyDiscountKind!
+  title: String!
+  code: String
+  # Whole percent (10 = 10%).
+  percentage: Int
+  # Minor units in "currency".
+  amount: Int
+  currency: String
+  startsAt: DateTime!
+  endsAt: DateTime
+  usageLimit: Int
+}
+
+input ShoptifyDiscountUpdateInput {
+  storeId: ID!
+  id: ID!
+  kind: ShoptifyDiscountKind!
+  title: String!
+  code: String
+  percentage: Int
+  amount: Int
+  currency: String
+  startsAt: DateTime!
+  endsAt: DateTime
+  usageLimit: Int
+}
+
+input ShoptifyDiscountStateInput {
+  storeId: ID!
+  id: ID!
+  kind: ShoptifyDiscountKind!
+}
+
+input ShoptifyAnalyticsFilter {
+  # Omit to aggregate every eligible store.
+  storeId: ID
+  from: DateTime
+  to: DateTime
+}
+
+input ShoptifyBackfillInput {
+  storeId: ID!
+  # Clamped to 1..60 days by the domain.
+  days: Int
+  # Clamped to 1..10 pages by the domain.
+  maxPages: Int
+}
+```
+
+The order-admin types and inputs:
+
+```graphql
+type ShoptifyOrderDetail {
+  # The MES order id; the Shopify gid stays in shopifyOrderId.
+  id: ID!
+  storeId: ID!
+  shopifyOrderId: String!
+  orderNumber: String
+  # OPEN | ARCHIVED | CANCELED
+  orderStatus: String!
+  paymentStatus: String
+  fulfillmentStatus: String
+  returnStatus: String
+  currency: String!
+  presentmentCurrency: String
+  # All money is minor units in the order's currency.
+  subtotal: Int!
+  discountTotal: Int!
+  shipping: Int!
+  tax: Int!
+  total: Int!
+  refunded: Int!
+  outstanding: Int!
+  presentmentTotal: Int
+  customerName: String
+  customerEmail: String
+  customerPhone: String
+  shippingAddress: JSON
+  billingAddress: JSON
+  tags: [String!]!
+  note: String
+  lineItems: [ShoptifyOrderLineItemDetail!]!
+  fulfillments: [ShoptifyOrderFulfillment!]!
+  refunds: [ShoptifyOrderRefund!]!
+  returns: [ShoptifyOrderReturn!]!
+  risk: ShoptifyOrderRisk
+  events: [ShoptifyOrderEvent!]!
+  fulfillmentGroups: [ShoptifyOrderFulfillmentGroup!]!
+  shopifyCreatedAt: DateTime
+  cancelledAt: DateTime
+  closedAt: DateTime
+}
+
+type ShoptifyOrderLineItemDetail {
+  id: ID!
+  title: String!
+  sku: String
+  quantity: Int!
+  # Unit price captured when the order was placed.
+  originalUnitPrice: Int!
+  discountedTotal: Int!
+  currency: String!
+}
+
+type ShoptifyOrderFulfillment {
+  id: ID!
+  status: String
+  displayStatus: String
+  trackingCompany: String
+  trackingNumber: String
+  trackingUrl: String
+  totalQuantity: Int
+  createdAt: DateTime
+}
+
+type ShoptifyOrderRefund {
+  id: ID!
+  amount: Int!
+  currency: String!
+  note: String
+  createdAt: DateTime
+}
+
+type ShoptifyOrderReturn {
+  id: ID!
+  name: String!
+  status: String
+  totalQuantity: Int
+  createdAt: DateTime
+}
+
+type ShoptifyOrderRisk {
+  recommendation: String
+  level: String
+}
+
+type ShoptifyOrderEvent {
+  id: ID!
+  action: String
+  message: String
+  createdAt: DateTime
+}
+
+type ShoptifyOrderFulfillmentGroup {
+  id: ID!
+  status: String!
+  lineItems: [ShoptifyOrderFulfillmentLine!]!
+}
+
+type ShoptifyOrderFulfillmentLine {
+  id: ID!
+  sku: String
+  productTitle: String
+  remainingQuantity: Int!
+  totalQuantity: Int!
+}
+
+type ShoptifyOrderHoldResult {
+  held: [ID!]!
+  released: [ID!]!
+  order: ShoptifyOrderDetail!
+}
+
+type ShoptifyFulfillQuantity {
+  fulfillmentOrderId: ID!
+  quantity: Int!
+}
+
+type ShoptifyOrderFulfillResult {
+  fulfillmentId: ID!
+  status: String
+  quantities: [ShoptifyFulfillQuantity!]!
+  order: ShoptifyOrderDetail!
+}
+
+type ShoptifyDraftTotals {
+  currency: String!
+  subtotal: Int!
+  discountTotal: Int!
+  shipping: Int!
+  tax: Int!
+  total: Int!
+  amountDueNow: Int!
+  amountDueLater: Int!
+}
+
+input ShoptifyOrderActionInput {
+  storeId: ID!
+  orderId: ID!
+}
+
+input ShoptifyOrderCancelInput {
+  storeId: ID!
+  orderId: ID!
+  reason: String!
+  restock: Boolean!
+  notifyCustomer: Boolean
+  staffNote: String
+}
+
+input ShoptifyOrderHoldInput {
+  storeId: ID!
+  orderId: ID!
+  reason: String!
+  reasonNotes: String
+  notifyMerchant: Boolean
+}
+
+input ShoptifyFulfillLineInput {
+  # Fulfillment-order line-item id from the order detail read.
+  lineItemId: ID!
+  quantity: Int!
+}
+
+input ShoptifyOrderFulfillInput {
+  storeId: ID!
+  orderId: ID!
+  # Omitted fulfils every remaining unit.
+  items: [ShoptifyFulfillLineInput!]
+  trackingCompany: String!
+  trackingNumber: String!
+  trackingUrl: String
+  notifyCustomer: Boolean
+}
+
+input ShoptifyDraftInvoiceInput {
+  storeId: ID!
+  id: ID!
+  email: String
+  subject: String
+  customMessage: String
+}
+
+input ShoptifyDraftPaymentTermsInput {
+  # RECEIPT | NET | FIXED
+  type: String!
+  dueInDays: Int
+  dueDate: String
+}
+```
+
 #### Operations
 
 | Operation | Kind | Signature | Roles | Scope |
 | --- | --- | --- | --- | --- |
 | `shoptifyStores` | query | `: [ShoptifyStore!]!` | SA, TL | `ALL` |
+| `shoptifyStoreHealth` | query | `(storeId: ID!): ShoptifyStoreHealth!` | SA, TL | `ALL` |
 | `shoptifyOrders` | query | `(filter: ShoptifyOrderFilter, offset: Int = 0, limit: Int = 20): ShoptifyOrderConnection!` | SA, TL | `ALL` |
 | `shoptifyOrder` | query | `(id: ID!): ShoptifyOrder` | SA, TL | `ALL` |
+| `shoptifyOrderDetail` | query | `(orderId: ID!): ShoptifyOrderDetail!` | SA, TL | `ALL` |
 | `shoptifyProducts` | query | `(filter: ShoptifyProductFilter, offset: Int = 0, limit: Int = 20): ShoptifyProductConnection!` | SA, TL | `ALL` |
 | `shoptifyCustomers` | query | `(filter: ShoptifyCustomerFilter, offset: Int = 0, limit: Int = 20): ShoptifyCustomerConnection!` | SA, TL | `ALL` |
 | `shoptifyPayouts` | query | `(storeId: ID, offset: Int = 0, limit: Int = 20): ShoptifyPayoutConnection!` | SA, TL | `ALL` |
@@ -2058,6 +2969,10 @@ enum ShoptifyAutomationTrigger {
 | `shoptifyBeginOAuth` | mutation | `(shopDomain: String!): ShoptifyOAuthBegin!` | SA, TL | `ALL` |
 | `shoptifyConnectStore` | mutation | `(input: ShoptifyConnectStoreInput!): ShoptifyStore!` | SA, TL | `ALL` |
 | `shoptifyDeactivateStore` | mutation | `(storeId: ID!): ShoptifyStore!` | SA, TL | `ALL` |
+| `shoptifyRestoreStore` | mutation | `(storeId: ID!): ShoptifyStore!` | SA, TL | `ALL` |
+| `shoptifyDeleteStore` | mutation | `(input: ShoptifyDeleteStoreInput!): ShoptifyStoreDeleteResult!` | SA, TL | `ALL` |
+| `shoptifyRefreshStore` | mutation | `(storeId: ID!): ShoptifyStore!` | SA, TL | `ALL` |
+| `shoptifyRepairStoreWebhooks` | mutation | `(storeId: ID!): ShoptifyWebhookRepairResult!` | SA, TL | `ALL` |
 | `shoptifyUpdateOrderFlags` | mutation | `(input: ShoptifyOrderFlagsInput!): ShoptifyOrder!` | SA, TL | `ALL` |
 | `shoptifyBulkFulfill` | mutation | `(input: ShoptifyBulkFulfillInput!): ShoptifyBulkFulfillResult!` | SA, TL | `ALL` |
 | `shoptifyUpdateVariant` | mutation | `(input: ShoptifyInventoryUpdateInput!): ShoptifyVariant!` | SA, TL | `ALL` |
@@ -2069,6 +2984,91 @@ enum ShoptifyAutomationTrigger {
 | `shoptifyDeleteRule` | mutation | `(ruleId: ID!): Boolean!` | SA, TL | `ALL` |
 | `shoptifyExportOrders` | mutation | `(filter: ShoptifyOrderFilter, format: ExportFormat = XLSX): ExportResult!` | SA, TL | `ALL` |
 | `shoptifyExportProducts` | mutation | `(filter: ShoptifyProductFilter, format: ExportFormat = XLSX): ExportResult!` | SA, TL | `ALL` |
+| `shoptifyDraftOrders` | query | `(storeId: ID!, first: Int = 25, after: String, search: String): ShoptifyDraftOrderConnection!` | SA, TL | `ALL` |
+| `shoptifyDraftOrder` | query | `(storeId: ID!, id: ID!): ShoptifyDraftOrder` | SA, TL | `ALL` |
+| `shoptifyAbandonedCheckouts` | query | `(storeId: ID!, first: Int = 25, after: String, search: String): ShoptifyAbandonedCheckoutConnection!` | SA, TL | `ALL` |
+| `shoptifyAbandonedCheckout` | query | `(storeId: ID!, id: ID!): ShoptifyAbandonedCheckout` | SA, TL | `ALL` |
+| `shoptifyCollections` | query | `(storeId: ID!, first: Int = 25, after: String, search: String): ShoptifyCollectionConnection!` | SA, TL | `ALL` |
+| `shoptifyCollection` | query | `(storeId: ID!, id: ID!): ShoptifyCollection` | SA, TL | `ALL` |
+| `shoptifyLocations` | query | `(storeId: ID!): [ShoptifyLocation!]!` | SA, TL | `ALL` |
+| `shoptifyVariantInventory` | query | `(storeId: ID!, variantId: ID!): ShoptifyVariantInventory!` | SA, TL | `ALL` |
+| `shoptifyPurchaseOrders` | query | `(storeId: ID!, first: Int = 25, after: String, search: String): ShoptifyPurchaseOrderConnection!` | SA, TL | `ALL` |
+| `shoptifyPurchaseOrder` | query | `(storeId: ID!, id: ID!): ShoptifyPurchaseOrder` | SA, TL | `ALL` |
+| `shoptifyTransfers` | query | `(storeId: ID!, first: Int = 25, after: String): ShoptifyTransferConnection!` | SA, TL | `ALL` |
+| `shoptifyTransfer` | query | `(storeId: ID!, id: ID!): ShoptifyTransfer` | SA, TL | `ALL` |
+| `shoptifyGiftCards` | query | `(storeId: ID!, first: Int = 25, after: String, search: String): ShoptifyGiftCardConnection!` | SA, TL | `ALL` |
+| `shoptifyGiftCard` | query | `(storeId: ID!, id: ID!): ShoptifyGiftCard` | SA, TL | `ALL` |
+| `shoptifySegments` | query | `(storeId: ID!, first: Int = 25, after: String): ShoptifySegmentConnection!` | SA, TL | `ALL` |
+| `shoptifySegmentMembers` | query | `(storeId: ID!, segmentId: ID!, first: Int = 25, after: String): ShoptifySegmentMemberConnection!` | SA, TL | `ALL` |
+| `shoptifyCompanies` | query | `(storeId: ID!, first: Int = 25, after: String, search: String): ShoptifyCompanyConnection!` | SA, TL | `ALL` |
+| `shoptifyDiscounts` | query | `(storeId: ID!, first: Int = 25, after: String, search: String): ShoptifyDiscountConnection!` | SA, TL | `ALL` |
+| `shoptifyDiscount` | query | `(storeId: ID!, id: ID!): ShoptifyDiscount` | SA, TL | `ALL` |
+| `shoptifyCommerceAnalytics` | query | `(filter: ShoptifyAnalyticsFilter!): ShoptifyCommerceAnalytics!` | SA, TL | `ALL` |
+| `shoptifyDraftCreate` | mutation | `(input: ShoptifyDraftCreateInput!): ShoptifyDraftOrder!` | SA, TL | `ALL` |
+| `shoptifyDraftUpdate` | mutation | `(input: ShoptifyDraftUpdateInput!): ShoptifyDraftOrder!` | SA, TL | `ALL` |
+| `shoptifyDraftComplete` | mutation | `(input: ShoptifyStoreEntityInput!): ShoptifyDraftOrder!` | SA, TL | `ALL` |
+| `shoptifyDraftDelete` | mutation | `(input: ShoptifyStoreEntityInput!): Boolean!` | SA, TL | `ALL` |
+| `shoptifyDraftCalculate` | mutation | `(input: ShoptifyDraftCreateInput!): ShoptifyDraftTotals!` | SA, TL | `ALL` |
+| `shoptifyDraftInvoiceSend` | mutation | `(input: ShoptifyDraftInvoiceInput!): ShoptifyDraftOrder!` | SA, TL | `ALL` |
+| `shoptifyDraftMarkPaid` | mutation | `(input: ShoptifyStoreEntityInput!): ShoptifyDraftOrder!` | SA, TL | `ALL` |
+| `shoptifyDraftDuplicate` | mutation | `(input: ShoptifyStoreEntityInput!): ShoptifyDraftOrder!` | SA, TL | `ALL` |
+| `shoptifyCheckoutToDraft` | mutation | `(input: ShoptifyStoreEntityInput!): ShoptifyDraftOrder!` | SA, TL | `ALL` |
+| `shoptifyOrderArchive` | mutation | `(input: ShoptifyOrderActionInput!): ShoptifyOrderDetail!` | SA, TL | `ALL` |
+| `shoptifyOrderUnarchive` | mutation | `(input: ShoptifyOrderActionInput!): ShoptifyOrderDetail!` | SA, TL | `ALL` |
+| `shoptifyOrderMarkPaid` | mutation | `(input: ShoptifyOrderActionInput!): ShoptifyOrderDetail!` | SA, TL | `ALL` |
+| `shoptifyOrderCancel` | mutation | `(input: ShoptifyOrderCancelInput!): ShoptifyOrderDetail!` | SA, TL | `ALL` |
+| `shoptifyOrderHold` | mutation | `(input: ShoptifyOrderHoldInput!): ShoptifyOrderHoldResult!` | SA, TL | `ALL` |
+| `shoptifyOrderRelease` | mutation | `(input: ShoptifyOrderActionInput!): ShoptifyOrderHoldResult!` | SA, TL | `ALL` |
+| `shoptifyOrderFulfill` | mutation | `(input: ShoptifyOrderFulfillInput!): ShoptifyOrderFulfillResult!` | SA, TL | `ALL` |
+| `shoptifyCollectionCreate` | mutation | `(input: ShoptifyCollectionInput!): ShoptifyCollection!` | SA, TL | `ALL` |
+| `shoptifyCollectionUpdate` | mutation | `(input: ShoptifyCollectionUpdateInput!): ShoptifyCollection!` | SA, TL | `ALL` |
+| `shoptifyCollectionDelete` | mutation | `(storeId: ID!, id: ID!): Boolean!` | SA, TL | `ALL` |
+| `shoptifyCollectionSetProducts` | mutation | `(input: ShoptifyCollectionProductsInput!): ShoptifyCollection!` | SA, TL | `ALL` |
+| `shoptifyProductCreate` | mutation | `(input: ShoptifyProductCreateInput!): ShoptifyProduct!` | SA, TL | `ALL` |
+| `shoptifyProductUpdate` | mutation | `(input: ShoptifyProductUpdateInput!): ShoptifyProduct!` | SA, TL | `ALL` |
+| `shoptifyProductDelete` | mutation | `(input: ShoptifyProductDeleteInput!): Boolean!` | SA, TL | `ALL` |
+| `shoptifyAdjustInventory` | mutation | `(input: ShoptifyInventoryAdjustInput!): ShoptifyVariantInventory!` | SA, TL | `ALL` |
+| `shoptifyTransferCreate` | mutation | `(input: ShoptifyTransferCreateInput!): ShoptifyTransfer!` | SA, TL | `ALL` |
+| `shoptifyTransferSetItems` | mutation | `(input: ShoptifyTransferItemsInput!): ShoptifyTransfer!` | SA, TL | `ALL` |
+| `shoptifyTransferEdit` | mutation | `(input: ShoptifyTransferEditInput!): ShoptifyTransfer!` | SA, TL | `ALL` |
+| `shoptifyTransferReady` | mutation | `(storeId: ID!, id: ID!): ShoptifyTransfer!` | SA, TL | `ALL` |
+| `shoptifyTransferCancel` | mutation | `(storeId: ID!, id: ID!): ShoptifyTransfer!` | SA, TL | `ALL` |
+| `shoptifyGiftCardIssue` | mutation | `(input: ShoptifyGiftCardIssueInput!): ShoptifyGiftCard!` | SA, TL | `ALL` |
+| `shoptifyGiftCardDeactivate` | mutation | `(storeId: ID!, id: ID!): ShoptifyGiftCard!` | SA, TL | `ALL` |
+| `shoptifyGiftCardAdjust` | mutation | `(input: ShoptifyGiftCardAdjustInput!): ShoptifyGiftCard!` | SA, TL | `ALL` |
+| `shoptifySegmentCreate` | mutation | `(input: ShoptifySegmentInput!): ShoptifySegment!` | SA, TL | `ALL` |
+| `shoptifySegmentUpdate` | mutation | `(input: ShoptifySegmentUpdateInput!): ShoptifySegment!` | SA, TL | `ALL` |
+| `shoptifySegmentDelete` | mutation | `(storeId: ID!, id: ID!): Boolean!` | SA, TL | `ALL` |
+| `shoptifyCompanyCreate` | mutation | `(input: ShoptifyCompanyInput!): ShoptifyCompany!` | SA, TL | `ALL` |
+| `shoptifyCompanyUpdate` | mutation | `(input: ShoptifyCompanyUpdateInput!): ShoptifyCompany!` | SA, TL | `ALL` |
+| `shoptifyDiscountCreate` | mutation | `(input: ShoptifyDiscountInput!): ShoptifyDiscount!` | SA, TL | `ALL` |
+| `shoptifyDiscountUpdate` | mutation | `(input: ShoptifyDiscountUpdateInput!): ShoptifyDiscount!` | SA, TL | `ALL` |
+| `shoptifyDiscountActivate` | mutation | `(input: ShoptifyDiscountStateInput!): ShoptifyDiscount!` | SA, TL | `ALL` |
+| `shoptifyDiscountDeactivate` | mutation | `(input: ShoptifyDiscountStateInput!): ShoptifyDiscount!` | SA, TL | `ALL` |
+| `shoptifyDiscountDelete` | mutation | `(input: ShoptifyDiscountStateInput!): Boolean!` | SA, TL | `ALL` |
+| `shoptifyBackfillRecentOrders` | mutation | `(input: ShoptifyBackfillInput!): ShoptifyBackfillResult!` | SA, TL | `ALL` |
+
+Connection configuration is method-specific. Development and test manual-token
+connections require only `SHOPIFY_TOKEN_ENCRYPTION_KEY`; after Shopify accepts
+the token, MES stores it encrypted, skips localhost webhook registration, and
+leaves the store without a webhook secret. Development OAuth additionally
+requires `SHOPIFY_API_KEY`, `SHOPIFY_API_SECRET`, and an explicit public HTTPS
+`SHOPIFY_OAUTH_CALLBACK_URL` ending in `/api/v1/shoptify/oauth/callback`.
+Production retains the complete credential and public-callback requirements.
+The connection operation signatures do not change; the store response carries
+`managedGroups`, which is always the full set of commerce domains on connect.
+
+Expected configuration, input, and Shopify rejection failures use a stable
+non-`INTERNAL` code (normally `VALIDATION_FAILED`) with a safe corrective
+message. Unexpected faults remain `INTERNAL` and may carry a correlation ref;
+credentials, SQL, stack traces, and internal paths are never returned. The raw
+OAuth callback at `GET /api/v1/shoptify/oauth/callback` redirects to
+`/shoptify?connected=<shopDomain>` on success. Failure redirects use one of
+`OAUTH_CONFIGURATION_INVALID`, `OAUTH_CALLBACK_REJECTED`,
+`OAUTH_STATE_MISMATCH`, `OAUTH_STATE_EXPIRED`, `OAUTH_HMAC_INVALID`,
+`OAUTH_TOKEN_EXCHANGE_FAILED`, or `OAUTH_CONNECTION_FAILED` as the `error`
+value, never raw exception text. The Stores UI consumes and clears these
+outcome parameters.
 
 ```graphql
 type ShoptifyProductConnection {
@@ -2088,18 +3088,42 @@ type ShoptifyPayoutConnection {
 
 extend type Query {
   shoptifyStores: [ShoptifyStore!]!
+  shoptifyStoreHealth(storeId: ID!): ShoptifyStoreHealth!
   shoptifyOrders(filter: ShoptifyOrderFilter, offset: Int = 0, limit: Int = 20): ShoptifyOrderConnection!
   shoptifyOrder(id: ID!): ShoptifyOrder
+  shoptifyOrderDetail(orderId: ID!): ShoptifyOrderDetail!
   shoptifyProducts(filter: ShoptifyProductFilter, offset: Int = 0, limit: Int = 20): ShoptifyProductConnection!
   shoptifyCustomers(filter: ShoptifyCustomerFilter, offset: Int = 0, limit: Int = 20): ShoptifyCustomerConnection!
   shoptifyPayouts(storeId: ID, offset: Int = 0, limit: Int = 20): ShoptifyPayoutConnection!
   shoptifyAutomationRules(storeId: ID): [ShoptifyAutomationRule!]!
+  shoptifyDraftOrders(storeId: ID!, first: Int = 25, after: String, search: String): ShoptifyDraftOrderConnection!
+  shoptifyDraftOrder(storeId: ID!, id: ID!): ShoptifyDraftOrder
+  shoptifyAbandonedCheckouts(storeId: ID!, first: Int = 25, after: String, search: String): ShoptifyAbandonedCheckoutConnection!
+  shoptifyAbandonedCheckout(storeId: ID!, id: ID!): ShoptifyAbandonedCheckout
+  shoptifyCollections(storeId: ID!, first: Int = 25, after: String, search: String): ShoptifyCollectionConnection!
+  shoptifyCollection(storeId: ID!, id: ID!): ShoptifyCollection
+  shoptifyLocations(storeId: ID!): [ShoptifyLocation!]!
+  shoptifyVariantInventory(storeId: ID!, variantId: ID!): ShoptifyVariantInventory!
+  shoptifyPurchaseOrders(storeId: ID!, first: Int = 25, after: String, search: String): ShoptifyPurchaseOrderConnection!
+  shoptifyPurchaseOrder(storeId: ID!, id: ID!): ShoptifyPurchaseOrder
+  shoptifyTransfers(storeId: ID!, first: Int = 25, after: String): ShoptifyTransferConnection!
+  shoptifyTransfer(storeId: ID!, id: ID!): ShoptifyTransfer
+  shoptifyGiftCards(storeId: ID!, first: Int = 25, after: String, search: String): ShoptifyGiftCardConnection!
+  shoptifyGiftCard(storeId: ID!, id: ID!): ShoptifyGiftCard
+  shoptifySegments(storeId: ID!, first: Int = 25, after: String): ShoptifySegmentConnection!
+  shoptifySegmentMembers(storeId: ID!, segmentId: ID!, first: Int = 25, after: String): ShoptifySegmentMemberConnection!
+  shoptifyCompanies(storeId: ID!, first: Int = 25, after: String, search: String): ShoptifyCompanyConnection!
+  shoptifyDiscounts(storeId: ID!, first: Int = 25, after: String, search: String): ShoptifyDiscountConnection!
+  shoptifyDiscount(storeId: ID!, id: ID!): ShoptifyDiscount
+  shoptifyCommerceAnalytics(filter: ShoptifyAnalyticsFilter!): ShoptifyCommerceAnalytics!
 }
 
 extend type Mutation {
   shoptifyBeginOAuth(shopDomain: String!): ShoptifyOAuthBegin!
   shoptifyConnectStore(input: ShoptifyConnectStoreInput!): ShoptifyStore!
   shoptifyDeactivateStore(storeId: ID!): ShoptifyStore!
+  shoptifyRestoreStore(storeId: ID!): ShoptifyStore!
+  shoptifyDeleteStore(input: ShoptifyDeleteStoreInput!): ShoptifyStoreDeleteResult!
   shoptifyUpdateOrderFlags(input: ShoptifyOrderFlagsInput!): ShoptifyOrder!
   shoptifyBulkFulfill(input: ShoptifyBulkFulfillInput!): ShoptifyBulkFulfillResult!
   shoptifyUpdateVariant(input: ShoptifyInventoryUpdateInput!): ShoptifyVariant!
@@ -2111,6 +3135,51 @@ extend type Mutation {
   shoptifyDeleteRule(ruleId: ID!): Boolean!
   shoptifyExportOrders(filter: ShoptifyOrderFilter, format: ExportFormat = XLSX): ExportResult!
   shoptifyExportProducts(filter: ShoptifyProductFilter, format: ExportFormat = XLSX): ExportResult!
+  shoptifyDraftCreate(input: ShoptifyDraftCreateInput!): ShoptifyDraftOrder!
+  shoptifyDraftUpdate(input: ShoptifyDraftUpdateInput!): ShoptifyDraftOrder!
+  shoptifyDraftComplete(input: ShoptifyStoreEntityInput!): ShoptifyDraftOrder!
+  shoptifyDraftDelete(input: ShoptifyStoreEntityInput!): Boolean!
+  shoptifyDraftCalculate(input: ShoptifyDraftCreateInput!): ShoptifyDraftTotals!
+  shoptifyDraftInvoiceSend(input: ShoptifyDraftInvoiceInput!): ShoptifyDraftOrder!
+  shoptifyDraftMarkPaid(input: ShoptifyStoreEntityInput!): ShoptifyDraftOrder!
+  shoptifyDraftDuplicate(input: ShoptifyStoreEntityInput!): ShoptifyDraftOrder!
+  shoptifyCheckoutToDraft(input: ShoptifyStoreEntityInput!): ShoptifyDraftOrder!
+  shoptifyOrderArchive(input: ShoptifyOrderActionInput!): ShoptifyOrderDetail!
+  shoptifyOrderUnarchive(input: ShoptifyOrderActionInput!): ShoptifyOrderDetail!
+  shoptifyOrderMarkPaid(input: ShoptifyOrderActionInput!): ShoptifyOrderDetail!
+  shoptifyOrderCancel(input: ShoptifyOrderCancelInput!): ShoptifyOrderDetail!
+  shoptifyOrderHold(input: ShoptifyOrderHoldInput!): ShoptifyOrderHoldResult!
+  shoptifyOrderRelease(input: ShoptifyOrderActionInput!): ShoptifyOrderHoldResult!
+  shoptifyOrderFulfill(input: ShoptifyOrderFulfillInput!): ShoptifyOrderFulfillResult!
+  shoptifyCollectionCreate(input: ShoptifyCollectionInput!): ShoptifyCollection!
+  shoptifyCollectionUpdate(input: ShoptifyCollectionUpdateInput!): ShoptifyCollection!
+  shoptifyCollectionDelete(storeId: ID!, id: ID!): Boolean!
+  shoptifyCollectionSetProducts(input: ShoptifyCollectionProductsInput!): ShoptifyCollection!
+  shoptifyProductCreate(input: ShoptifyProductCreateInput!): ShoptifyProduct!
+  shoptifyProductUpdate(input: ShoptifyProductUpdateInput!): ShoptifyProduct!
+  shoptifyProductDelete(input: ShoptifyProductDeleteInput!): Boolean!
+  shoptifyAdjustInventory(input: ShoptifyInventoryAdjustInput!): ShoptifyVariantInventory!
+  shoptifyTransferCreate(input: ShoptifyTransferCreateInput!): ShoptifyTransfer!
+  shoptifyTransferSetItems(input: ShoptifyTransferItemsInput!): ShoptifyTransfer!
+  shoptifyTransferEdit(input: ShoptifyTransferEditInput!): ShoptifyTransfer!
+  shoptifyTransferReady(storeId: ID!, id: ID!): ShoptifyTransfer!
+  shoptifyTransferCancel(storeId: ID!, id: ID!): ShoptifyTransfer!
+  shoptifyGiftCardIssue(input: ShoptifyGiftCardIssueInput!): ShoptifyGiftCard!
+  shoptifyGiftCardDeactivate(storeId: ID!, id: ID!): ShoptifyGiftCard!
+  shoptifyGiftCardAdjust(input: ShoptifyGiftCardAdjustInput!): ShoptifyGiftCard!
+  shoptifySegmentCreate(input: ShoptifySegmentInput!): ShoptifySegment!
+  shoptifySegmentUpdate(input: ShoptifySegmentUpdateInput!): ShoptifySegment!
+  shoptifySegmentDelete(storeId: ID!, id: ID!): Boolean!
+  shoptifyCompanyCreate(input: ShoptifyCompanyInput!): ShoptifyCompany!
+  shoptifyCompanyUpdate(input: ShoptifyCompanyUpdateInput!): ShoptifyCompany!
+  shoptifyDiscountCreate(input: ShoptifyDiscountInput!): ShoptifyDiscount!
+  shoptifyDiscountUpdate(input: ShoptifyDiscountUpdateInput!): ShoptifyDiscount!
+  shoptifyDiscountActivate(input: ShoptifyDiscountStateInput!): ShoptifyDiscount!
+  shoptifyDiscountDeactivate(input: ShoptifyDiscountStateInput!): ShoptifyDiscount!
+  shoptifyDiscountDelete(input: ShoptifyDiscountStateInput!): Boolean!
+  shoptifyBackfillRecentOrders(input: ShoptifyBackfillInput!): ShoptifyBackfillResult!
+  shoptifyRefreshStore(storeId: ID!): ShoptifyStore!
+  shoptifyRepairStoreWebhooks(storeId: ID!): ShoptifyWebhookRepairResult!
 }
 ```
 

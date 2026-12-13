@@ -30,7 +30,13 @@ import {
   SHOPTIFY_UPDATE_VARIANT_MUTATION,
 } from "@/lib/mes/queries/shoptify";
 import { useApiQuery } from "@/lib/mes/queries/use-api";
+import {
+  DeleteProductDialog,
+  type EditableProduct,
+  ProductDialog,
+} from "./product-dialogs";
 import { useMoneyFormatter } from "./shoptify-format";
+import { useSurfaceStores } from "./surface-kit";
 
 interface ShoptifyVariant {
   id: string;
@@ -45,6 +51,8 @@ interface ShoptifyVariant {
 
 interface ShoptifyProduct {
   id: string;
+  storeId: string;
+  shopifyProductId: string;
   title: string;
   status: string | null;
   variants: ShoptifyVariant[];
@@ -65,6 +73,13 @@ export function CatalogPanel() {
   const [quantity, setQuantity] = useState("");
   const [price, setPrice] = useState("");
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [productDialog, setProductDialog] = useState<
+    EditableProduct | "new" | null
+  >(null);
+  const [deleteTarget, setDeleteTarget] = useState<EditableProduct | null>(
+    null,
+  );
+  const { stores } = useSurfaceStores();
 
   const variables = useMemo(() => ({ offset, limit: PAGE_SIZE }), [offset]);
   const { data, loading, error, refetch } = useApiQuery<{
@@ -118,12 +133,17 @@ export function CatalogPanel() {
         title={t("title")}
         description={t("description")}
         actions={
-          <ExportButton
-            label={t("export")}
-            mutation={SHOPTIFY_EXPORT_PRODUCTS_MUTATION}
-            resultKey="shoptifyExportProducts"
-            variables={{}}
-          />
+          <div className="flex flex-wrap gap-2">
+            <Button onClick={() => setProductDialog("new")}>
+              {t("addProduct")}
+            </Button>
+            <ExportButton
+              label={t("export")}
+              mutation={SHOPTIFY_EXPORT_PRODUCTS_MUTATION}
+              resultKey="shoptifyExportProducts"
+              variables={{}}
+            />
+          </div>
         }
       />
 
@@ -156,7 +176,7 @@ export function CatalogPanel() {
               </TableHeader>
               <TableBody>
                 {products.flatMap((product) =>
-                  product.variants.map((variant) => (
+                  product.variants.map((variant, index) => (
                     <TableRow key={variant.id}>
                       <TableCell className="font-medium">
                         {product.title}
@@ -176,21 +196,41 @@ export function CatalogPanel() {
                         ) : null}
                       </TableCell>
                       <TableCell className="text-right">
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => {
-                            setEditing(variant);
-                            setQuantity(String(variant.availableQuantity));
-                            setPrice(
-                              variant.price === null
-                                ? ""
-                                : String(variant.price / 100),
-                            );
-                          }}
-                        >
-                          {t("edit")}
-                        </Button>
+                        <div className="flex justify-end gap-2">
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => {
+                              setEditing(variant);
+                              setQuantity(String(variant.availableQuantity));
+                              setPrice(
+                                variant.price === null
+                                  ? ""
+                                  : String(variant.price / 100),
+                              );
+                            }}
+                          >
+                            {t("edit")}
+                          </Button>
+                          {index === 0 ? (
+                            <>
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() => setProductDialog(product)}
+                              >
+                                {t("editProduct")}
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => setDeleteTarget(product)}
+                              >
+                                {t("deleteProduct")}
+                              </Button>
+                            </>
+                          ) : null}
+                        </div>
                       </TableCell>
                     </TableRow>
                   )),
@@ -240,6 +280,27 @@ export function CatalogPanel() {
         <p role="alert" className="text-sm text-destructive">
           {submitError}
         </p>
+      ) : null}
+      {productDialog ? (
+        <ProductDialog
+          product={productDialog === "new" ? null : productDialog}
+          stores={stores}
+          onOpenChange={() => setProductDialog(null)}
+          onSaved={() => {
+            setProductDialog(null);
+            refetch();
+          }}
+        />
+      ) : null}
+      {deleteTarget ? (
+        <DeleteProductDialog
+          product={deleteTarget}
+          onOpenChange={() => setDeleteTarget(null)}
+          onDeleted={() => {
+            setDeleteTarget(null);
+            refetch();
+          }}
+        />
       ) : null}
     </section>
   );

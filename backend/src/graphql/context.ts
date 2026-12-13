@@ -9,6 +9,7 @@
 import type { AppConfig } from "../config";
 import type { DatabaseHandle } from "../db";
 import type { RoleCode } from "../db/enums";
+import type { DataScope } from "./access";
 
 export interface Viewer {
 	id: string;
@@ -17,7 +18,30 @@ export interface Viewer {
 	email: string;
 	departmentId: string | null;
 	isActive: boolean;
-	roleCodes: RoleCode[];
+	/** All roles held: the five system codes plus any custom roles. */
+	roleCodes: readonly string[];
+	/**
+	 * The effective permission codes: every granted code of every held role,
+	 * plus the per-user grants, minus the per-user denies (a deny always
+	 * wins). Absent — a viewer built without the matrix, such as a focused
+	 * unit test — falls back to the documented default grants and therefore
+	 * denies nothing a role does not already grant.
+	 */
+	permissions?: ReadonlySet<string>;
+	/**
+	 * Each held role's granted codes, and a custom role's own data scope
+	 * (`null` for the system roles, whose scopes stay in the operation
+	 * policies). Drives scope resolution; absent means the documented role
+	 * lists decide.
+	 */
+	roleGrants?: ReadonlyMap<string, ViewerRoleGrant>;
+}
+
+/** One held role's granted codes and its own data scope (custom roles). */
+export interface ViewerRoleGrant {
+	readonly codes: ReadonlySet<string>;
+	/** The custom role's selected data scope; `null` for system roles. */
+	readonly dataScope: DataScope | null;
 }
 
 export interface ResolvedSession {

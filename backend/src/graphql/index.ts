@@ -10,14 +10,17 @@ import {
 	type ExecutionResult,
 	execute,
 	GraphQLError,
+	Kind,
 	parse,
+	type ValidationContext,
 	validate,
 } from "graphql";
 import { type Auth, createAuth, resolveSession } from "../auth";
-import type { AppConfig } from "../config";
+import { type AppConfig, ConfigurationError } from "../config";
 import type { DatabaseHandle } from "../db";
 import type { ChangeBus } from "../events/event-bus";
 import { sentrySpan } from "../lib/sentry";
+import { createSilentLogger, type Logger } from "../logging";
 import { publishMutationAreas } from "./change-areas";
 import {
 	bearerTokenFrom,
@@ -25,7 +28,11 @@ import {
 	graphqlContextValue,
 	type ViewerContext,
 } from "./context";
-import { DomainError, toGraphQLError } from "./errors";
+import {
+	DomainError,
+	reportUnexpectedGraphQLError,
+	toGraphQLError,
+} from "./errors";
 import { makeExecutableSchema } from "./make-schema";
 
 export interface GraphQLRequestInput {
@@ -34,11 +41,52 @@ export interface GraphQLRequestInput {
 	operationName?: unknown;
 }
 
+/** Rejects introspection queries when the application runs in production. */
+function noIntrospectionInProduction(config: AppConfig) {
+	return (context: ValidationContext) => ({
+		enter(node: unknown) {
+			if (!config.isProduction) return;
+			if (
+				node &&
+				typeof node === "object" &&
+				"kind" in node &&
+				(node as { kind: string }).kind === Kind.FIELD
+			) {
+				const field = node as { name?: { value?: string } };
+				const name = field.name?.value ?? "";
+				if (name === "__schema" || name === "__type") {
+					context.reportError(
+						new GraphQLError("Introspection is disabled in production.", {
+							nodes: [node as never],
+						}),
+					);
+				}
+			}
+		},
+	});
+}
+
+/**
+ * Additional validation rules applied to every GraphQL document. Production
+ * disables introspection so a malicious document cannot enumerate the schema.
+ * Depth and complexity limits are enforced at the resolver layer through
+ * page-size caps and bounded relation batching.
+ */
+function extraValidationRules(config: AppConfig) {
+	return [noIntrospectionInProduction(config)];
+}
+
 export interface ExecuteOptions {
 	db: DatabaseHandle;
 	config: AppConfig;
 	request: Request;
 	auth: Auth;
+	/** Optional diagnostic sink; tests and embedded execution default to silent. */
+	logger?: Logger;
+	/** The direct connection IP, when the server sits behind a trusted proxy.
+	 * When absent, `x-forwarded-for` is not trusted and the audit/IP field is
+	 * left null rather than caller-supplied. */
+	clientIp?: string | null;
 	/**
 	 * Optional change bus. When present, a successful mutation publishes the
 	 * areas it invalidated so open SSE streams can tell clients to refetch.
@@ -83,9 +131,7 @@ export async function executeGraphQL(
 		db: options.db,
 		config: options.config,
 		request: {
-			ipAddress:
-				options.request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ??
-				null,
+			ipAddress: options.clientIp ?? null,
 			userAgent: options.request.headers.get("user-agent"),
 		},
 		viewer: resolved?.viewer ?? null,
@@ -99,7 +145,11 @@ export async function executeGraphQL(
 		return { errors: [error as GraphQLError] };
 	}
 
-	const validationErrors = validate(schema, document);
+	const validationErrors = validate(
+		schema,
+		document,
+		extraValidationRules(options.config),
+	);
 	if (validationErrors.length > 0) {
 		// A document the schema cannot satisfy is a client input problem.
 		return {
@@ -126,7 +176,10 @@ export async function executeGraphQL(
 				operationName,
 			});
 		});
-		const result = normalizeErrorCodes(executed);
+		const result = normalizeErrorCodes(
+			executed,
+			options.logger ?? createSilentLogger(),
+		);
 		// A successful mutation announces the areas it invalidated; queries,
 		// parse/validation failures, and failed mutations stay silent.
 		publishMutationAreas(result, {
@@ -136,7 +189,14 @@ export async function executeGraphQL(
 		});
 		return result;
 	} catch (error) {
-		return { errors: [toGraphQLError(error)] };
+		return {
+			errors: [
+				reportUnexpectedGraphQLError(
+					error,
+					options.logger ?? createSilentLogger(),
+				),
+			],
+		};
 	}
 }
 
@@ -147,7 +207,10 @@ export async function executeGraphQL(
  * an unexpected throw) is reported as `INTERNAL` so clients never have to infer
  * a code from a bare message.
  */
-function normalizeErrorCodes(result: ExecutionResult): ExecutionResult {
+function normalizeErrorCodes(
+	result: ExecutionResult,
+	logger: Logger,
+): ExecutionResult {
 	if (!result.errors?.length) return result;
 
 	return {
@@ -158,19 +221,25 @@ function normalizeErrorCodes(result: ExecutionResult): ExecutionResult {
 			// A domain failure thrown inside a resolver is wrapped by GraphQL.js,
 			// which drops its code. Re-attach it from the original error.
 			const original = error.originalError;
-			if (original instanceof DomainError) return original.toGraphQLError();
+			if (
+				original instanceof DomainError ||
+				original instanceof ConfigurationError
+			) {
+				return toGraphQLError(original);
+			}
 
 			// A failure with no response path happened before field resolution —
 			// a document or variable-input problem rather than a runtime fault.
-			const code = error.path === undefined ? "VALIDATION_FAILED" : "INTERNAL";
-			return new GraphQLError(error.message, {
-				nodes: error.nodes,
-				source: error.source,
-				positions: error.positions,
-				path: error.path,
-				originalError: error.originalError ?? error,
-				extensions: { ...error.extensions, code },
-			});
+			if (error.path === undefined) {
+				return new GraphQLError(error.message, {
+					nodes: error.nodes,
+					source: error.source,
+					positions: error.positions,
+					originalError: error.originalError ?? error,
+					extensions: { ...error.extensions, code: "VALIDATION_FAILED" },
+				});
+			}
+			return reportUnexpectedGraphQLError(error.originalError ?? error, logger);
 		}),
 	};
 }

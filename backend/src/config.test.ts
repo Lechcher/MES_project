@@ -509,7 +509,7 @@ describe("shopify commerce configuration", () => {
 			apiKey: "api-key",
 			apiSecretKey: "api-secret",
 			tokenEncryptionKey: "a".repeat(64),
-			oauthCallbackUrl: "",
+			oauthCallbackUrl: null,
 			scopes: "",
 		});
 	});
@@ -528,20 +528,67 @@ describe("shopify commerce configuration", () => {
 		expect(config.shopify).toBeNull();
 	});
 
-	test("reports every missing credential at once", () => {
+	test("accepts encryption-only manual-token settings in development and test", () => {
+		for (const NODE_ENV of ["development", "test"] as const) {
+			const config = loadConfig({
+				NODE_ENV,
+				BETTER_AUTH_SECRET: "development-secret",
+				BETTER_AUTH_URL: "http://localhost:3001",
+				SHOPIFY_TOKEN_ENCRYPTION_KEY: "a".repeat(64),
+			});
+			expect(config.shopify).toEqual({
+				apiKey: null,
+				apiSecretKey: null,
+				tokenEncryptionKey: "a".repeat(64),
+				oauthCallbackUrl: null,
+				scopes: "",
+			});
+		}
+	});
+
+	test("retains partial development settings for method-specific errors", () => {
+		const config = loadConfig({
+			NODE_ENV: "development",
+			BETTER_AUTH_SECRET: "development-secret",
+			BETTER_AUTH_URL: "http://localhost:3001",
+			SHOPIFY_API_KEY: "api-key",
+			SHOPIFY_OAUTH_CALLBACK_URL:
+				"https://dev-tunnel.example.com/api/v1/shoptify/oauth/callback",
+		});
+		expect(config.shopify?.apiKey).toBe("api-key");
+		expect(config.shopify?.apiSecretKey).toBeNull();
+		expect(config.shopify?.tokenEncryptionKey).toBeNull();
+	});
+
+	test("rejects malformed encryption keys in every runtime", () => {
+		for (const NODE_ENV of ["development", "test", "production"] as const) {
+			expect(() =>
+				loadConfig({
+					NODE_ENV,
+					BETTER_AUTH_SECRET: "a-real-secret-that-is-long-enough",
+					BETTER_AUTH_URL: "https://mes.example.com",
+					SHOPIFY_TOKEN_ENCRYPTION_KEY: "not-a-valid-key",
+				}),
+			).toThrow(/64 hex characters/);
+		}
+	});
+
+	test("reports every missing production credential at once", () => {
+		let failure: ConfigurationError | null = null;
 		try {
 			loadConfig({
 				NODE_ENV: "production",
-				BETTER_AUTH_SECRET: "s",
-				BETTER_AUTH_URL: "http://localhost:3001",
+				BETTER_AUTH_SECRET: "a-real-secret-that-is-long-enough",
+				BETTER_AUTH_URL: "https://mes.example.com",
 				SHOPIFY_API_KEY: "api-key",
 			});
 		} catch (error) {
-			const failure = error as ConfigurationError;
-			expect(failure.missing).toContain("SHOPIFY_API_SECRET");
-			expect(failure.missing).toContain("SHOPIFY_TOKEN_ENCRYPTION_KEY");
-			expect(failure.missing).not.toContain("SHOPIFY_API_KEY");
+			failure = error as ConfigurationError;
 		}
+		expect(failure).not.toBeNull();
+		expect(failure?.missing).toContain("SHOPIFY_API_SECRET");
+		expect(failure?.missing).toContain("SHOPIFY_TOKEN_ENCRYPTION_KEY");
+		expect(failure?.missing).not.toContain("SHOPIFY_API_KEY");
 	});
 
 	test("defaults the rate-limit threshold and accepts an override", () => {

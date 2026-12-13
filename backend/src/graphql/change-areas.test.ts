@@ -185,6 +185,7 @@ describe("mapping table coverage", () => {
 			"rejectViolationTicket",
 			"markInboxItemRead",
 			"markAllInboxItemsRead",
+			"shoptifyGiftCardIssue",
 		];
 		for (const field of inboxFiring) {
 			expect(MUTATION_AREAS[field]).toContain("notifications");

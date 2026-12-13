@@ -1,0 +1,959 @@
+/**
+ * Resolvers for the commerce management surfaces added on top of the original
+ * shoptify board: drafts and abandoned checkouts, collections and inventory,
+ * purchase orders and transfers, gift cards, segments and companies, discounts,
+ * and the analytics dashboard.
+ *
+ * The layer is deliberately thin: every field authorizes its own operation,
+ * delegates to a domain helper in `../../domain/shoptify/*`, and returns the
+ * shape that helper already normalized. Shopify-first writes, cache
+ * invalidation, and audit events live in the domain.
+ */
+
+import { eq } from "drizzle-orm";
+import { shoptifyVariants } from "../../db/schema";
+import type { AdminDeps } from "../../domain/shoptify/admin";
+import {
+	backfillRecentOrders,
+	commerceAnalytics,
+} from "../../domain/shoptify/analytics";
+import {
+	createCompany,
+	createSegment,
+	deleteSegment,
+	listCompanies,
+	listSegmentMembers,
+	listSegments,
+	updateCompany,
+	updateSegment,
+} from "../../domain/shoptify/customers-surface";
+import {
+	activateDiscount,
+	createDiscount,
+	deactivateDiscount,
+	deleteDiscount,
+	getDiscount,
+	listDiscounts,
+	updateDiscount,
+} from "../../domain/shoptify/discounts-surface";
+import {
+	calculateDraftOrder,
+	completeDraftOrder,
+	convertCheckoutToDraft,
+	createDraftOrder,
+	deleteDraftOrder,
+	duplicateDraftOrder,
+	getAbandonedCheckout,
+	getDraftOrder,
+	listAbandonedCheckouts,
+	listDraftOrders,
+	markDraftPaid,
+	sendDraftInvoice,
+	updateDraftOrder,
+} from "../../domain/shoptify/orders-surface";
+import {
+	type CancelReason,
+	type HoldReason,
+	archiveOrder,
+	cancelOrder,
+	fulfillOrder,
+	getOrderDetail,
+	holdOrder,
+	markOrderPaid,
+	releaseOrderHold,
+	unarchiveOrder,
+} from "../../domain/shoptify/orders-admin";
+import {
+	createProduct,
+	deleteProduct,
+	updateProduct,
+} from "../../domain/shoptify/products-crud";
+import {
+	adjustGiftCard,
+	adjustInventory,
+	cancelTransfer,
+	changeCollectionProducts,
+	createCollection,
+	createTransfer,
+	deactivateGiftCard,
+	deleteCollection,
+	editTransfer,
+	getCollection,
+	getGiftCard,
+	getPurchaseOrder,
+	getTransfer,
+	issueGiftCard,
+	listCollections,
+	listGiftCards,
+	listLocations,
+	listPurchaseOrders,
+	listTransfers,
+	listVariantInventoryLevels,
+	markTransferReady,
+	setTransferItems,
+	updateCollection,
+} from "../../domain/shoptify/products-surface";
+import { authorize } from "../access";
+import type { ViewerContext } from "../context";
+import { DomainError } from "../errors";
+
+type Resolver = (
+	parent: unknown,
+	args: any,
+	contextValue: any,
+	info: unknown,
+) => unknown;
+
+/** Reads take the connection settings plus the database handle. */
+function readDeps(ctx: ViewerContext): AdminDeps {
+	return { db: ctx.db, config: ctx.config };
+}
+
+/** Wrap a domain cursor page into the contract's connection shape. */
+function cursorConnection<T>(page: {
+	nodes: T[];
+	hasNextPage: boolean;
+	endCursor: string | null;
+}): {
+	nodes: T[];
+	pageInfo: { hasNextPage: boolean; endCursor: string | null };
+} {
+	return {
+		nodes: page.nodes,
+		pageInfo: {
+			hasNextPage: page.hasNextPage,
+			endCursor: page.endCursor ?? null,
+		},
+	};
+}
+
+function iso(value: Date | string): string {
+	return value instanceof Date
+		? value.toISOString()
+		: new Date(value).toISOString();
+}
+
+function optionalIso(value: Date | string | null | undefined): string | null {
+	if (value === null || value === undefined) return null;
+	return iso(value);
+}
+
+function draftLines(items: any[]): {
+	variantId: string | null;
+	title: string | null;
+	quantity: number;
+	originalUnitPrice: number | null;
+}[] {
+	return (items ?? []).map((item: any) => ({
+		variantId: item.variantId ? String(item.variantId) : null,
+		title: item.title ?? null,
+		quantity: Number(item.quantity),
+		originalUnitPrice:
+			item.originalUnitPrice === undefined || item.originalUnitPrice === null
+				? null
+				: Number(item.originalUnitPrice),
+	}));
+}
+
+function discountKind(value: unknown) {
+	return String(value) as
+		| "CODE_BASIC"
+		| "AUTOMATIC_BASIC"
+		| "CODE_FREE_SHIPPING"
+		| "AUTOMATIC_FREE_SHIPPING";
+}
+
+function discountInputOf(input: any) {
+	return {
+		storeId: String(input.storeId),
+		kind: discountKind(input.kind),
+		title: String(input.title),
+		code: input.code ?? null,
+		percentage:
+			input.percentage === undefined || input.percentage === null
+				? null
+				: Number(input.percentage),
+		amount:
+			input.amount === undefined || input.amount === null
+				? null
+				: Number(input.amount),
+		currency: input.currency ?? null,
+		startsAt: iso(input.startsAt),
+		endsAt: optionalIso(input.endsAt),
+		usageLimit:
+			input.usageLimit === undefined || input.usageLimit === null
+				? null
+				: Number(input.usageLimit),
+	};
+}
+
+/** Map the contract's payment-terms input onto the domain shape. */
+function draftTerms(value: any): {
+	type: "RECEIPT" | "NET" | "FIXED";
+	dueInDays?: number | null;
+	dueDate?: string | null;
+} | null {
+	if (!value?.type) return null;
+	const type = String(value.type).toUpperCase();
+	if (type !== "RECEIPT" && type !== "NET" && type !== "FIXED") {
+		throw new DomainError(
+			"VALIDATION_FAILED",
+			"Payment terms must be RECEIPT, NET, or FIXED.",
+			{ fields: [{ field: "paymentTerms.type", message: "Unknown terms type." }] },
+		);
+	}
+	return {
+		type,
+		dueInDays: value.dueInDays ?? null,
+		dueDate: value.dueDate ?? null,
+	};
+}
+
+export const shoptifySurfaceQuery: Record<string, Resolver> = {
+	shoptifyOrderDetail: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyOrderDetail");
+		return getOrderDetail(ctx, String(args.orderId));
+	},
+
+	shoptifyDraftOrders: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyDraftOrders");
+		return cursorConnection(
+			await listDraftOrders(readDeps(ctx), {
+				storeId: String(args.storeId),
+				first: args.first,
+				after: args.after,
+				search: args.search,
+			}),
+		);
+	},
+
+	shoptifyDraftOrder: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyDraftOrder");
+		return getDraftOrder(readDeps(ctx), String(args.storeId), String(args.id));
+	},
+
+	shoptifyAbandonedCheckouts: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyAbandonedCheckouts");
+		return cursorConnection(
+			await listAbandonedCheckouts(readDeps(ctx), {
+				storeId: String(args.storeId),
+				first: args.first,
+				after: args.after,
+				search: args.search,
+			}),
+		);
+	},
+
+	shoptifyAbandonedCheckout: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyAbandonedCheckout");
+		return getAbandonedCheckout(
+			readDeps(ctx),
+			String(args.storeId),
+			String(args.id),
+		);
+	},
+
+	shoptifyCollections: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyCollections");
+		return cursorConnection(
+			await listCollections(readDeps(ctx), {
+				storeId: String(args.storeId),
+				first: args.first,
+				after: args.after,
+				search: args.search,
+			}),
+		);
+	},
+
+	shoptifyCollection: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyCollection");
+		return getCollection(readDeps(ctx), String(args.storeId), String(args.id));
+	},
+
+	shoptifyLocations: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyLocations");
+		return listLocations(readDeps(ctx), String(args.storeId));
+	},
+
+	shoptifyVariantInventory: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyVariantInventory");
+		const [variant] = await ctx.db
+			.select({ shopifyVariantId: shoptifyVariants.shopifyVariantId })
+			.from(shoptifyVariants)
+			.where(eq(shoptifyVariants.id, String(args.variantId)))
+			.limit(1);
+		if (!variant) {
+			throw new DomainError("NOT_FOUND", "Variant not found.");
+		}
+		return listVariantInventoryLevels(readDeps(ctx), {
+			storeId: String(args.storeId),
+			shopifyVariantId: variant.shopifyVariantId,
+		});
+	},
+
+	shoptifyPurchaseOrders: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyPurchaseOrders");
+		return cursorConnection(
+			await listPurchaseOrders(readDeps(ctx), {
+				storeId: String(args.storeId),
+				first: args.first,
+				after: args.after,
+				search: args.search,
+			}),
+		);
+	},
+
+	shoptifyPurchaseOrder: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyPurchaseOrder");
+		return getPurchaseOrder(
+			readDeps(ctx),
+			String(args.storeId),
+			String(args.id),
+		);
+	},
+
+	shoptifyTransfers: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyTransfers");
+		return cursorConnection(
+			await listTransfers(readDeps(ctx), {
+				storeId: String(args.storeId),
+				first: args.first,
+				after: args.after,
+			}),
+		);
+	},
+
+	shoptifyTransfer: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyTransfer");
+		return getTransfer(readDeps(ctx), String(args.storeId), String(args.id));
+	},
+
+	shoptifyGiftCards: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyGiftCards");
+		return cursorConnection(
+			await listGiftCards(readDeps(ctx), {
+				storeId: String(args.storeId),
+				first: args.first,
+				after: args.after,
+				search: args.search,
+			}),
+		);
+	},
+
+	shoptifyGiftCard: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyGiftCard");
+		return getGiftCard(readDeps(ctx), String(args.storeId), String(args.id));
+	},
+
+	shoptifySegments: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifySegments");
+		return cursorConnection(
+			await listSegments(readDeps(ctx), {
+				storeId: String(args.storeId),
+				first: args.first,
+				after: args.after,
+			}),
+		);
+	},
+
+	shoptifySegmentMembers: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifySegmentMembers");
+		return cursorConnection(
+			await listSegmentMembers(readDeps(ctx), {
+				storeId: String(args.storeId),
+				segmentId: String(args.segmentId),
+				first: args.first,
+				after: args.after,
+			}),
+		);
+	},
+
+	shoptifyCompanies: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyCompanies");
+		return cursorConnection(
+			await listCompanies(readDeps(ctx), {
+				storeId: String(args.storeId),
+				first: args.first,
+				after: args.after,
+				search: args.search,
+			}),
+		);
+	},
+
+	shoptifyDiscounts: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyDiscounts");
+		return cursorConnection(
+			await listDiscounts(readDeps(ctx), {
+				storeId: String(args.storeId),
+				first: args.first,
+				after: args.after,
+				search: args.search,
+			}),
+		);
+	},
+
+	shoptifyDiscount: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyDiscount");
+		return getDiscount(readDeps(ctx), String(args.storeId), String(args.id));
+	},
+
+	shoptifyCommerceAnalytics: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyCommerceAnalytics");
+		return commerceAnalytics(ctx.db, {
+			storeId: args.filter?.storeId ? String(args.filter.storeId) : null,
+			from: optionalIso(args.filter?.from),
+			to: optionalIso(args.filter?.to),
+		});
+	},
+};
+
+export const shoptifySurfaceMutation: Record<string, Resolver> = {
+	shoptifyDraftCreate: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyDraftCreate");
+		return createDraftOrder(ctx, {
+			storeId: String(args.input.storeId),
+			customerEmail: args.input.customerEmail ?? null,
+			note: args.input.note ?? null,
+			tags: args.input.tags ?? null,
+			paymentTerms: draftTerms(args.input.paymentTerms),
+			depositPercentage: args.input.depositPercentage ?? null,
+			reserveInventoryUntil: args.input.reserveInventoryUntil ?? null,
+			lineItems: draftLines(args.input.lineItems),
+		});
+	},
+
+	shoptifyDraftUpdate: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyDraftUpdate");
+		return updateDraftOrder(ctx, {
+			id: String(args.input.id),
+			storeId: String(args.input.storeId),
+			customerEmail: args.input.customerEmail ?? null,
+			note: args.input.note ?? null,
+			tags: args.input.tags ?? null,
+			paymentTerms: draftTerms(args.input.paymentTerms),
+			depositPercentage: args.input.depositPercentage ?? null,
+			reserveInventoryUntil: args.input.reserveInventoryUntil ?? null,
+			lineItems: draftLines(args.input.lineItems),
+		});
+	},
+
+	shoptifyDraftComplete: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyDraftComplete");
+		return completeDraftOrder(ctx, {
+			storeId: String(args.input.storeId),
+			id: String(args.input.id),
+		});
+	},
+
+	shoptifyDraftDelete: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyDraftDelete");
+		return deleteDraftOrder(ctx, {
+			storeId: String(args.input.storeId),
+			id: String(args.input.id),
+		});
+	},
+
+	shoptifyDraftCalculate: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyDraftCalculate");
+		return calculateDraftOrder(readDeps(ctx), {
+			storeId: String(args.input.storeId),
+			customerEmail: args.input.customerEmail ?? null,
+			note: args.input.note ?? null,
+			tags: args.input.tags ?? null,
+			paymentTerms: draftTerms(args.input.paymentTerms),
+			depositPercentage: args.input.depositPercentage ?? null,
+			reserveInventoryUntil: args.input.reserveInventoryUntil ?? null,
+			lineItems: draftLines(args.input.lineItems),
+		});
+	},
+
+	shoptifyDraftInvoiceSend: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyDraftInvoiceSend");
+		return sendDraftInvoice(ctx, {
+			storeId: String(args.input.storeId),
+			id: String(args.input.id),
+			email: args.input.email ?? null,
+			subject: args.input.subject ?? null,
+			customMessage: args.input.customMessage ?? null,
+		});
+	},
+
+	shoptifyDraftMarkPaid: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyDraftMarkPaid");
+		return markDraftPaid(ctx, {
+			storeId: String(args.input.storeId),
+			id: String(args.input.id),
+		});
+	},
+
+	shoptifyDraftDuplicate: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyDraftDuplicate");
+		return duplicateDraftOrder(ctx, {
+			storeId: String(args.input.storeId),
+			id: String(args.input.id),
+		});
+	},
+
+	shoptifyCheckoutToDraft: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyCheckoutToDraft");
+		return convertCheckoutToDraft(ctx, {
+			storeId: String(args.input.storeId),
+			id: String(args.input.id),
+		});
+	},
+
+	shoptifyOrderArchive: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyOrderArchive");
+		return archiveOrder(ctx, {
+			storeId: String(args.input.storeId),
+			orderId: String(args.input.orderId),
+		});
+	},
+
+	shoptifyOrderUnarchive: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyOrderUnarchive");
+		return unarchiveOrder(ctx, {
+			storeId: String(args.input.storeId),
+			orderId: String(args.input.orderId),
+		});
+	},
+
+	shoptifyOrderMarkPaid: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyOrderMarkPaid");
+		return markOrderPaid(ctx, {
+			storeId: String(args.input.storeId),
+			orderId: String(args.input.orderId),
+		});
+	},
+
+	shoptifyOrderCancel: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyOrderCancel");
+		return cancelOrder(ctx, {
+			storeId: String(args.input.storeId),
+			orderId: String(args.input.orderId),
+			reason: String(args.input.reason) as CancelReason,
+			restock: Boolean(args.input.restock),
+			notifyCustomer: args.input.notifyCustomer ?? null,
+			staffNote: args.input.staffNote ?? null,
+		});
+	},
+
+	shoptifyOrderHold: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyOrderHold");
+		const result = await holdOrder(ctx, {
+			storeId: String(args.input.storeId),
+			orderId: String(args.input.orderId),
+			reason: String(args.input.reason) as HoldReason,
+			reasonNotes: args.input.reasonNotes ?? null,
+			notifyMerchant: args.input.notifyMerchant ?? null,
+		});
+		return {
+			held: result.held,
+			released: [],
+			order: result.detail,
+		};
+	},
+
+	shoptifyOrderRelease: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyOrderRelease");
+		const result = await releaseOrderHold(ctx, {
+			storeId: String(args.input.storeId),
+			orderId: String(args.input.orderId),
+		});
+		return {
+			held: [],
+			released: result.released,
+			order: result.detail,
+		};
+	},
+
+	shoptifyOrderFulfill: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyOrderFulfill");
+		const result = await fulfillOrder(ctx, {
+			storeId: String(args.input.storeId),
+			orderId: String(args.input.orderId),
+			items: (args.input.items ?? []).map((item: any) => ({
+				lineItemId: String(item.lineItemId),
+				quantity: Number(item.quantity),
+			})),
+			trackingCompany: String(args.input.trackingCompany),
+			trackingNumber: String(args.input.trackingNumber),
+			trackingUrl: args.input.trackingUrl ?? null,
+			notifyCustomer: args.input.notifyCustomer ?? null,
+		});
+		return {
+			fulfillmentId: result.result.fulfillmentId,
+			status: result.result.status,
+			quantities: result.result.quantities,
+			order: result.detail,
+		};
+	},
+
+	shoptifyProductCreate: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyProductCreate");
+		return createProduct(ctx, {
+			storeId: String(args.input.storeId),
+			title: String(args.input.title),
+			handle: args.input.handle ?? null,
+			descriptionHtml: args.input.descriptionHtml ?? null,
+			status: args.input.status ?? null,
+		});
+	},
+
+	shoptifyProductUpdate: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyProductUpdate");
+		return updateProduct(ctx, {
+			storeId: String(args.input.storeId),
+			id: String(args.input.id),
+			title: args.input.title ?? null,
+			handle: args.input.handle ?? null,
+			descriptionHtml: args.input.descriptionHtml ?? null,
+			status: args.input.status ?? null,
+		});
+	},
+
+	shoptifyProductDelete: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyProductDelete");
+		return deleteProduct(ctx, {
+			storeId: String(args.input.storeId),
+			id: String(args.input.id),
+		});
+	},
+
+	shoptifyCollectionCreate: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyCollectionCreate");
+		return createCollection(ctx, {
+			storeId: String(args.input.storeId),
+			title: String(args.input.title),
+			handle: args.input.handle ?? null,
+			descriptionHtml: args.input.descriptionHtml ?? null,
+		});
+	},
+
+	shoptifyCollectionUpdate: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyCollectionUpdate");
+		return updateCollection(ctx, {
+			id: String(args.input.id),
+			storeId: String(args.input.storeId),
+			title: String(args.input.title),
+			handle: args.input.handle ?? null,
+			descriptionHtml: args.input.descriptionHtml ?? null,
+		});
+	},
+
+	shoptifyCollectionDelete: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyCollectionDelete");
+		return deleteCollection(ctx, {
+			storeId: String(args.storeId),
+			id: String(args.id),
+		});
+	},
+
+	shoptifyCollectionSetProducts: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyCollectionSetProducts");
+		return changeCollectionProducts(ctx, {
+			storeId: String(args.input.storeId),
+			id: String(args.input.id),
+			productIds: (args.input.productIds ?? []).map(String),
+			mode:
+				String(args.input.mode).toLowerCase() === "remove" ? "remove" : "add",
+		});
+	},
+
+	shoptifyAdjustInventory: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyAdjustInventory");
+		const levels = await adjustInventory(ctx, {
+			storeId: String(args.input.storeId),
+			variantId: String(args.input.variantId),
+			locationId: String(args.input.locationId),
+			delta: Number(args.input.delta),
+			reason: args.input.reason ?? null,
+		});
+		return { inventoryItemId: null, levels };
+	},
+
+	shoptifyTransferCreate: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyTransferCreate");
+		return createTransfer(ctx, {
+			storeId: String(args.input.storeId),
+			originLocationId: String(args.input.originLocationId),
+			destinationLocationId: String(args.input.destinationLocationId),
+			lineItems: transferLines(args.input.lineItems),
+			note: args.input.note ?? null,
+			referenceName: args.input.referenceName ?? null,
+			idempotencyKey: args.input.idempotencyKey
+				? String(args.input.idempotencyKey)
+				: undefined,
+		});
+	},
+
+	shoptifyTransferSetItems: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyTransferSetItems");
+		return setTransferItems(ctx, {
+			storeId: String(args.input.storeId),
+			id: String(args.input.id),
+			lineItems: transferLines(args.input.lineItems),
+		});
+	},
+
+	shoptifyTransferEdit: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyTransferEdit");
+		return editTransfer(ctx, {
+			storeId: String(args.input.storeId),
+			id: String(args.input.id),
+			note: args.input.note ?? null,
+			referenceName: args.input.referenceName ?? null,
+		});
+	},
+
+	shoptifyTransferReady: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyTransferReady");
+		return markTransferReady(ctx, {
+			storeId: String(args.storeId),
+			id: String(args.id),
+		});
+	},
+
+	shoptifyTransferCancel: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyTransferCancel");
+		return cancelTransfer(ctx, {
+			storeId: String(args.storeId),
+			id: String(args.id),
+		});
+	},
+
+	shoptifyGiftCardIssue: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyGiftCardIssue");
+		return issueGiftCard(ctx, {
+			storeId: String(args.input.storeId),
+			amount: Number(args.input.amount),
+			currency: String(args.input.currency),
+			code: args.input.code ?? null,
+			note: args.input.note ?? null,
+			expiresOn: args.input.expiresOn ?? null,
+		});
+	},
+
+	shoptifyGiftCardDeactivate: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyGiftCardDeactivate");
+		return deactivateGiftCard(ctx, {
+			storeId: String(args.storeId),
+			id: String(args.id),
+		});
+	},
+
+	shoptifyGiftCardAdjust: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyGiftCardAdjust");
+		return adjustGiftCard(ctx, {
+			storeId: String(args.input.storeId),
+			id: String(args.input.id),
+			amount: Number(args.input.amount),
+			currency: String(args.input.currency),
+			mode:
+				String(args.input.mode).toLowerCase() === "debit" ? "debit" : "credit",
+		});
+	},
+
+	shoptifySegmentCreate: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifySegmentCreate");
+		return createSegment(ctx, {
+			storeId: String(args.input.storeId),
+			name: String(args.input.name),
+			query: String(args.input.query),
+		});
+	},
+
+	shoptifySegmentUpdate: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifySegmentUpdate");
+		return updateSegment(ctx, {
+			storeId: String(args.input.storeId),
+			id: String(args.input.id),
+			name: args.input.name ?? null,
+			query: args.input.query ?? null,
+		});
+	},
+
+	shoptifySegmentDelete: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifySegmentDelete");
+		return deleteSegment(ctx, {
+			storeId: String(args.storeId),
+			id: String(args.id),
+		});
+	},
+
+	shoptifyCompanyCreate: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyCompanyCreate");
+		return createCompany(ctx, {
+			storeId: String(args.input.storeId),
+			name: String(args.input.name),
+			note: args.input.note ?? null,
+			locationName: args.input.locationName ?? null,
+		});
+	},
+
+	shoptifyCompanyUpdate: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyCompanyUpdate");
+		return updateCompany(ctx, {
+			storeId: String(args.input.storeId),
+			id: String(args.input.id),
+			name: args.input.name ?? null,
+			note: args.input.note ?? null,
+		});
+	},
+
+	shoptifyDiscountCreate: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyDiscountCreate");
+		const input = discountInputOf(args.input);
+		const id = await createDiscount(ctx, input);
+		return requireDiscount(ctx, input.storeId, id);
+	},
+
+	shoptifyDiscountUpdate: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyDiscountUpdate");
+		const input = discountInputOf(args.input);
+		const id = await updateDiscount(ctx, {
+			...input,
+			id: String(args.input.id),
+		});
+		return requireDiscount(ctx, input.storeId, id);
+	},
+
+	shoptifyDiscountActivate: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyDiscountActivate");
+		const input = {
+			storeId: String(args.input.storeId),
+			id: String(args.input.id),
+			kind: discountKind(args.input.kind),
+		};
+		await activateDiscount(ctx, input);
+		return requireDiscount(ctx, input.storeId, input.id);
+	},
+
+	shoptifyDiscountDeactivate: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyDiscountDeactivate");
+		const input = {
+			storeId: String(args.input.storeId),
+			id: String(args.input.id),
+			kind: discountKind(args.input.kind),
+		};
+		await deactivateDiscount(ctx, input);
+		return requireDiscount(ctx, input.storeId, input.id);
+	},
+
+	shoptifyDiscountDelete: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyDiscountDelete");
+		return deleteDiscount(ctx, {
+			storeId: String(args.input.storeId),
+			id: String(args.input.id),
+			kind: discountKind(args.input.kind),
+		});
+	},
+
+	shoptifyBackfillRecentOrders: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyBackfillRecentOrders");
+		return backfillRecentOrders(ctx, {
+			storeId: String(args.input.storeId),
+			days: args.input.days ?? undefined,
+			maxPages: args.input.maxPages ?? undefined,
+		});
+	},
+};
+
+function transferLines(
+	items: any[],
+): { inventoryItemId: string; quantity: number }[] {
+	return (items ?? []).map((item: any) => ({
+		inventoryItemId: String(item.inventoryItemId),
+		quantity: Number(item.quantity),
+	}));
+}
+
+/**
+ * Re-read a discount after a write so the mutation returns the same shape as
+ * the list. A write that Shopify accepted but cannot be read back is a real
+ * contract failure, not an empty result.
+ */
+async function requireDiscount(
+	ctx: ViewerContext,
+	storeId: string,
+	id: string | null,
+) {
+	if (!id) {
+		throw new DomainError(
+			"VALIDATION_FAILED",
+			"Shopify returned no discount id.",
+		);
+	}
+	const discount = await getDiscount(readDeps(ctx), storeId, id);
+	if (!discount) {
+		throw new DomainError(
+			"VALIDATION_FAILED",
+			"The discount was written but could not be read back.",
+		);
+	}
+	return discount;
+}

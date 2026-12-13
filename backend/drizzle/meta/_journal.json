@@ -85,6 +85,97 @@
       "when": 1796566883560,
       "tag": "0011_board-position",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796600000000,
+      "tag": "0012_auth_attempts",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1796700000000,
+      "tag": "0013_shopify_webhook_dedup",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1796790000000,
+      "tag": "0014_rbac_user_permissions",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1796880000000,
+      "tag": "0015_require_user_department",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1797147048840,
+      "tag": "0016_spooky_karen_page",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1797151929548,
+      "tag": "0017_organic_network",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1797152030681,
+      "tag": "0018_shoptify_management_permissions",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1797153754236,
+      "tag": "0019_soft_leo",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1797153955577,
+      "tag": "0020_cultured_union_jack",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1797166015006,
+      "tag": "0021_all_store_groups",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1797172220346,
+      "tag": "0022_store_profile_and_webhook_health",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1797176853739,
+      "tag": "0023_rapid_thaddeus_ross",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1797181603018,
+      "tag": "0024_normalise_shopify_order_ids",
+      "breakpoints": true
     }
   ]
 }

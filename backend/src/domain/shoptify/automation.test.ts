@@ -10,9 +10,19 @@ import {
 	systemAuditLogs,
 	user,
 } from "../../db/schema";
-import { createTestDatabase, type TestDatabase } from "../../db/test-db";
+import {
+	createTestDatabase,
+	TEST_DEPARTMENT_ID,
+	type TestDatabase,
+} from "../../db/test-db";
 import { createContext } from "../../graphql/context";
-import { deleteRule, evaluateRules, matchesAll, saveRule } from "./automation";
+import {
+	deleteRule,
+	evaluateRules,
+	listRules,
+	matchesAll,
+	saveRule,
+} from "./automation";
 import { ingestOrderWebhook } from "./orders";
 
 const open: TestDatabase[] = [];
@@ -37,6 +47,7 @@ async function setup() {
 		name: "Admin",
 		email: "admin@example.com",
 		userCode: "ADMIN-1",
+		departmentId: TEST_DEPARTMENT_ID,
 	});
 	const config = loadConfig({ NODE_ENV: "test" });
 	return {
@@ -265,5 +276,45 @@ describe("matchesAll", () => {
 				{ field: "currency", operator: "equals", value: "USD" },
 			]),
 		).toBe(true);
+	});
+});
+
+describe("automation management groups", () => {
+	test("store rules disappear, refuse writes, and stop firing outside AUTOMATION", async () => {
+		const { db, ctx } = await setup();
+		const { orderId } = await seedStoreAndOrder(db);
+		const [store] = await db.select().from(shoptifyStores);
+		const rule = await saveRule(ctx, {
+			name: "Scoped rule",
+			storeId: store.id,
+			triggerEvent: "ORDER_CREATED",
+			actions: [{ type: "flag_exception", reason: "FRAUD_RISK" }],
+		});
+		expect(await listRules(db, store.id)).toHaveLength(1);
+
+		await db
+			.update(shoptifyStores)
+			.set({ managedGroups: ["ORDERS"] })
+			.where(eq(shoptifyStores.id, store.id));
+
+		expect(await listRules(db, store.id)).toEqual([]);
+		const outcomes = await evaluateRules(db, {
+			trigger: "ORDER_CREATED",
+			storeId: store.id,
+			eventKey: "ORDER_CREATED:400",
+			row: {},
+			orderId,
+		});
+		expect(outcomes).toEqual([]);
+		await expect(
+			saveRule(ctx, {
+				name: "New scoped rule",
+				storeId: store.id,
+				triggerEvent: "ORDER_CREATED",
+			}),
+		).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
+		await expect(deleteRule(ctx, rule.id)).rejects.toMatchObject({
+			code: "VALIDATION_FAILED",
+		});
 	});
 });

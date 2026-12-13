@@ -1,0 +1,3 @@
+ALTER TABLE "shoptify_stores" DROP CONSTRAINT "ck_shoptify_stores_groups";--> statement-breakpoint
+ALTER TABLE "shoptify_stores" ALTER COLUMN "managed_groups" SET DEFAULT '{ORDERS,CATALOG,CUSTOMERS,FINANCE,AUTOMATION,DISCOUNTS,ANALYTICS}'::text[];--> statement-breakpoint
+ALTER TABLE "shoptify_stores" ADD CONSTRAINT "ck_shoptify_stores_groups" CHECK (array_length("shoptify_stores"."managed_groups", 1) >= 1 and "shoptify_stores"."managed_groups" <@ array['ORDERS','CATALOG','CUSTOMERS','FINANCE','AUTOMATION','DISCOUNTS','ANALYTICS']::text[]);

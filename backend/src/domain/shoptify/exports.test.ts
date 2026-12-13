@@ -12,7 +12,11 @@ import {
 	shoptifyVariants,
 	user,
 } from "../../db/schema";
-import { createTestDatabase, type TestDatabase } from "../../db/test-db";
+import {
+	createTestDatabase,
+	TEST_DEPARTMENT_ID,
+	type TestDatabase,
+} from "../../db/test-db";
 import { createContext } from "../../graphql/context";
 import { ingestProductWebhook } from "./catalog";
 import {
@@ -49,6 +53,7 @@ async function setup() {
 		name: "Admin",
 		email: "admin@example.com",
 		userCode: "ADMIN-1",
+		departmentId: TEST_DEPARTMENT_ID,
 	});
 	const exportDir = join(TMP_ROOT, `exports-${crypto.randomUUID()}`);
 	exportDirs.push(exportDir);

@@ -66,12 +66,14 @@ export const DEFAULT_MAX_FILES_PER_REQUEST = 20;
  * with an explicit "commerce not configured" error.
  */
 export interface ShopifySettings {
-	readonly apiKey: string;
-	readonly apiSecretKey: string;
+	/** OAuth client id; manual-token development does not require it. */
+	readonly apiKey: string | null;
+	/** OAuth and webhook-signing secret; null for local-only manual tokens. */
+	readonly apiSecretKey: string | null;
 	/** AES-256 key material for token encryption at rest; never logged. */
-	readonly tokenEncryptionKey: string;
-	/** Absolute URL of the OAuth callback; empty composes from `authUrl`. */
-	readonly oauthCallbackUrl: string;
+	readonly tokenEncryptionKey: string | null;
+	/** Absolute public HTTPS OAuth callback; null for local-only connections. */
+	readonly oauthCallbackUrl: string | null;
 	/** Comma-separated OAuth access scopes; empty suits manual-token installs. */
 	readonly scopes: string;
 }
@@ -146,6 +148,10 @@ export interface AppConfig {
 	 * `null` or when it fails validation at startup.
 	 */
 	readonly telegramEncryptionKey: string | null;
+	/** Proxies whose `x-forwarded-for` is trusted for audit IP attribution.
+	 * Empty (default) means the header is never trusted and the direct
+	 * connection IP is recorded instead. */
+	readonly trustedProxies: readonly string[];
 	/** Directory the service's log files are written to. */
 	readonly logDir: string;
 	/** Minimum severity the service records; lower events are dropped. */
@@ -260,12 +266,12 @@ function resolveStorage(env: Env): {
 }
 
 /**
- * Read the Shopify commerce credential group.
- *
- * Same all-or-nothing rule as storage: any of the three values set requires
- * the rest. With nothing set the module is simply unconfigured.
+ * Read Shopify settings without conflating manual-token and OAuth setup.
+ * Production keeps the original all-or-nothing credential rule. Development
+ * and test retain partial settings so the connection method can report only
+ * the credentials it actually needs.
  */
-function resolveShopify(env: Env): {
+function resolveShopify(env: Env, serviceEnv: ServiceEnv): {
 	settings: ShopifySettings | null;
 	missing: string[];
 } {
@@ -275,24 +281,43 @@ function resolveShopify(env: Env): {
 	const oauthCallbackUrl = env.SHOPIFY_OAUTH_CALLBACK_URL?.trim() ?? "";
 	const scopes = env.SHOPIFY_SCOPES?.trim() ?? "";
 	const anySet =
-		apiKey !== "" || apiSecretKey !== "" || tokenEncryptionKey !== "";
+		apiKey !== "" ||
+		apiSecretKey !== "" ||
+		tokenEncryptionKey !== "" ||
+		oauthCallbackUrl !== "" ||
+		scopes !== "";
 
 	if (!anySet) return { settings: null, missing: [] };
 
+	if (
+		tokenEncryptionKey !== "" &&
+		!/^[0-9a-fA-F]{64}$/.test(tokenEncryptionKey)
+	) {
+		throw new ConfigurationError(
+			"SHOPIFY_TOKEN_ENCRYPTION_KEY must be 64 hex characters (32 bytes); " +
+				"generate one with `openssl rand -hex 32`.",
+			["SHOPIFY_TOKEN_ENCRYPTION_KEY"],
+		);
+	}
+
 	const missing: string[] = [];
-	if (apiKey === "") missing.push("SHOPIFY_API_KEY");
-	if (apiSecretKey === "") missing.push("SHOPIFY_API_SECRET");
-	if (tokenEncryptionKey === "") missing.push("SHOPIFY_TOKEN_ENCRYPTION_KEY");
+	if (serviceEnv === "production") {
+		if (apiKey === "") missing.push("SHOPIFY_API_KEY");
+		if (apiSecretKey === "") missing.push("SHOPIFY_API_SECRET");
+		if (tokenEncryptionKey === "") {
+			missing.push("SHOPIFY_TOKEN_ENCRYPTION_KEY");
+		}
+	}
 
 	return {
 		settings:
 			missing.length > 0
 				? null
 				: {
-						apiKey,
-						apiSecretKey,
-						tokenEncryptionKey,
-						oauthCallbackUrl,
+						apiKey: apiKey || null,
+						apiSecretKey: apiSecretKey || null,
+						tokenEncryptionKey: tokenEncryptionKey || null,
+						oauthCallbackUrl: oauthCallbackUrl || null,
 						scopes,
 					},
 		missing,
@@ -415,7 +440,7 @@ export function loadConfig(
 	const storage = resolveStorage(env);
 	if (storage.settings === null) missing.push(...storage.missing);
 
-	const shopify = resolveShopify(env);
+	const shopify = resolveShopify(env, serviceEnv);
 	if (shopify.settings === null) missing.push(...shopify.missing);
 
 	if (missing.length > 0) {
@@ -424,6 +449,27 @@ export function loadConfig(
 				"Copy backend/.env.example to backend/.env and set the listed values.",
 			missing,
 		);
+	}
+
+	// Production secrets must meet strength requirements. A short or obvious
+	// secret undermines session integrity and token encryption.
+	if (serviceEnv === "production") {
+		if (authSecret.length < 32) {
+			throw new ConfigurationError(
+				"BETTER_AUTH_SECRET must be at least 32 characters in production.",
+				["BETTER_AUTH_SECRET"],
+			);
+		}
+		if (
+			authSecret === "change-me-in-production" ||
+			authSecret === "development-secret" ||
+			authSecret === "mes-dev-secret"
+		) {
+			throw new ConfigurationError(
+				"BETTER_AUTH_SECRET must not be a known placeholder in production.",
+				["BETTER_AUTH_SECRET"],
+			);
+		}
 	}
 
 	const smtpUrl = env.MES_SMTP_URL?.trim() ?? "";
@@ -477,6 +523,9 @@ export function loadConfig(
 			10,
 		),
 		telegramEncryptionKey: resolveTelegramEncryptionKey(env),
+		trustedProxies: (env.MES_TRUSTED_PROXIES?.trim()
+			? env.MES_TRUSTED_PROXIES.split(",").map((p) => p.trim()).filter(Boolean)
+			: []),
 		logDir: env.MES_LOG_DIR?.trim() || DEFAULT_LOG_DIR,
 		logLevel: resolveLogLevel(env),
 		logFileName: env.MES_LOG_FILE?.trim() || DEFAULT_LOG_FILE_NAME,

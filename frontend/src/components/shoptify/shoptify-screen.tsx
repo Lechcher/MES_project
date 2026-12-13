@@ -8,6 +8,7 @@ import { useDomainLabels } from "@/lib/mes/i18n/labels";
 import { canViewShoptifyApp } from "@/lib/mes/queries/access";
 import type { RoleCode } from "@/lib/mes/queries/types";
 import { useRoleCode, useViewer } from "@/lib/mes/session";
+import { ShoptifyNav } from "./shoptify-nav";
 
 /**
  * Role gate for every shoptify route.
@@ -38,5 +39,10 @@ export function ShoptifyScreen({ children }: { children: ReactNode }) {
     );
   }
 
-  return <>{children}</>;
+  return (
+    <div className="flex flex-col gap-6">
+      <ShoptifyNav />
+      {children}
+    </div>
+  );
 }

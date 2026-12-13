@@ -331,6 +331,7 @@ export const KPI_RULE_CODES: readonly string[] = [
   "KPI_RETURNED_TICKET",
   "KPI_EXTENSION_REQUEST",
   "KPI_UNAPPROVED_LEAVE",
+  "KPI_VIOLATION_TICKET",
 ];
 
 /**
@@ -349,6 +350,7 @@ export const KPI_RULE_LABELS: Record<string, string> = {
   KPI_RETURNED_TICKET: "Instance returned",
   KPI_EXTENSION_REQUEST: "Extension request",
   KPI_UNAPPROVED_LEAVE: "Late, early, or unapproved leave",
+  KPI_VIOLATION_TICKET: "Confirmed violation ticket",
 };
 
 /**
