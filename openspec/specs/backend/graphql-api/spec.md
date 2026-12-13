@@ -7,7 +7,7 @@ Provides the versioned GraphQL boundary through which authenticated clients use 
 ## Requirements
 
 ### Requirement: Versioned GraphQL transport
-The system SHALL expose the MES GraphQL contract at `POST /api/v1/graphql` using JSON request and response envelopes, including GraphQL partial-result semantics and authorized introspection.
+The system SHALL expose the MES GraphQL contract at `POST /api/v1/graphql` using JSON request and response envelopes and GraphQL partial-result semantics. Introspection SHALL be available to authorized development and test clients and SHALL be rejected in production without affecting ordinary operations.
 
 #### Scenario: Execute a query with variables
 - **WHEN** a client posts a valid GraphQL document and variables to the endpoint
@@ -16,6 +16,10 @@ The system SHALL expose the MES GraphQL contract at `POST /api/v1/graphql` using
 #### Scenario: Return partial data with field errors
 - **WHEN** one field in an otherwise executable operation fails
 - **THEN** the response contains any successful data and a corresponding `errors` entry
+
+#### Scenario: Production introspection is rejected
+- **WHEN** any caller submits an introspection-only document to the production endpoint
+- **THEN** validation rejects it before execution while non-introspection operations continue to work
 
 ### Requirement: Authenticated API sessions
 The system SHALL provide `login`, `logout`, `viewer`, password reset, password change, and self-service email change operations — a request naming the new address and a confirmation applying it — and SHALL require a valid unexpired session for protected operations. The `login` operation SHALL accept either an email address or a user code as the identifier — exactly one of the two — and SHALL report an unknown identifier with the same `UNAUTHENTICATED` failure a wrong password produces.
@@ -45,7 +49,7 @@ The system SHALL provide `login`, `logout`, `viewer`, password reset, password c
 - **THEN** the change is applied only to the account that requested it
 
 ### Requirement: Documented app operations
-The system SHALL expose the documented queries and mutations for Jobs, Planning, Performance, Settings & IAM, and Audit Log, including the shared ticket-state and leave-code registries. User creation SHALL accept no user code and assign one automatically, and audit log queries SHALL return readable labels — `FullName (userCode)` — wherever an entry references a user by identifier. The Jobs surface SHALL additionally expose the completion-request read and mutation operations, and a task SHALL expose its journey of completion requests and its planned stage count. The API SHALL additionally expose the Telegram-account operations — reading the viewer's linked accounts, linking (upserting) one with its session material and stable slot, and removing one — on the same versioned endpoint, with every operation scoped to the authenticated viewer and session material never appearing in error messages or logs.
+The system SHALL expose the documented queries and mutations for Jobs, Planning, Performance, Settings & IAM, and Audit Log, including the shared ticket-state and leave-code registries. User creation SHALL accept no user code and assign one automatically, and audit log queries SHALL return readable labels — `FullName (userCode)` — wherever an entry references a user by identifier. The Jobs surface SHALL additionally expose the completion-request read and mutation operations, and a task SHALL expose its journey of completion requests and its planned stage count, and the Jobs surface SHALL expose the board-ordering mutation `moveTaskBoardPosition` and the `stateIn` filter and `BOARD_POSITION_ASC` ordering. The API SHALL additionally expose the Telegram-account operations — reading the viewer's linked accounts, linking (upserting) one with its session material and stable slot, and removing one — on the same versioned endpoint, with every operation scoped to the authenticated viewer and session material never appearing in error messages or logs.
 
 #### Scenario: Read and mutate a task
 - **WHEN** an authorized client queries tasks and accepts a task in `REQ`
@@ -126,7 +130,7 @@ The system SHALL return list results as `nodes` and `pageInfo` connections with 
 - **THEN** the read uses the default or the maximum page size rather than returning every matching row in one response
 
 ### Requirement: Stable API errors
-The system SHALL return stable machine-readable error codes for authentication, authorization, missing or out-of-scope resources, validation, conflicts, invalid state transitions, business-rule violations, rate limits, and unexpected failures.
+The system SHALL return stable machine-readable error codes for authentication, authorization, missing or out-of-scope resources, validation, conflicts, invalid state transitions, business-rule violations, rate limits, and unexpected failures. Expected domain failures MAY expose their safe message; unexpected failures SHALL expose only a static message and correlation identifier.
 
 #### Scenario: Reject an invalid transition
 - **WHEN** a client requests a transition that is not valid for the task's current state
@@ -135,6 +139,10 @@ The system SHALL return stable machine-readable error codes for authentication, 
 #### Scenario: Deny a forbidden operation
 - **WHEN** an authenticated caller lacks the required role or data scope
 - **THEN** the API returns `FORBIDDEN` without disclosing out-of-scope records
+
+#### Scenario: Unexpected database failure
+- **WHEN** a resolver raises an unexpected database, filesystem, or driver error
+- **THEN** the API returns `INTERNAL` with a static message and correlation identifier, while SQL, paths, secrets, and driver detail appear only in access-controlled server logs
 
 ### Requirement: Completion request contract shape
 The API SHALL expose completion requests as `TaskCompletionRequest` values carrying the ticket, requester, scope (`MILESTONE` or `FULL_JOB`), title, description, declared progress, planned stage count, state in `PEN`/`APP`/`REJ`, reviewer, review comment, review time, employee evidence attachments, and decision attachments.
@@ -287,3 +295,159 @@ The claim and resolve mutations SHALL report `STATE_TRANSITION_INVALID` for a tr
 #### Scenario: Claim an already-claimed report
 - **WHEN** a reviewer claims a report already `IN_PROGRESS` or `FIXED`
 - **THEN** the mutation fails with `STATE_TRANSITION_INVALID` and the report is unchanged
+
+### Requirement: RBAC management operations
+The Settings & IAM surface SHALL expose — on the same versioned endpoint — operations to list roles with their permissions and member counts, create a custom role, update its name, description, data scope, and permissions, delete a custom role, and read and set a user's per-user grants and denies. Every one of these operations SHALL be denied with `FORBIDDEN` for callers without the RBAC-manage permission.
+
+#### Scenario: An authorized administrator manages roles
+- **WHEN** a `SUPER_ADMIN` creates a custom role, grants it permissions, and reads a user's effective permissions
+- **THEN** the operations succeed, the changes take effect for the affected accounts without a deployment, and audit entries are recorded
+
+#### Scenario: An unauthorized caller is denied
+- **WHEN** an `HR_MANAGER` calls a role-management or user-override operation
+- **THEN** the operation is denied with `FORBIDDEN` and no change is made
+
+### Requirement: Role and override changes are validated, audited, and published
+A role or override change SHALL fail with `VALIDATION_FAILED` for an unknown permission code, SHALL refuse deleting a system role or a custom role that is a user's sole role, and SHALL record a system audit entry and publish a live change on every applied change.
+
+#### Scenario: An unknown permission code is rejected
+- **WHEN** a role update names a permission code that does not exist in the catalog
+- **THEN** the operation fails with `VALIDATION_FAILED` and the role's permissions are unchanged
+
+#### Scenario: A protected role deletion is refused
+- **WHEN** an administrator attempts to delete a system role, or a custom role that is a user's sole role
+- **THEN** the operation is refused and the role and its members' access are unchanged
+
+### Requirement: The viewer exposes effective permissions
+The viewer read SHALL return the caller's effective permission codes alongside their roles, computed by the same rule the server enforces — role grants plus per-user grants minus per-user denies — so clients gate rendering by the same data the server decides with.
+
+#### Scenario: The viewer's set matches enforcement
+- **WHEN** a viewer whose set was changed by a matrix edit or an override reads their own viewer record
+- **THEN** the returned permission codes are exactly the set the server enforces for that viewer's next request
+
+### Requirement: Notification read operations
+The versioned API SHALL expose an operation listing the calling viewer's inbox items with pagination and an unread-only filter, and an operation returning the calling viewer's unread count, both authorized for any authenticated viewer and scoped to that viewer on the server, with the API's standard stable errors.
+
+#### Scenario: A viewer lists their items
+- **WHEN** an authenticated viewer requests their inbox items with the unread-only filter and a page size
+- **THEN** exactly that viewer's unread items are returned in newest-first order, page by page, with no other viewer's items
+
+#### Scenario: The count is the viewer's own
+- **WHEN** an authenticated viewer requests their unread count
+- **THEN** the returned number counts that viewer's unread items only
+
+#### Scenario: An unauthenticated caller is refused
+- **WHEN** a caller without a session requests the inbox listing or the unread count
+- **THEN** the operation is refused with the API's standard authentication error and no notification data is returned
+
+### Requirement: Notification read-state operations
+The API SHALL expose operations marking one of the calling viewer's items read and marking all of the calling viewer's unread items read, both idempotent. An operation naming an item that does not exist or belongs to another viewer SHALL fail with the API's standard not-found error without revealing whether the item exists.
+
+#### Scenario: Marking one item read
+- **WHEN** a viewer marks one of their unread items read
+- **THEN** that item becomes read and the viewer's unread count decreases by one
+
+#### Scenario: Marking all read
+- **WHEN** a viewer marks all their items read
+- **THEN** the viewer's unread items become read and their unread count becomes zero
+
+#### Scenario: A foreign or unknown item fails neutrally
+- **WHEN** a viewer marks read an item that is unknown or belongs to another viewer
+- **THEN** the operation fails with the standard not-found error, no item changes, and the response does not reveal the item's existence
+
+### Requirement: Multi-assignee task creation fans out atomically
+`createTask` SHALL accept `assignedToIds: [ID!]!` and create one `REQ` ticket per listed assignee in a single transaction, copying title, description, project, department, type, priority and dates. Any invalid assignee fails the whole call; nothing is persisted. Single-assignee calls behave as before. The response carries the first-created ticket.
+
+#### Scenario: Create for several assignees
+- **WHEN** a `TECH_LEAD` submits `createTask` with three assignee ids in their department
+- **THEN** three `REQ` tickets are created, one per assignee, sharing the submitted title, description, project, department, type, priority and dates, and the response carries the first-created ticket
+
+#### Scenario: One invalid assignee fails the batch
+- **WHEN** a `createTask` call lists one valid assignee and one assignee outside the actor's department scope
+- **THEN** the call fails with a `FORBIDDEN` error and no ticket is created
+
+#### Scenario: Empty assignee list is rejected
+- **WHEN** a `createTask` call carries an empty `assignedToIds` list
+- **THEN** the call fails with `VALIDATION_FAILED` and no ticket is created
+
+### Requirement: Tasks can be queried by lane and in board order
+The `TaskFilter` input SHALL accept `stateIn: [TicketStateCode!]` restricting results to the given states (in addition to the existing single `state` filter), and the `TaskOrderBy` enum SHALL include `BOARD_POSITION_ASC`, which orders by the persisted board position, breaking ties by `createdAt` and then `id`. The `tasks` query combining `stateIn` with `BOARD_POSITION_ASC` SHALL return each lane's cards in their shared persisted order.
+
+#### Scenario: Fetch board lanes
+- **WHEN** a client queries `tasks` with `stateIn: [REQ, ACT, PEN, REJ, APP]` and `orderBy: BOARD_POSITION_ASC`
+- **THEN** the response contains exactly those states, ordered by board position
+
+#### Scenario: Reordering is reflected in the next read
+- **WHEN** a card is moved within the `ACT` lane via `moveTaskBoardPosition` and a client re-queries with `stateIn` and `BOARD_POSITION_ASC`
+- **THEN** the returned order reflects the new position
+
+### Requirement: Board position can be set within a lane
+The API SHALL expose `moveTaskBoardPosition(taskId: ID!, beforeTaskId: ID, afterTaskId: ID): Task!`. It SHALL place the task between the two neighbours (or at the start or end when a neighbour is omitted) within the task's own lane, rejecting neighbours from a different state, rejecting non-existent ids, and applying the same read-scope rules as the task query. The position SHALL persist and be returned on subsequent reads. No lifecycle transition is performed by this mutation.
+
+#### Scenario: Reorder between two neighbours
+- **WHEN** a viewer moves a card between two cards already in the lane
+- **THEN** the task's board position is recomputed to lie between the neighbours and the new order is returned on the next query
+
+#### Scenario: Cross-lane neighbour is rejected
+- **WHEN** a caller passes a `beforeTaskId` that belongs to a different lane than the task
+- **THEN** the mutation fails with `VALIDATION_FAILED` and no position changes
+
+#### Scenario: Reorder does not transition the ticket
+- **WHEN** `moveTaskBoardPosition` is called on an `ACT` ticket
+- **THEN** the ticket remains in `ACT` and no transition is recorded
+
+### Requirement: GraphQL documents have bounded execution cost
+The system SHALL reject documents exceeding configured depth, node, alias, or complexity budgets before resolver execution and SHALL apply the shared maximum page size to every list operation.
+
+#### Scenario: Excessively deep operation
+- **WHEN** a document nests relations beyond the configured depth budget
+- **THEN** validation rejects it and no domain resolver executes
+
+#### Scenario: Alias-amplified operation
+- **WHEN** a document uses aliases or repeated fields to exceed the complexity budget
+- **THEN** validation rejects it before the corresponding database work occurs
+
+#### Scenario: Previously unbounded list is capped
+- **WHEN** a users, audit-log, or notifications list omits its limit or requests more than the maximum
+- **THEN** the default or maximum page size is applied as it is for other connections
+
+### Requirement: Error telemetry redacts authentication material
+Backend and frontend error reporting SHALL exclude raw request headers, cookies, authorization values, session tokens, and credential fields from event payloads, contexts, scopes, breadcrumbs, and extras, including nested request contexts.
+
+#### Scenario: Request with bearer token fails
+- **WHEN** an error event is captured for a request carrying an authorization header and session cookie
+- **THEN** the outgoing event contains only approved request metadata and no header or token value in any event location
+
+#### Scenario: Existing scrubber misses a nested location
+- **WHEN** request metadata is attached through scope context rather than the top-level request object
+- **THEN** the same redaction policy is applied before the event leaves the process
+
+### Requirement: User creation requires a department
+The create-user operation SHALL require a department identifier and SHALL fail with `VALIDATION_FAILED` when it is missing, null, or names a department that does not exist, creating no account, no credential, and no audit entry in that case.
+
+#### Scenario: A create without a department is rejected
+- **WHEN** a caller invokes the create-user operation without a department identifier
+- **THEN** the operation fails with `VALIDATION_FAILED` and no user row, credential, or audit entry is written
+
+#### Scenario: An unknown department is rejected
+- **WHEN** a caller invokes the create-user operation naming a department that does not exist
+- **THEN** the operation fails with `VALIDATION_FAILED` and no account is created
+
+#### Scenario: A valid department creates the account
+- **WHEN** a caller creates a user naming an existing department
+- **THEN** the account is created carrying that department and an audit entry records the creation
+
+### Requirement: User edits cannot strip an account's department
+The update-user operation SHALL reject an explicit null department and SHALL reject an unknown department with `VALIDATION_FAILED`, leaving the account unchanged in both cases; an update that omits the department field SHALL keep the account's current department.
+
+#### Scenario: Clearing the department is refused
+- **WHEN** a caller invokes the update-user operation with the department field explicitly null
+- **THEN** the operation fails with `VALIDATION_FAILED` and the account's department is unchanged
+
+#### Scenario: An unknown department is refused on update
+- **WHEN** a caller invokes the update-user operation naming a department that does not exist
+- **THEN** the operation fails with `VALIDATION_FAILED` and the account's department is unchanged
+
+#### Scenario: An omitted department field leaves it unchanged
+- **WHEN** an update changes only the account's name and carries no department field
+- **THEN** the update succeeds and the account keeps its existing department

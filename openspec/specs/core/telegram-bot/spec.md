@@ -59,7 +59,6 @@ private-chat cleanup only and never signs a user out.
 - **THEN** the bot runs the private-chat cleanup surface instead of requiring login
 
 ### Requirement: Configure the bot from environment and website
-
 Every bot setting (each bot's enable flag and token, the AI endpoint, default
 model, push alerts) SHALL be resolvable from the backend environment and from
 the website, with a documented precedence: per-user preference → website
@@ -69,7 +68,7 @@ token (`TELEGRAM_AI_BOT_TOKEN`) and enable flag. Secrets SHALL never appear in
 bot messages, logs, or GraphQL responses unmasked. The GraphQL settings type
 SHALL declare every field the client contract relies on, including presence
 flags for each token, so the settings editor can show "not configured" without
-the server revealing any part of a secret.
+the server revealing any part of a secret. Every bot setting (each bot's enable flag and token, the AI endpoint, default model, push alerts) SHALL be resolvable from the backend environment and from the website, with a documented precedence: per-user preference → website setting → environment variable → built-in default. The menu bot's token SHALL keep the existing `TELEGRAM_BOT_TOKEN`, and the AI chat bot SHALL have its own token (`TELEGRAM_AI_BOT_TOKEN`) and enable flag. Secrets SHALL never appear in bot messages, logs, or GraphQL responses unmasked. The GraphQL settings type SHALL declare every field the client contract relies on, including presence flags for each token, so the settings editor can show "not configured" without the server revealing any part of a secret. Stored bot secrets SHALL be encrypted at rest, and legacy plaintext secrets SHALL be migrated once to ciphertext before being read by application code.
 
 #### Scenario: Environment bootstrap
 - **WHEN** a deployment provides bot settings only through environment variables
@@ -99,11 +98,16 @@ the server revealing any part of a secret.
 - **WHEN** a client reads the bot settings
 - **THEN** the type carries a presence flag for the AI bot token beside its masked value, exactly as for the menu bot token
 
+#### Scenario: Legacy plaintext bot settings are migrated
+- **WHEN** stored settings contain a plaintext bot token or AI API key and encryption is configured
+- **THEN** the first read migrates that setting to ciphertext, no plaintext value is logged, and subsequent reads return the masked value only
+
+#### Scenario: Encryption missing for sensitive settings
+- **WHEN** production starts with stored sensitive settings but no configured encryption key
+- **THEN** startup fails with a configuration error naming the missing key and no secret is read or migrated
+
 ### Requirement: Maintain the AI model catalog from an OpenAI-compatible endpoint
-The system SHALL fetch the available model list from the configured
-OpenAI-compatible base URL, cache it, and make switching models possible from
-inside the bot. A failed fetch SHALL keep the last known catalog rather than
-leaving the user without options.
+The system SHALL fetch the available model list from the configured OpenAI-compatible base URL, cache it, and make switching models possible from inside the bot. A failed fetch SHALL keep the last known catalog rather than leaving the user without options.
 
 #### Scenario: Catalog refresh
 - **WHEN** the bot starts or an operator requests a refresh
@@ -118,17 +122,7 @@ leaving the user without options.
 - **THEN** subsequent answers for that user use the selected model and the change survives bot restarts
 
 ### Requirement: Answer questions through a read-only tool-calling AI agent
-
-The AI agent SHALL answer user questions only by calling a fixed set of
-read-only tools. Tools SHALL execute through the same domain query functions
-and the same authorization as the web/GraphQL surface, scoped to the linked
-viewer. The agent SHALL NOT execute plain-text SQL or any write operation, and
-SHALL report a refusal instead of returning data the viewer may not see. This
-boundary SHALL hold in code, not only in the prompt: the agent is constructed
-with no free-text database query tool and no create, update, or delete tool.
-On the AI chat bot, answering questions SHALL be the whole surface. Invoking
-the question command SHALL always produce exactly one reply — an answer, a
-plain unavailability notice, or a budget refusal — and never silence.
+The AI agent SHALL answer user questions only by calling a fixed set of read-only tools. Tools SHALL execute through the same domain query functions and the same authorization as the web/GraphQL surface, scoped to the linked viewer. The agent SHALL NOT execute plain-text SQL or any write operation, and SHALL report a refusal instead of returning data the viewer may not see. This boundary SHALL hold in code, not only in the prompt: the agent is constructed with no free-text database query tool and no create, update, or delete tool. On the AI chat bot, answering questions SHALL be the whole surface. Invoking the question command SHALL always produce exactly one reply — an answer, a plain unavailability notice, or a budget refusal — and never silence.
 
 #### Scenario: Question answered through tools
 - **WHEN** an authenticated user asks a question the tools can answer
@@ -140,7 +134,7 @@ plain unavailability notice, or a budget refusal — and never silence.
 
 #### Scenario: Write request through the agent
 - **WHEN** a user asks the agent to change data
-- **THEN** the agent explains it is read-only and points at the menu bot's dedicated command (for example `/newticket`) or the web app
+- **THEN** the agent explains it is read-only and points at the menu bot's dedicated command or the web app
 
 #### Scenario: Query budget
 - **WHEN** a user exceeds the configured per-user AI query budget
@@ -155,7 +149,7 @@ plain unavailability notice, or a budget refusal — and never silence.
 - **THEN** it contains only the fixed read-only lookup tools, and no tool accepts a SQL string or mutates data
 
 #### Scenario: The AI bot offers no feature commands
-- **WHEN** a linked viewer sends a menu feature command (for example `/tickets` or `/newticket`) to the AI chat bot
+- **WHEN** a linked viewer sends a menu feature command to the AI chat bot
 - **THEN** the bot replies that it only answers questions and points at the menu bot
 
 ### Requirement: Show the viewer's newest notifications
@@ -223,14 +217,7 @@ tokens, or credential material.
 - **THEN** the bot reports service health and recent failures (for example recent failed notification deliveries and recent error events) without exposing credentials
 
 ### Requirement: Deliver notification alerts to linked Telegram accounts
-
-The notification engine SHALL support Telegram as an additional delivery
-channel: when an authenticated user has an active link and push alerts are
-enabled for them, a newly recorded notification SHALL be delivered to their
-Telegram chat through the same best-effort, failure-isolated path as the
-existing webhook delivery. Delivery SHALL go out through the menu bot, and
-delivery failure SHALL never roll back or fail the domain change that
-triggered it.
+The notification engine SHALL support Telegram as an additional delivery channel: when an authenticated user has an active link and push alerts are enabled for them, a newly recorded notification SHALL be delivered to that specific user's Telegram chat through the menu bot's best-effort, failure-isolated path. Delivery failure SHALL never roll back or fail the domain change that triggered it. Notifications SHALL NOT be broadcast to every linked chat or subscriber list.
 
 #### Scenario: Push delivered
 - **WHEN** a workflow event records a notification for a user who has an active link with push alerts enabled
@@ -365,12 +352,7 @@ main-menu entry SHALL lead to its command-specific submenu. An unlinked chat's
 - **THEN** the bot keeps the relevant slash command and any supported arguments visible beside the button-based flow
 
 ### Requirement: Route every bot message through the authentication chain
-
-Every message the bot receives SHALL pass through the middleware chain to a
-terminal handler. A handler that does not handle a message SHALL pass it on
-instead of ending the chain, so no command, and no plain text, is silently
-dropped: each message ends with exactly one of a command result, a refusal
-that states the reason, the unknown-command reply, or the help fallback.
+Every message the bot receives SHALL pass through the middleware chain to a terminal handler. A handler that does not handle a message SHALL pass it on instead of ending the chain, so no command, and no plain text, is silently dropped: each message ends with exactly one of a command result, a refusal that states the reason, the unknown-command reply, or the help fallback. Only `/start`, `/help`, `/language`, `/login`, `/link`, and `/clear` are available before linking; all other messages SHALL require an active link and SHALL be refused in the chat's resolved language.
 
 #### Scenario: A non-login message reaches the rest of the chain
 - **WHEN** a chat sends a text message that the login handler does not handle
@@ -381,7 +363,7 @@ that states the reason, the unknown-command reply, or the help fallback.
 - **THEN** the bot replies exactly once: the command result, the unknown-command reply, or the help fallback — and never nothing
 
 #### Scenario: A chat that is not linked is refused, not ignored
-- **WHEN** an unlinked chat sends any message other than the four pre-login commands
+- **WHEN** an unlinked chat sends any message other than the four pre-login commands plus `/language`
 - **THEN** the bot replies with the login instructions, and no feature, dashboard, profile, or AI handler runs
 
 ### Requirement: Present the menu bot's features as an inline keyboard
@@ -589,3 +571,14 @@ search behavior, and the newest-first ordering SHALL be unchanged.
 #### Scenario: Search still filters before rendering
 - **WHEN** a viewer searches tickets or projects by text
 - **THEN** the same filtered records that the table would have shown are rendered as cards
+
+### Requirement: Credential linking attempts are throttled
+The system SHALL bind and throttle `/link` credential attempts and `TELEGRAM_BOT_TOKEN`-based login attempts per Telegram chat and per originating identity, returning a single reusable throttled result and refusing further attempts until the configured window resets.
+
+#### Scenario: Repeated Telegram credential guessing
+- **WHEN** an unlinked chat exceeds the configured failure budget for credential linking
+- **THEN** further attempts are refused until the retry window expires and no Telegram identity is linked
+
+#### Scenario: Throttling survives restart
+- **WHEN** the bot restarts before a chat's retry window expires
+- **THEN** the remaining failure count and delay remain enforced

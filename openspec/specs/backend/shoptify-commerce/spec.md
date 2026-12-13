@@ -7,19 +7,31 @@ Operates the business's Shopify stores from inside the MES platform: connects st
 ## Requirements
 
 ### Requirement: Connect and disconnect Shopify stores
-The system SHALL let a permitted user connect a Shopify store either through the OAuth handshake or by manually registering a Custom App offline access token, and SHALL let a permitted user deactivate a connected store. Each connection SHALL record the shop domain, scopes, currency, and last sync time, and a deactivated store SHALL stop receiving webhooks and stop serving store data until reconnected.
+The system SHALL let a permitted user connect a store through the OAuth handshake or a Custom App offline token, archive a connected store, and restore an archived one, and SHALL give every connection a non-empty set of management groups defaulting to all groups. Connection attempts SHALL validate that the shop domain is a Shopify-hosted domain before any server-side request is made; IP addresses, hostnames with ports, and internal endpoints SHALL be rejected. Connections record shop domain, granted scopes, currency, and last sync time; archived stores stop receiving webhooks and serving data while keeping records, credentials, and groups.
 
 #### Scenario: OAuth connect
 - **WHEN** a permitted user completes the Shopify OAuth handshake for a store
-- **THEN** the store appears as an active connection with its shop domain, scopes, and currency recorded
+- **THEN** the store appears as an active connection with its shop domain, granted scopes, currency, and all management groups recorded
 
 #### Scenario: Manual offline-token connect
 - **WHEN** a permitted user registers a Custom App offline access token for a shop domain
-- **THEN** the store appears as an active connection without any OAuth round trip
+- **THEN** the store appears as an active connection without any OAuth round trip and with all management groups recorded
 
 #### Scenario: Deactivate a store
-- **WHEN** a permitted user deactivates a connected store
-- **THEN** its webhook processing stops, its orders no longer appear in listings, and historical records remain intact
+- **WHEN** a permitted user archives (deactivates) a connected store
+- **THEN** its webhook processing stops, its data leaves every group listing, and its orders, products, payouts, credentials, and groups remain stored
+
+#### Scenario: Restore an archived store
+- **WHEN** a permitted user restores an archived store whose credentials are still valid
+- **THEN** the store returns to active with its management groups and history intact
+
+#### Scenario: Restore with revoked credentials
+- **WHEN** a permitted user restores an archived store whose access token Shopify no longer accepts
+- **THEN** the restore is refused with an actionable message and the store stays archived
+
+#### Scenario: Non-Shopify host is refused
+- **WHEN** a caller attempts to connect or probe a shop domain that is not a valid Shopify-hosted domain
+- **THEN** no server-side request to that host occurs and the connection is refused
 
 ### Requirement: Protect store credentials at rest and in transit
 The system SHALL encrypt stored access tokens and webhook secrets at rest and SHALL never return them through any query, notification, log, or audit record. Credential material SHALL appear in no API response; masked forms MAY be shown where a setting is surfaced.
@@ -48,7 +60,7 @@ The webhook receiver SHALL validate the HMAC signature of every received request
 - **THEN** the second delivery causes no duplicate order, fulfillment, or inventory change
 
 ### Requirement: Ingest orders and refunds from stores
-The system SHALL create or update local order records from order webhooks, keyed by store and Shopify order id, SHALL track financial and fulfillment status, tags, and notes, and SHALL record refunds received from store refund webhooks without double-counting.
+The system SHALL create or update local order records from order webhooks, keyed by store and Shopify order id, SHALL track the order status, payment status, fulfillment status, and return status together with tags, notes, line items, applied discount codes, and the presentment currency and total, and SHALL record refunds received from store refund webhooks without double-counting.
 
 #### Scenario: New order ingested
 - **WHEN** an order-create webhook arrives for an active store
@@ -56,14 +68,26 @@ The system SHALL create or update local order records from order webhooks, keyed
 
 #### Scenario: Order update ingested
 - **WHEN** an order-update webhook arrives for an existing order
-- **THEN** the stored order's statuses, tags, and totals reflect the webhook payload
+- **THEN** the stored order's statuses, tags, totals, line items, and discount codes reflect the webhook payload
 
 #### Scenario: Refund recorded once
 - **WHEN** a refund webhook arrives for an order
 - **THEN** exactly one refund is recorded for that Shopify refund id and the order's financial status reflects it
 
+#### Scenario: Line items and discounts feed analytics
+- **WHEN** an order webhook carries line items and discount codes
+- **THEN** each line item and discount code is stored against the order so product and discount analytics can aggregate them
+
+#### Scenario: Cancel and archive are mirrored
+- **WHEN** an order-cancelled or order-update webhook reports a cancelled or closed order
+- **THEN** the stored order reads cancelled or archived with its timestamps and leaves the open views
+
+#### Scenario: Presentment currency is preserved
+- **WHEN** an order was paid in a currency different from the shop's currency
+- **THEN** the order stores the presentment currency and presentment total alongside the shop-currency total
+
 ### Requirement: List and filter orders across stores
-The system SHALL provide an order listing that filters by store, financial status, fulfillment status, exception flag, and date range, SHALL paginate results, and SHALL restrict results to the caller's permitted scope.
+The system SHALL provide an order listing with the admin views (all, open, unfulfilled, unpaid, archived), filters by store, order status, payment status, fulfillment status, return status, exception flag, and date range, search by order number, customer, or product, pagination, and restriction to the caller's permitted scope. The unpaid view SHALL select Authorized, Pending, and Partially paid orders and SHALL exclude Expired.
 
 #### Scenario: Cross-store filtered listing
 - **WHEN** a permitted user lists orders filtering by store and unfulfilled status
@@ -73,6 +97,18 @@ The system SHALL provide an order listing that filters by store, financial statu
 - **WHEN** a caller without access to a store requests that store's orders
 - **THEN** no order data from that store is returned
 
+#### Scenario: Unpaid view matches the admin
+- **WHEN** a permitted user opens the unpaid view
+- **THEN** authorized, pending, and partially paid orders are returned and expired orders are not
+
+#### Scenario: Archived orders leave the open views
+- **WHEN** an order is archived
+- **THEN** it appears only in the archived view and no longer in the open or unfulfilled views
+
+#### Scenario: Search by product
+- **WHEN** a permitted user searches for a product title contained in an order's line items
+- **THEN** that order is returned
+
 ### Requirement: Manage order annotations and exceptions
 The system SHALL let a permitted user set or clear internal notes, tags, and exception flags with a reason on local order records, SHALL record each change in the audit trail, and SHALL never treat an internal annotation as data synced back to Shopify.
 
@@ -81,7 +117,7 @@ The system SHALL let a permitted user set or clear internal notes, tags, and exc
 - **THEN** the order shows the flag and reason, and an audit event records the change
 
 ### Requirement: Fulfill orders in bulk with tracking
-The system SHALL create fulfillments with tracking company, tracking number, and tracking URL for multiple orders across stores in one operation, SHALL update each order's fulfillment status and store a fulfillment record per successful order, and SHALL report per-order success or failure so one failed order does not block the rest.
+The system SHALL create fulfillments with tracking company, tracking number, and tracking URL for multiple orders across stores in one operation, SHALL accept either a whole order or a chosen set of line items and quantities, SHALL update each order's fulfillment status and store a fulfillment record per successful order, and SHALL report per-order success or failure so one failed order does not block the rest.
 
 #### Scenario: Bulk fulfillment succeeds
 - **WHEN** a permitted user fulfills several open orders with tracking details
@@ -90,6 +126,14 @@ The system SHALL create fulfillments with tracking company, tracking number, and
 #### Scenario: Partial failure reported
 - **WHEN** one order in a bulk fulfillment fails in its store
 - **THEN** the other orders are fulfilled and the operation result names the failed order with its error
+
+#### Scenario: Partial fulfillment of selected items
+- **WHEN** a permitted user fulfills two of an order's three line items
+- **THEN** only those items are fulfilled, the fulfillment records the fulfilled quantities, and the order reads partially fulfilled
+
+#### Scenario: Over-quantity is refused
+- **WHEN** a fulfillment asks for more units of an item than the order allows
+- **THEN** the request is rejected as invalid and nothing is sent to the store
 
 ### Requirement: Sync catalog and inventory across stores via master SKU
 The system SHALL sync products and variants from connected stores, SHALL map variants across stores by `master_sku`, and SHALL let a permitted user change inventory levels or price/status in bulk so a change for one variant applies to every store variant sharing its `master_sku`. A variant falling below its configured minimum SHALL raise a low-stock alert.
@@ -136,12 +180,504 @@ The system SHALL store if-condition-then-action rules that are either global or 
 - **THEN** it performs no action until it is enabled again
 
 ### Requirement: Authorize and audit commerce operations
-Every commerce query and mutation SHALL be authorized on the server under the same permission model as the platform's other apps — including the module's access matrix — and every administrative write (store connection, rule change, expense entry, bulk operation) SHALL append an audit event naming the module, actor, resource, and changed fields with secrets redacted.
+Every commerce query and mutation SHALL be authorized on the server under the same permission model as the platform's other apps — including the module's access matrix — and every administrative write in the module SHALL append an audit event naming the module, actor, resource, and changed fields with secrets redacted.
 
 #### Scenario: Forbidden operation denied
 - **WHEN** a caller without commerce access calls a commerce operation directly
 - **THEN** the operation is denied and no data changes
 
 #### Scenario: Admin write audited
-- **WHEN** a permitted user changes an automation rule
+- **WHEN** a permitted user changes an automation rule, deletes a store, or writes a discount, gift card, collection, transfer, segment, product, or company
 - **THEN** an audit event records the module, actor, resource, and changed fields, with no secret values
+
+### Requirement: Delete a store permanently
+The system SHALL permanently delete a store only when the request names the store and repeats its exact shop domain. Deletion SHALL remove the store and everything that depends on it — orders, fulfillments, refunds, products, variants, payouts, order expenses, and store-scoped automation rules — and SHALL append an audit event naming the store, the actor, and the removed row counts, with no credentials.
+
+#### Scenario: Shop-domain confirmation required
+- **WHEN** a permitted user requests permanent deletion but the repeated shop domain does not match the store
+- **THEN** the request is rejected with a validation error and nothing is deleted
+
+#### Scenario: Permanent deletion cascades
+- **WHEN** a permitted user confirms deletion by repeating the store's shop domain
+- **THEN** the store and its orders, fulfillments, refunds, products, variants, payouts, order expenses, and store-scoped automation rules are removed
+
+#### Scenario: Deletion is audited
+- **WHEN** a store is permanently deleted
+- **THEN** an audit event records the shop domain, the actor, and the removed row counts, and contains no access token or webhook secret
+
+### Requirement: Release external state when a store is deleted
+On permanent deletion the system SHALL clear the shop's stored OAuth session rows, SHALL remove customer profiles left without any order, and SHALL attempt to unregister the store's Shopify webhook subscriptions before removing the local record. A failed unregister SHALL NOT block the deletion and SHALL be reported in the result.
+
+#### Scenario: Sessions and orphaned profiles removed
+- **WHEN** a store is permanently deleted
+- **THEN** rows for that shop in the module's session storage are gone and customer profiles with no remaining order are removed
+
+#### Scenario: Webhook cleanup failure does not block
+- **WHEN** unregistering the store's webhook subscriptions fails, for example because the token was revoked
+- **THEN** the store is still deleted and the result reports that webhook cleanup failed
+
+### Requirement: Shopify webhook authentication precedes any store disclosure
+Every Shopify webhook SHALL be authenticated against the store's webhook secret over the raw request body before the store is looked up, acknowledged, or processed. Missing or invalid signatures SHALL return a uniform failure. Webhook identifiers SHALL be deduplicated durably, and timestamps outside the configured window SHALL be rejected.
+
+#### Scenario: Valid webhook acknowledged quickly
+- **WHEN** Shopify delivers a webhook with a valid HMAC signature
+- **THEN** the receiver responds with an HTTP 2xx immediately and processes the payload afterward
+
+#### Scenario: Invalid signature rejected
+- **WHEN** a webhook arrives with a missing, malformed, or wrong HMAC signature
+- **THEN** the receiver rejects it and performs no data change
+
+#### Scenario: Store is not disclosed before authentication
+- **WHEN** an unauthenticated caller probes a shop domain that may or may not be connected
+- **THEN** webhook lookups and responses do not distinguish connected stores from unknown stores
+
+#### Scenario: Duplicate delivery is harmless
+- **WHEN** the same webhook topic and payload identifier arrives twice
+- **THEN** the second delivery causes no duplicate order, fulfillment, or inventory change
+
+#### Scenario: Old webhook is rejected
+- **WHEN** a webhook arrives outside the configured timestamp tolerance
+- **THEN** it is rejected before any processing
+
+### Requirement: OAuth callbacks are bound to expiring single-use state
+OAuth state SHALL be single-use and time-limited, and callback HMAC verification SHALL precede every store-state change or secret exchange. Secret material SHALL be sent only to verified Shopify origins.
+
+#### Scenario: State is single-use and expiring
+- **WHEN** a valid state is consumed or has expired
+- **THEN** any reuse or late presentation is rejected before any token exchange
+
+### Requirement: Connect development stores without OAuth infrastructure
+In development and test, manual-token connection SHALL require only the shop domain, a valid offline token, and token-encryption configuration. It SHALL NOT require OAuth client configuration or a public callback. Development OAuth SHALL require an explicitly configured public HTTPS callback, while production SHALL retain complete credential and webhook requirements.
+
+#### Scenario: Local development manual-token connect
+- **WHEN** a permitted user registers a valid offline token in development with token encryption configured but without OAuth credentials or a public callback
+- **THEN** the store becomes active after token verification, no webhook registration is attempted against localhost, and no webhook secret is persisted for the local-only connection
+
+#### Scenario: Development OAuth requires a public callback
+- **WHEN** a permitted user starts OAuth in development without an explicitly configured public HTTPS callback
+- **THEN** no Shopify redirect or OAuth state is created and the response explains that an HTTPS tunnel callback must be configured
+
+#### Scenario: Development OAuth through an HTTPS tunnel
+- **WHEN** a permitted user starts OAuth with a valid public HTTPS callback configured
+- **THEN** the authorization URL uses that exact callback and the normal state, HMAC, token-exchange, encryption, and webhook protections apply
+
+#### Scenario: Production requirements remain enforced
+- **WHEN** a store connection is attempted in production without the complete required credentials or public HTTPS callback
+- **THEN** the connection is rejected and no credential or store data is changed
+
+### Requirement: Actionable Shopify connection failures
+Expected Shopify configuration, validation, authorization, and upstream rejection failures SHALL return stable client-safe errors that identify the corrective action without exposing credentials, SQL, stack traces, or internal paths. Unexpected faults SHALL remain generic `INTERNAL` errors and SHALL retain server-side diagnostic detail.
+
+#### Scenario: Commerce is not configured
+- **WHEN** a permitted user starts a connection without the configuration required for that connection method
+- **THEN** the response names the missing setup and uses a non-`INTERNAL` stable error code
+
+#### Scenario: Invalid shop or rejected token
+- **WHEN** a user submits a non-Shopify shop domain or Shopify rejects the supplied credentials
+- **THEN** the request is rejected with a safe validation or authorization message and no store credentials are persisted
+
+#### Scenario: Unexpected connection fault
+- **WHEN** an unexpected database or runtime failure interrupts a connection
+- **THEN** the client receives a generic `INTERNAL` error and the server log contains diagnostic detail correlated to the request
+
+### Requirement: Validate OAuth callback configuration
+OAuth callback and webhook base URLs SHALL be absolute URLs with no embedded credentials, query, or fragment. OAuth callbacks SHALL use public HTTPS in every non-test runtime; development SHALL NOT silently derive a localhost OAuth callback from the authentication URL.
+
+#### Scenario: Unsafe callback rejected
+- **WHEN** the configured callback is malformed, contains credentials, or uses a non-HTTPS or local address where a public callback is required
+- **THEN** OAuth setup fails before a state nonce is persisted and the response explains the callback requirement
+
+#### Scenario: Existing state and signature checks preserved
+- **WHEN** an OAuth callback has an unknown, expired, reused, shop-mismatched, or bad-HMAC state
+- **THEN** the callback is rejected and no access token or store change is persisted
+
+### Requirement: Manage draft orders
+The system SHALL list, read, create, update, complete, and delete draft orders for every active store, SHALL convert a completed draft into a Shopify order, and SHALL report Shopify field errors as validation errors naming the field so the form can point at it.
+
+#### Scenario: Draft orders listed
+- **WHEN** a permitted user opens the drafts view for an active store
+- **THEN** that store's draft orders appear with customer, total, currency, and status
+
+#### Scenario: Draft created and completed
+- **WHEN** a permitted user saves a draft with line items and completes it
+- **THEN** Shopify creates the order, the draft shows as completed, and the new order appears in the order board after ingestion
+
+#### Scenario: Draft update and delete
+- **WHEN** a permitted user edits or deletes an existing draft
+- **THEN** Shopify reflects the change and the drafts view refreshes
+
+#### Scenario: Shopify field error surfaced
+- **WHEN** Shopify rejects a draft write for one field
+- **THEN** the response names that field and keeps the rest of the input available for correction
+
+### Requirement: Review abandoned checkouts
+The system SHALL list and read abandoned checkouts for every active store, SHALL expose totals, currency, line count, abandonment time, and the recovery link, and SHALL keep them separate from ingested orders so reading a checkout never creates or modifies an order.
+
+#### Scenario: Abandoned checkouts listed
+- **WHEN** a permitted user opens abandoned checkouts for an active store
+- **THEN** each checkout shows its total, currency, line count, and abandonment time
+
+#### Scenario: Recovery link available
+- **WHEN** a permitted user opens one abandoned checkout
+- **THEN** the app shows the checkout's recovery link and the customer contact details Shopify returns
+
+#### Scenario: Reading does not create an order
+- **WHEN** abandoned checkouts are listed or opened
+- **THEN** no order record is created or changed
+
+### Requirement: Show fulfillment tracking and label metadata
+The system SHALL show each fulfillment's tracking company, number, URL, shipment status, and any label identifier Shopify returns, and SHALL NOT purchase shipping labels because the Admin API does not sell labels to non-fulfillment-service apps. The interface SHALL state that label purchase stays in Shopify.
+
+#### Scenario: Tracking shown
+- **WHEN** a permitted user opens an order with a fulfillment
+- **THEN** its tracking company, number, URL, and status are shown
+
+#### Scenario: Label bought in Shopify displayed
+- **WHEN** Shopify reports a label identifier for a fulfillment
+- **THEN** the app displays it without offering a purchase action
+
+#### Scenario: No purchase operation
+- **WHEN** any caller invokes the module's commerce API
+- **THEN** no operation purchases a shipping label, and the fulfilment actions only record tracking details
+
+### Requirement: Create, update, and delete products
+The system SHALL create, update, and delete products in Shopify for every active store, SHALL mirror an accepted result into the local catalog so the board shows it without waiting for a webhook, and SHALL reject an invalid write with `VALIDATION_FAILED` carrying Shopify's field paths.
+
+#### Scenario: Product created
+- **WHEN** a permitted user creates a product with a title and status
+- **THEN** Shopify stores it and the catalog board lists it with its default variant
+
+#### Scenario: Product updated
+- **WHEN** a permitted user changes a product's title or publishing status
+- **THEN** the board shows the new value and the product's variants keep their stored price and quantity
+
+#### Scenario: Product deleted
+- **WHEN** a permitted user deletes a product
+- **THEN** Shopify deletes it and it is removed from the local catalog and every board
+
+#### Scenario: Invalid product rejected
+- **WHEN** Shopify rejects a product write with a field error
+- **THEN** the operation fails as `VALIDATION_FAILED` naming that field and no local row changes
+
+### Requirement: Manage product collections
+Every active store's collection operations SHALL list, read, create, update, and delete collections, SHALL add and remove products, and SHALL write each change to Shopify before reporting success.
+
+#### Scenario: Collection created
+- **WHEN** a permitted user creates a collection with a title and description
+- **THEN** Shopify stores it and it appears in the collections list
+
+#### Scenario: Product membership changed
+- **WHEN** a permitted user adds or removes products on a collection
+- **THEN** the collection's product list reflects the change on Shopify
+
+#### Scenario: Collection deleted
+- **WHEN** a permitted user deletes a collection
+- **THEN** it disappears from the list and its products remain untouched
+
+### Requirement: Manage inventory levels by location
+Every active store SHALL list locations, SHALL read per-location inventory levels for a variant, and SHALL adjust available quantity at one location with a reason, writing the change to Shopify and refreshing the stored variant quantity.
+
+#### Scenario: Levels per location
+- **WHEN** a permitted user opens a variant's inventory
+- **THEN** each location shows its available, incoming, and committed quantities
+
+#### Scenario: Quantity adjusted
+- **WHEN** a permitted user adjusts a quantity at one location with a reason
+- **THEN** Shopify records the change and the variant's stored quantity is refreshed
+
+#### Scenario: Shopify rejection surfaced
+- **WHEN** Shopify rejects an adjustment, for example for an unstocked item
+- **THEN** the response carries a safe actionable message and no local quantity changes
+
+### Requirement: Review purchase orders
+Every active store SHALL list and read purchase orders with their origin, destination, currency, status, and line items. Because Shopify exposes purchase-order writes only in an unstable API version, the system SHALL NOT expose a purchase-order write operation and the interface SHALL label purchase orders read-only.
+
+#### Scenario: Purchase orders listed
+- **WHEN** a permitted user opens purchase orders for an active store
+- **THEN** each order shows its origin, destination, status, currency, and ordered date
+
+#### Scenario: Purchase order detail
+- **WHEN** a permitted user opens one purchase order
+- **THEN** its line items, quantities, and status are shown
+
+#### Scenario: No write surface
+- **WHEN** the commerce API and interface are inspected
+- **THEN** no purchase-order create or update operation exists and the interface labels purchase orders read-only
+
+### Requirement: Manage inventory transfers
+Every active store SHALL create draft transfers between locations, set their line items, mark them ready to ship, edit or cancel them, and read their status and shipments. Mutations that require an idempotency key SHALL send one.
+
+#### Scenario: Draft transfer created
+- **WHEN** a permitted user creates a transfer from one location to another with line items
+- **THEN** Shopify stores it as a draft and it appears in the transfer list
+
+#### Scenario: Transfer marked ready to ship
+- **WHEN** a permitted user marks a draft transfer ready to ship
+- **THEN** its Shopify status changes and the list reflects it
+
+#### Scenario: Transfer cancelled
+- **WHEN** a permitted user cancels a transfer Shopify still allows to cancel
+- **THEN** Shopify cancels it and the list reflects the new status
+
+### Requirement: Issue and manage gift cards
+Every active store whose Shopify plan supports gift cards SHALL list, read, issue, disable, and adjust gift cards, and SHALL list their transactions. On a store without gift cards the operation SHALL fail with an actionable message instead of a generic error.
+
+#### Scenario: Gift card issued
+- **WHEN** a permitted user issues a gift card with an initial value
+- **THEN** Shopify creates it, the card shows its code state and balance, and an inbox notification is written
+
+#### Scenario: Gift card disabled
+- **WHEN** a permitted user disables an active gift card
+- **THEN** Shopify marks it disabled and the list reflects it
+
+#### Scenario: Transactions listed
+- **WHEN** a permitted user opens a gift card's transactions
+- **THEN** every credit, debit, and cash-out entry is shown with its amount
+
+#### Scenario: Store without gift cards
+- **WHEN** a permitted user issues a gift card on a store whose plan does not support them
+- **THEN** the response explains the limitation and nothing is written
+
+### Requirement: Manage customer segments
+Every active store SHALL list, read, create, update, and delete customer segments and SHALL list a segment's members with their contact identifiers and order aggregates.
+
+#### Scenario: Segment created
+- **WHEN** a permitted user saves a segment with a name and query
+- **THEN** Shopify creates it and the segment appears with its member count
+
+#### Scenario: Segment updated and deleted
+- **WHEN** a permitted user edits or deletes an existing segment
+- **THEN** Shopify reflects the change and the list refreshes
+
+#### Scenario: Members listed
+- **WHEN** a permitted user opens a segment
+- **THEN** its members are listed with contact identifiers and order counts
+
+### Requirement: Manage B2B companies
+Every active B2B-enabled store SHALL list, read, create, and update companies and their locations; on a store without B2B the operation SHALL fail with an actionable message.
+
+#### Scenario: Companies listed
+- **WHEN** a permitted user opens companies for a B2B store
+- **THEN** each company shows its name, contact count, and locations
+
+#### Scenario: Company created with a location
+- **WHEN** a permitted user creates a company with one location
+- **THEN** Shopify stores both and the list reflects them
+
+#### Scenario: Non-B2B store
+- **WHEN** a permitted user opens companies on a store without B2B
+- **THEN** the app explains that B2B is unavailable instead of showing an error page
+
+### Requirement: Manage discounts
+Every active store SHALL list, read, create, update, activate, deactivate, and delete code, automatic-basic, and free-shipping discounts, including value, minimum requirements, usage limits, and the active window. Expired discounts SHALL be read-only.
+
+#### Scenario: Code discount created
+- **WHEN** a permitted user creates a percentage code discount with a usage limit and window
+- **THEN** Shopify stores it and the list shows its code, value, and status
+
+#### Scenario: Discount window updated
+- **WHEN** a permitted user changes a discount's start or end time
+- **THEN** Shopify reflects the new window and the list updates
+
+#### Scenario: Discount deactivated
+- **WHEN** a permitted user deactivates an active discount
+- **THEN** it stops applying at checkout and the list shows it inactive
+
+#### Scenario: Expired discount is read-only
+- **WHEN** a permitted user opens an expired discount
+- **THEN** the edit and delete actions are unavailable and the reason is shown
+
+### Requirement: Notify commerce events
+The system SHALL notify permitted users about new orders, paid, fulfilled, and cancelled orders, refunds, abandoned checkouts, new customers, low stock, discount changes, and issued gift cards, writing one in-app inbox item and the existing Telegram push per event to users holding the matching commerce permission. Events from archived stores SHALL NOT notify.
+
+#### Scenario: New order notified
+- **WHEN** an order-create webhook arrives for an active store
+- **THEN** each user with `shoptify.order.view` receives one in-app item naming the store and order
+
+#### Scenario: Abandoned checkout notified once
+- **WHEN** a checkout webhook arrives twice for the same checkout
+- **THEN** one notification is written for that checkout
+
+#### Scenario: Discount and gift card notified
+- **WHEN** a discount is created or updated, or a gift card is issued
+- **THEN** users holding the matching permission receive one notification each
+
+#### Scenario: Archived store stays silent
+- **WHEN** a webhook arrives for an archived store
+- **THEN** no notification is written
+
+### Requirement: Present commerce analytics
+The system SHALL present an analytics dashboard computed from MES's stored data — revenue, order counts by status, average order value, top products by revenue, customer growth, discount usage, inventory risk, and abandoned-checkout value — filtered by store and period.
+
+#### Scenario: Period and store filter
+- **WHEN** a permitted user selects a store and a date range
+- **THEN** every metric reflects only that store and range
+
+#### Scenario: Top products from line items
+- **WHEN** orders in the range carry line items
+- **THEN** the top-products table ranks products by revenue and units
+
+#### Scenario: Discount usage
+- **WHEN** orders in the range carry discount codes
+- **THEN** the dashboard shows how often each code was used and the total discounted amount
+
+#### Scenario: Inventory risk
+- **WHEN** variants fall below their configured minimum
+- **THEN** the dashboard lists them with store and available quantity
+
+#### Scenario: Abandoned value
+- **WHEN** abandoned checkouts were recorded in the range
+- **THEN** their count and total value appear on the dashboard
+
+#### Scenario: No active store
+- **WHEN** no store is connected and active
+- **THEN** the dashboard explains that a store must be connected instead of showing empty charts
+
+### Requirement: Every store manages every commerce domain
+Every connected store SHALL manage all commerce domains — `ORDERS`, `CATALOG`, `CUSTOMERS`, `FINANCE`, `AUTOMATION`, `DISCOUNTS`, and `ANALYTICS` — applied on connect, preserved across archive and restore, and backfilled for stores connected before the full set existed. The set is a capability record, not a user setting: no query or mutation SHALL let a caller narrow or change it, and every active store's data SHALL appear on every surface.
+
+#### Scenario: Full set applied on connect
+- **WHEN** a store is connected through OAuth or a manual token
+- **THEN** it manages all seven domains and no UI or API operation changes that
+
+#### Scenario: Existing stores backfilled
+- **WHEN** the module is deployed over stores connected with an older five-domain set
+- **THEN** each store is updated to the full set without touching its orders, catalog, customers, or credentials
+
+#### Scenario: No surface hides an active store
+- **WHEN** a permitted user lists orders, catalog, customers, finance, automation, discounts, or analytics
+- **THEN** every active store's data is included
+
+#### Scenario: Archived store excluded
+- **WHEN** a store is archived
+- **THEN** its rows disappear from the surfaces until it is restored
+
+#### Scenario: Ingestion is independent of the stored set
+- **WHEN** webhooks arrive from any active store
+- **THEN** they are stored and mirrored without waiting for a group change
+
+### Requirement: Record the shop profile and keep webhooks true
+
+Connecting a store SHALL read the shop profile from the Admin API before the row is stored — name, currency, IANA timezone, country, primary domain, plan, and contact email — and SHALL record the scopes the app actually holds rather than the scopes requested. Reconnecting the same shop domain SHALL update the profile and the token without duplicating the store.
+
+#### Scenario: OAuth connect stores the real shop name and currency
+- **WHEN** a store is connected through OAuth
+- **THEN** the stored row carries the shop's own name and currency code, not the shop domain and not a default
+
+#### Scenario: Reconnect is idempotent
+- **WHEN** the same shop domain is connected again
+- **THEN** the existing row is updated and no second store is created
+
+### Requirement: Inspect and repair store webhooks
+
+The system SHALL report the webhook subscriptions Shopify actually holds for a store, compared with the topics the module needs on the configured callback URL, and SHALL repair them on request. Repair SHALL create only missing topics, delete subscriptions left on a previous callback host or the same topic twice, and report each rejected topic without aborting the rest. Gift-card topics SHALL NOT be registered, because Shopify exposes no subscription topic for them at the pinned version.
+
+#### Scenario: Health reports drift
+- **WHEN** a store's subscriptions were registered against a previous callback host
+- **THEN** the health report counts them as stale and names the topics missing from the current URL
+
+#### Scenario: Repair removes the old generation
+- **WHEN** a permitted user repairs the webhooks of a store whose subscriptions point at a previous host
+- **THEN** the subscriptions on the old host are deleted, the missing topics are created on the current URL, and the health report afterwards has no stale or missing entries
+
+#### Scenario: A rejected topic is reported, not swallowed
+- **WHEN** Shopify rejects one topic during repair
+- **THEN** the remaining topics are still registered and the result names the rejected topic and its message
+
+#### Scenario: Inspection is stored for the overview
+- **WHEN** a health check or repair completes
+- **THEN** the store row records the inspection time, callback URL, missing topics, and stale count, and the stores listing reports them without a further Shopify call
+
+### Requirement: Operate an order's lifecycle
+The system SHALL let a permitted user archive, unarchive, cancel, and mark an order as paid. Cancelling SHALL require a reason and SHALL NOT issue a refund from MES; it SHALL offer restocking and customer notification. Every action SHALL be sent to the store first and only then reflected locally, and a rejected call SHALL leave the local record unchanged and return Shopify's message.
+
+#### Scenario: Archive and unarchive
+- **WHEN** a permitted user archives an open order and later unarchives it
+- **THEN** the store reflects both changes, the order's order status reads archived and then open, and each change is audited
+
+#### Scenario: Cancel without refunding
+- **WHEN** a permitted user cancels an order with a reason and restock enabled
+- **THEN** the order becomes cancelled in its store, its inventory is restocked, no refund is issued, and the reason and actor are audited
+
+#### Scenario: Cancel requires a reason
+- **WHEN** a cancel request omits the reason
+- **THEN** the request is rejected as invalid and nothing is sent to the store
+
+#### Scenario: Mark as paid
+- **WHEN** a permitted user marks an authorized order as paid outside Shopify checkout
+- **THEN** the store records the payment, the order's payment status reads paid, and the timeline shows the manual payment event
+
+#### Scenario: Shopkeeper rejection leaves the mirror intact
+- **WHEN** the store rejects a lifecycle write
+- **THEN** the local order keeps its previous state and the response carries the store's error message
+
+### Requirement: Read an order in full
+The system SHALL return one order's complete detail from its store: line items with the title, SKU, quantity, and unit price captured when the order was placed, the money breakdown (subtotal, discounts, shipping, tax, total) in shop and presentment currency, customer and shipping and billing addresses, fulfillments with tracking, refunds, returns with their status, risk indicators, tags, notes, and the timeline of events. Reading SHALL NOT create or modify any record.
+
+#### Scenario: Detail matches the store
+- **WHEN** a permitted user opens an order that has line items, a discount, shipping, tax, and a refund
+- **THEN** the response carries every amount, the presentment currency, the line items, and the refund
+
+#### Scenario: History is complete
+- **WHEN** an order has fulfillments, returns, notes, and status changes
+- **THEN** its detail lists the fulfillments, the returns with status, and the ordered timeline entries
+
+#### Scenario: Reading is not a write
+- **WHEN** an order detail is requested repeatedly
+- **THEN** no order, refund, return, or note is created or changed
+
+#### Scenario: Unavailable order reports a clear failure
+- **WHEN** the order no longer exists in the store or the store cannot be reached
+- **THEN** the request fails with an actionable message and no partial order is returned
+
+### Requirement: Hold and release a fulfillment
+The system SHALL place a fulfillment on hold with a reason and release a held fulfillment for a permitted user, SHALL reflect the hold state on the order's fulfillments, and SHALL report the store's reason when a hold cannot be applied.
+
+#### Scenario: Hold and release
+- **WHEN** a permitted user holds an unfulfilled order and later releases it
+- **THEN** the fulfillment reads on hold and then released, and both changes are audited
+
+#### Scenario: Hold rejected
+- **WHEN** the store refuses the hold because the order is already fulfilled
+- **THEN** the response names that reason and the order's state is unchanged
+
+### Requirement: Send a draft order invoice
+The system SHALL calculate a draft order's totals before saving, send its invoice to a customer email with an optional custom message, mark it as paid, and set payment terms with an optional deposit. It SHALL report invoice delivery failures without losing the draft.
+
+#### Scenario: Calculate before saving
+- **WHEN** a permitted user edits a draft's line items, shipping, or discount
+- **THEN** the response carries the recalculated subtotal, shipping, tax, and total for that input
+
+#### Scenario: Invoice sent
+- **WHEN** a permitted user sends a draft invoice to an email address
+- **THEN** the store records the invoice as sent, the draft shows its invoice URL and delivery status, and the attempt is audited
+
+#### Scenario: Mark a draft paid
+- **WHEN** a permitted user marks a draft as paid
+- **THEN** the draft becomes a paid order in its store and the resulting order appears in the order board after ingestion
+
+#### Scenario: Payment terms and deposit
+- **WHEN** a permitted user sets payment terms due on a fixed date with a deposit
+- **THEN** the draft carries those terms and the amount due is the total minus the deposit
+
+#### Scenario: Delivery failure keeps the draft
+- **WHEN** the store cannot deliver the invoice email
+- **THEN** the response reports the delivery failure and the draft remains unchanged and editable
+
+### Requirement: Duplicate a draft order
+The system SHALL create a new draft from an existing draft, copying its customer, line items, shipping, discount, and payment terms, and SHALL leave the original draft unchanged.
+
+#### Scenario: Duplicate creates an independent draft
+- **WHEN** a permitted user duplicates a completed draft
+- **THEN** a new draft exists with the same line items and customer, a new identifier, and the original draft is untouched
+
+### Requirement: Convert an abandoned checkout into a draft order
+The system SHALL create a draft order from an abandoned checkout, copying its customer contact and line items, SHALL return the new draft for review, and SHALL NOT mark the checkout recovered or modify any order.
+
+#### Scenario: Checkout becomes a draft
+- **WHEN** a permitted user converts an abandoned checkout into a draft
+- **THEN** a new draft exists with that checkout's customer and line items, the checkout is unchanged, and no order is created
+
+#### Scenario: Checkout without line items
+- **WHEN** a checkout carries no line items
+- **THEN** the conversion is rejected as invalid and no draft is created

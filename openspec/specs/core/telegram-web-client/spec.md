@@ -9,10 +9,7 @@ automatically — no phone number, OTP, or QR code again.
 ## Requirements
 
 ### Requirement: Open the Telegram module from the dashboard
-
-The dashboard SHALL offer the Telegram module to every role. The module is a
-viewer-personal workspace: it lists only the signed-in viewer's own linked
-Telegram accounts, scoped by the viewer's authenticated session.
+The dashboard SHALL offer the Telegram module to every role. The module is a viewer-personal workspace: it lists only the signed-in viewer's own linked Telegram accounts, scoped by the viewer's authenticated session. The module SHALL only load the embedded Telegram Web client from the configured isolated Telegram Web origin. When that origin is not configured, the module SHALL report a configuration failure and SHALL NOT fall back to embedding Telegram content from the MES origin.
 
 #### Scenario: Employee opens the module
 - **WHEN** an `EMPLOYEE` opens the Telegram module from the dashboard
@@ -22,20 +19,21 @@ Telegram accounts, scoped by the viewer's authenticated session.
 - **WHEN** two different viewers use the same browser, one after the other
 - **THEN** each viewer's module shows only that viewer's own linked accounts
 
-### Requirement: Link a Telegram account inside the embedded client
+#### Scenario: Isolated origin required
+- **WHEN** no Telegram Web origin is configured
+- **THEN** the module does not embed any Telegram Web client and reports the missing origin
 
+### Requirement: Link a Telegram account inside the embedded client
 A signed-in viewer SHALL be able to link a Telegram account they control
 through the embedded Telegram Web client's own login — phone number plus OTP,
 2FA cloud password when the account has one, or QR-code login. On a completed
 login the module SHALL record the account against the viewer, keep exactly one
 record per viewer and Telegram identity (a re-link refreshes it), and capture
 that account's session material for backup. An abandoned login SHALL leave no
-record.
-
-A viewer with no linked account SHALL reach the client's own login on opening
+record. A viewer with no linked account SHALL reach the client's own login on opening
 the module: the module mounts the embedded client at a linking slot by itself,
 with no module-owned button or wizard in the way. A viewer with linked
-accounts SHALL see them restored, exactly as before.
+accounts SHALL see them restored, exactly as before. A signed-in viewer SHALL be able to link a Telegram account they control through the embedded Telegram Web client's own login — phone number plus OTP, 2FA cloud password when the account has one, or QR-code login. On a completed login the module SHALL record the account against the viewer, keep exactly one record per viewer and Telegram identity (a re-link refreshes it), and capture that account's session material for backup. An abandoned login SHALL leave no record. Captured session material SHALL never be stored in viewer browser localStorage; it SHALL be received once over the authenticated session and written only into the viewer's encrypted server-side account record.
 
 #### Scenario: Link with phone and OTP
 - **WHEN** a signed-in viewer completes the embedded client's phone + OTP (and 2FA when required) flow for a Telegram account they control
@@ -61,11 +59,12 @@ accounts SHALL see them restored, exactly as before.
 - **WHEN** a viewer cancels the login before it completes
 - **THEN** no account record is created for the unauthenticated Telegram identity
 
+#### Scenario: No plaintext session material remains in browser storage
+- **WHEN** a viewer completes a Telegram login through the embedded client
+- **THEN** no account session material, auth key, or salt remains in `localStorage` or `sessionStorage`
+
 ### Requirement: Back up session material encrypted at rest
-The captured session material SHALL be stored only in encrypted form, using
-AES-256-GCM with a server-held key, and SHALL never appear in logs, audit
-records, error reports, or responses to anyone but the owning viewer. Phone
-numbers SHALL be stored masked.
+The captured session material SHALL be stored only in encrypted form, using AES-256-GCM with a server-held key, and SHALL never appear in logs, audit records, error reports, or responses to anyone but the owning viewer. Phone numbers SHALL be stored masked.
 
 #### Scenario: Session at rest is ciphertext
 - **WHEN** a linked account's stored session is inspected in the database
@@ -194,3 +193,44 @@ it SHALL NOT change the viewer's own Telegram account theme settings.
 #### Scenario: No override outside MES
 - **WHEN** the embedded client's URL carries no MES theme
 - **THEN** the client applies its own default theme choice, exactly as the unmodified build would
+
+### Requirement: The isolated Telegram Web origin is supplied per-environment configuration
+
+The isolated Telegram Web origin SHALL be supplied through deployment
+configuration for every environment the module runs in: the tracked example
+environment files SHALL carry it for host development and for the container
+stack, and the configured value SHALL reach the web client as build-time
+configuration.
+
+#### Scenario: The tracked frontend example carries a dev origin
+
+- **WHEN** an operator copies the tracked frontend example environment file to run the web client on the host
+- **THEN** the example carries the Telegram Web origin value naming a distinct host that serves the vendored build, and the documented value works against the host-run development servers
+
+#### Scenario: The stack's tracked example lists the Telegram Web values
+
+- **WHEN** an operator reads the container stack's tracked example environment file
+- **THEN** it lists the Telegram Web origin and its host with local defaults, matching the deployment guide's configuration table
+
+#### Scenario: The configured origin reaches the built client
+
+- **WHEN** the web client is built with the Telegram Web origin configured
+- **THEN** the built client embeds the Telegram Web client from that configured origin, on both the Compose and the pod bring-up paths
+
+### Requirement: A missing isolated origin fails closed
+
+When the Telegram Web origin is not configured, the module SHALL report a
+configuration failure naming the missing value and SHALL NOT embed Telegram
+content from the MES origin.
+
+#### Scenario: Missing origin fails closed
+
+- **WHEN** the web client runs with no Telegram Web origin configured
+- **THEN** the module reports the missing origin as a configuration failure and embeds no Telegram Web client, with no fallback to the MES origin
+
+### Requirement: Module open surfaces only configured origins
+The Telegram module and every embedded cross-origin communication SHALL treat the configured MES origin and Telegram Web origin as exact strings; wildcard origins, arbitrary postMessage targets, and developer-origin shortcuts SHALL be rejected.
+
+#### Scenario: Wildcard frame ancestor rejected
+- **WHEN** a client receives a Telegram Web response carrying a wildcard frame-ancestor policy
+- **THEN** the application denies the resource and surfaces a configuration error rather than rendering it

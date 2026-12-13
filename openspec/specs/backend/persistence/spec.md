@@ -278,3 +278,92 @@ Development seed data SHALL include bug reports whose identifiers, ordering, and
 #### Scenario: Every lifecycle state is seeded
 - **WHEN** the development seed completes
 - **THEN** at least one seeded bug report stands in each of `OPEN`, `IN_PROGRESS`, and `FIXED`, with resolutions recorded for the fixed ones
+
+### Requirement: Per-user permission overrides are durable and unique
+The system SHALL persist each viewer's per-user permission overrides — one grant or deny record per viewer and permission code, recording the effect, the administrator who set it, and the time — such that an override survives a restart, a second override for the same viewer and permission replaces the stored one rather than duplicating it, and removing a viewer removes their overrides with them.
+
+#### Scenario: An override survives restart
+- **WHEN** an administrator denies a viewer a permission and the service restarts successfully
+- **THEN** the deny still applies to that viewer afterward
+
+#### Scenario: One record per viewer and permission
+- **WHEN** an administrator sets a second override for a viewer and permission that already has one
+- **THEN** the stored record for that pair reflects the latest effect and no duplicate row exists
+
+#### Scenario: Deleting the viewer removes their overrides
+- **WHEN** a viewer who holds per-user overrides is removed
+- **THEN** their override records go with them and no orphaned grant or deny remains
+
+### Requirement: Custom roles are durable and distinguished from system roles
+The system SHALL persist custom roles beside the five system roles with a marker distinguishing them, SHALL keep system roles undeletable, and SHALL remove a deleted custom role's permission rows with it while leaving its former members' accounts and their other roles intact.
+
+#### Scenario: A custom role survives restart
+- **WHEN** an administrator creates a custom role, grants it permissions, and the service restarts successfully
+- **THEN** the role and its permission grants are still available afterward
+
+#### Scenario: Deleting a custom role cleans its matrix rows
+- **WHEN** an administrator deletes a custom role that no user holds as a sole role
+- **THEN** the role and its permission rows are removed and its former members keep their other roles and overrides
+
+### Requirement: Inbox items persist with their recipient, event, and read state
+The system SHALL store each inbox item with its recipient, the documented event kind it carries, the structured event data its summary is composed from, its related record reference, and its read timestamp — null until read — SHALL constrain the stored event kind to the documented set, SHALL enforce referential integrity between an item and its recipient's account, and SHALL index the items for the recipient's newest-first and unread-first listings.
+
+#### Scenario: An item reads back complete
+- **WHEN** an inbox item is stored for a recipient
+- **THEN** it reads back with its recipient, event kind, the event data its summary is composed from, related record reference, creation time, and a null read timestamp
+
+#### Scenario: An undocumented event kind is refused
+- **WHEN** an item is stored with an event kind outside the documented set
+- **THEN** the write is refused by the database constraint and no partial row remains
+
+#### Scenario: A removed account takes its items
+- **WHEN** a recipient's account is removed
+- **THEN** that recipient's inbox items are removed with it and no other recipient's items are affected
+
+#### Scenario: Listings are index-backed
+- **WHEN** a recipient lists their items newest first or filtered to unread
+- **THEN** the database serves the listing through indexes on the recipient's items rather than a full scan
+
+### Requirement: Inbox seeding is deterministic
+Development seeding SHALL create a fixed, deterministic set of inbox items for the documented demo accounts — covering both read and unread states and at least one item whose related record is a documented workflow record — SHALL be idempotent across repeated runs, and SHALL leave production seeds untouched.
+
+#### Scenario: Repeated seeding keeps one set
+- **WHEN** the development seed runs twice
+- **THEN** the demo accounts carry the same inbox items after the second run as after the first
+
+### Requirement: Tasks persist a board position
+The `tasks` table SHALL carry a board position used for ordering within a lane (lane = ticket state). The position SHALL be a fractional (real-valued) ordering key; new tickets SHALL be appended at the end of their initial lane; every lifecycle transition that moves a ticket to a different state SHALL append it at the end of the target lane; and the migration SHALL backfill positions for existing rows per lane, ordered by creation time. Positions SHALL survive a service restart unchanged.
+
+#### Scenario: Migration backfills existing tickets
+- **WHEN** the board-position migration runs against a populated database
+- **THEN** every existing ticket receives a position ordered by creation time within its state lane, and no existing data is altered
+
+#### Scenario: Position survives restart
+- **WHEN** a ticket is repositioned on the board and the service restarts
+- **THEN** the ticket's persisted position is the one stored before the restart
+
+#### Scenario: Transition appends to the target lane
+- **WHEN** a ticket is approved from `PEN` to `APP`
+- **THEN** it carries a board position greater than every pre-existing `APP` position
+
+### Requirement: Every user row carries a department
+The user table SHALL require a department on every row through a `NOT NULL` foreign key to the departments table, and that foreign key SHALL NOT null the column when a referenced department is deleted — deleting a department that still holds member accounts SHALL fail as a constraint violation instead, so no account can lose its department silently.
+
+#### Scenario: A stored row without a department is rejected
+- **WHEN** a write attempts to store a user row with no department
+- **THEN** the database rejects the write and no partial user row is committed
+
+#### Scenario: Deleting a department with members is refused
+- **WHEN** a delete targets a department that still has member accounts
+- **THEN** the delete fails with a foreign-key violation and the department and its members remain
+
+### Requirement: The migration backfills departmentless accounts
+The migration that introduces the `NOT NULL` constraint SHALL assign every existing departmentless account to a documented default department — the earliest-created department, or a placeholder department created for the purpose when the database holds none — before adding the constraint, SHALL be a no-op when no account lacks a department, and SHALL list the affected accounts so an operator can review the backfill.
+
+#### Scenario: Accounts are backfilled before the constraint lands
+- **WHEN** the migration runs against a database holding accounts with no department
+- **THEN** each such account is assigned to the default department and the `NOT NULL` constraint is then added successfully
+
+#### Scenario: A conforming database is unchanged
+- **WHEN** the migration runs against a database where every account already carries a department
+- **THEN** no account is rewritten and the migration applies idempotently

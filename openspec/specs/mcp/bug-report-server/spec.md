@@ -7,7 +7,7 @@ A standalone MCP service that lets AI agents work the bug-report module over the
 ## Requirements
 
 ### Requirement: The service exposes the report workflow as tools
-The MCP server SHALL expose tools to list open reports, read one report's detail, fetch an evidence image, claim a report, and record a resolution with its fixed title, fixed content, and after-fix image, over a local stdio transport, to any MCP-capable client.
+The MCP server SHALL expose tools to list open reports, read one report's detail, fetch an evidence image, claim a report, and record a resolution with its fixed title, fixed content, and after-fix image, over a local stdio transport, to any MCP-capable client. Claim and resolve tools SHALL require an explicit confirmation input that names the action and the target report; an unconfirmed request SHALL not mutate any report.
 
 #### Scenario: An agent lists open reports
 - **WHEN** an agent with review permissions calls the list tool
@@ -24,6 +24,18 @@ The MCP server SHALL expose tools to list open reports, read one report's detail
 #### Scenario: An agent records a resolution
 - **WHEN** an agent calls the resolve tool with the fixed title, the fixed content, and an after-fix image
 - **THEN** the report moves to `FIXED` with the resolution recorded, and the tool reports the resolved report
+
+#### Scenario: An agent claims with confirmation
+- **WHEN** an agent with review permissions calls the claim tool with the confirmation input naming the target report
+- **THEN** the report moves to `IN_PROGRESS` with that principal recorded as its claimant
+
+#### Scenario: An agent resolves with confirmation
+- **WHEN** an agent with review permissions calls the resolve tool with the fixed title, fixed content, after-fix image, and confirmation input
+- **THEN** the report moves to `FIXED` with the resolution recorded
+
+#### Scenario: Unconfirmed mutation is refused
+- **WHEN** a claim or resolve call omits or leaves its confirmation input unset
+- **THEN** the call is refused with a stable validation error and no report state changes
 
 ### Requirement: Every tool call is authorized against the permission matrix
 The server SHALL authorize each call against the connecting principal's roles and permissions — every review tool requiring its review permission — SHALL refuse an unauthorized call with a stable authorization error without performing it, and SHALL NOT offer anonymous access.
