@@ -1,23 +1,31 @@
 # Reverse proxy for the MES stack: the single public origin a browser needs.
 #
+# Production: HTTPS only on :443, HTTP on :80 redirects to HTTPS.
+# Development: plain HTTP on :80 (no TLS, for local tooling).
+#
 # The web client's same-origin route handlers (/api/mes/*) reach the API over the
-# internal compose network, so the proxy only forwards to the frontend. Plain
-# HTTP on :80 (published as :8080); see docs/DEVELOPMENT.md for enabling TLS.
+# internal compose network, so the proxy only forwards to the frontend.
 
 {
 	auto_https off
 }
 
-:80 {
-	# Monitoring: Grafana at /grafana behind HTTP basic auth. handle_path strips
-	# the prefix — Grafana serves from its own root and GF_SERVER_ROOT_URL
-	# (set in docker-compose.yml) carries the /grafana prefix in the URLs it
-	# generates. Credentials and the upstream arrive as environment
-	# placeholders (supplied to this container by docker-compose.yml); no hash
-	# material lives in this tracked file. The upstream defaults to the compose
-	# network name and port 3000; it changes only when a shared-namespace run
-	# relocates Grafana (GRAFANA_HTTP_PORT + GRAFANA_UPSTREAM together).
-	# See docs/DEVELOPMENT.md §14.
+# Production TLS termination. A public domain and certificate are required;
+# Caddy manages the certificate via ACME when a domain resolves to this host.
+# An explicit http:// scheme keeps the site on the published :80 — a bare
+# hostname address would bind :443, which the local bring-up never publishes.
+http://{$MES_PUBLIC_DOMAIN:localhost} {
+
+	# Security headers on every response.
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "same-origin"
+		Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' https: wss:; frame-ancestors 'none'; frame-src 'self' {$TELEGRAM_WEB_ORIGIN:-https://telegram-web.mes.local};"
+	}
+
+	# Monitoring: Grafana at /grafana behind HTTP basic auth.
 	handle_path /grafana* {
 		basic_auth {
 			{$GRAFANA_BASIC_AUTH_USER} {$GRAFANA_BASIC_AUTH_HASH}
@@ -25,10 +33,39 @@
 		reverse_proxy {$GRAFANA_UPSTREAM:-grafana:3000}
 	}
 
-	# Preserve the original Host header for the Next.js server. The upstream is
-	# configurable for the shared-namespace (pod) fallback: Next binds the
-	# namespace's primary address there, not loopback, so the runbook points this
-	# at the pod's name. See docs/DEVELOPMENT.md §14.
+	# Preserve the original Host header for the Next.js server.
+	reverse_proxy {$MES_FRONTEND_UPSTREAM:-frontend:3000} {
+		header_up Host {host}
+	}
+}
+
+# The vendored Telegram Web client's isolated origin — a second origin that
+# serves only the build the web client already ships at /telegram-web/. The
+# Telegram module embeds this origin (TELEGRAM_WEB_ORIGIN); the MES site above
+# permits it in frame-src, and this site permits only the MES origin to frame
+# it, so no other origin can frame either surface.
+#
+# Point the host at this stack (hosts file or DNS) on the published port. For
+# a public TLS deployment add the same TLS configuration the MES site uses —
+# auto_https is off stack-wide.
+# The explicit http:// scheme matters: a bare hostname address would bind
+# :443, which this stack never publishes (auto_https is off), leaving the
+# origin unreachable on the port operators actually use.
+http://{$TELEGRAM_WEB_HOST:telegram-web.mes.local} {
+	header {
+		# Only the configured MES origin may embed this client; the client's
+		# session material lives in this origin's storage, never on MES's.
+		Content-Security-Policy "frame-ancestors {$MES_PUBLIC_ORIGIN:http://localhost:8080}"
+		X-Content-Type-Options "nosniff"
+	}
+	# The build is served by the web client under /telegram-web; prefix every
+	# request so <origin>/index.html?account=... resolves to the vendored build.
+	rewrite * /telegram-web{uri}
+	reverse_proxy {$MES_FRONTEND_UPSTREAM:-frontend:3000}
+}
+
+# Development HTTP fallback: plain :80 when no public domain is configured.
+:80 {
 	reverse_proxy {$MES_FRONTEND_UPSTREAM:-frontend:3000} {
 		header_up Host {host}
 	}

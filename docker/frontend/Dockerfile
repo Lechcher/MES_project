@@ -14,11 +14,17 @@ WORKDIR /app
 ENV NEXT_TELEMETRY_DISABLED=1
 
 # NEXT_PUBLIC_* values are inlined by Next at build time, so they must arrive as
-# build arguments. An empty value builds a Sentry-disabled client.
+# build arguments. An empty value builds a Sentry-disabled client, and a
+# Telegram Web client that fails closed (the module reports the missing
+# isolated origin rather than embedding from the MES origin).
 ARG NEXT_PUBLIC_SENTRY_DSN=""
 ARG NEXT_PUBLIC_SENTRY_ENVIRONMENT="production"
+# Isolated origin serving the vendored Telegram Web client iframe; see the
+# TELEGRAM_WEB_ORIGIN row in docker/.env.example and docs/DEPLOYMENT.md.
+ARG NEXT_PUBLIC_TELEGRAM_WEB_ORIGIN=""
 ENV NEXT_PUBLIC_SENTRY_DSN=$NEXT_PUBLIC_SENTRY_DSN \
-    NEXT_PUBLIC_SENTRY_ENVIRONMENT=$NEXT_PUBLIC_SENTRY_ENVIRONMENT
+    NEXT_PUBLIC_SENTRY_ENVIRONMENT=$NEXT_PUBLIC_SENTRY_ENVIRONMENT \
+    NEXT_PUBLIC_TELEGRAM_WEB_ORIGIN=$NEXT_PUBLIC_TELEGRAM_WEB_ORIGIN
 
 COPY package.json bun.lock ./
 RUN bun install --frozen-lockfile

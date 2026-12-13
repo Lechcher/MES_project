@@ -15,17 +15,22 @@ name: mes-prod
 
 services:
   postgres:
+    # Production: PostgreSQL is not published on all host interfaces — only
+    # reachable from the internal compose network and (optionally) loopback via
+    # the backend's healthcheck. Local tooling uses docker exec instead.
     ports:
-      - "5432:5432" # for local tooling (psql, pgcli, etc.)
+      - "127.0.0.1:5432:5432" # loopback only for local tooling
     volumes:
       # PostgreSQL 18+ images keep versioned data directories, so the mount is
       # the parent /var/lib/postgresql (see docker-library/postgres#1259).
       - pgdata:/var/lib/postgresql
 
   garage:
+    # Production: not published on all host interfaces — only reachable from the
+    # internal compose network. Host tooling uses docker exec.
     ports:
-      - "3900:3900" # S3 API (host tooling: rclone, curl)
-      - "3903:3903" # admin API
+      - "127.0.0.1:3900:3900" # loopback only for local tooling
+      - "127.0.0.1:3903:3903" # loopback only for local tooling
     volumes:
       - ./volumes/garage/meta:/var/lib/garage/meta
       - ./volumes/garage/data:/var/lib/garage/data
@@ -33,9 +38,11 @@ services:
   mailpit:
     volumes:
       - mailpit-data:/data
+    # Production: not published on all host interfaces — only reachable from the
+    # internal compose network. Host tooling uses docker exec.
     ports:
-      - "1025:1025" # SMTP
-      - "8025:8025" # web UI
+      - "127.0.0.1:1025:1025" # loopback only for local tooling
+      - "127.0.0.1:8025:8025" # loopback only for local tooling
 
   backend:
     build:
@@ -92,6 +99,10 @@ services:
       args:
         NEXT_PUBLIC_SENTRY_DSN: ${NEXT_PUBLIC_SENTRY_DSN:-}
         NEXT_PUBLIC_SENTRY_ENVIRONMENT: ${NEXT_PUBLIC_SENTRY_ENVIRONMENT:-production}
+        # Inlined at build time: the isolated origin serving the vendored
+        # Telegram Web client iframe. Left empty, the module fails closed
+        # rather than embedding from the MES origin (docker/.env.example).
+        NEXT_PUBLIC_TELEGRAM_WEB_ORIGIN: ${TELEGRAM_WEB_ORIGIN:-}
     restart: unless-stopped
     environment:
       # Server-only: the same-origin route handlers call the API over the network.
@@ -149,6 +160,19 @@ services:
       # binds the namespace's primary address, so the runbook points this at
       # the pod's name.
       MES_FRONTEND_UPSTREAM: ${MES_FRONTEND_UPSTREAM:-frontend:3000}
+      # The isolated Telegram Web origin. Read by the Caddyfile's frame-src
+      # policy and by the Telegram Web site's frame-ancestors policy
+      # (TELEGRAM_WEB_HOST must name the same host — docker/.env.example).
+      TELEGRAM_WEB_ORIGIN: ${TELEGRAM_WEB_ORIGIN:-}
+      TELEGRAM_WEB_HOST: ${TELEGRAM_WEB_HOST:-telegram-web.mes.local}
+      # The single origin a browser uses; the Telegram Web site permits only
+      # this origin to frame it.
+      MES_PUBLIC_ORIGIN: ${MES_PUBLIC_ORIGIN:-http://localhost:8080}
+      # The public domain Caddy terminates TLS on (the MES site's address).
+      # Always non-empty: an empty value would blank the site's address, and
+      # the local bring-up serves through the `localhost` site and :80
+      # fallback alike.
+      MES_PUBLIC_DOMAIN: ${MES_PUBLIC_DOMAIN:-localhost}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data

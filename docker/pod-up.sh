@@ -204,11 +204,23 @@ if [ "$ENV_NAME" = prod ]; then
 		find "$@" -type f -printf '%T@\n' 2>/dev/null | sort -rn | sed -n '1p' | cut -d. -f1
 	}
 
-	build_image() { # tag dockerfile context find-args...
+	build_image() { # tag dockerfile context [find-args...] [-- build-args...]
 		local tag=$1 dockerfile=$2 context=$3
 		shift 3
-		local ctx_mtime labels
-		ctx_mtime=$(newest_mtime "$@")
+		local ctx_mtime labels arg seen_sep=0
+		local -a find_args=() build_args=()
+		# Everything after a literal `--` is a podman build argument — for
+		# images that take build-time configuration, like the web client's
+		# inlined NEXT_PUBLIC_* values; everything before it is a freshness
+		# input for newest_mtime.
+		for arg in "$@"; do
+			if [ "$arg" = "--" ]; then
+				seen_sep=1
+				continue
+			fi
+			if [ "$seen_sep" = 0 ]; then find_args+=("$arg"); else build_args+=("$arg"); fi
+		done
+		ctx_mtime=$(newest_mtime ${find_args[@]+"${find_args[@]}"})
 		# Freshness is stamped into the image itself as a label rather than read off
 		# the image's Created time: a fully cached build re-commits the same image
 		# id with its original timestamp, so Created never advances after a
@@ -229,7 +241,7 @@ if [ "$ENV_NAME" = prod ]; then
 		else
 			log "building $tag (not present)"
 		fi
-		podman build --label "mes.pod.inputs-mtime=${ctx_mtime}" \
+		podman build ${build_args[@]+"${build_args[@]}"} --label "mes.pod.inputs-mtime=${ctx_mtime}" \
 			-f "$dockerfile" -t "$tag" "$context" >/dev/null
 	}
 
@@ -238,7 +250,8 @@ if [ "$ENV_NAME" = prod ]; then
 		../backend/package.json ../backend/bun.lock ../backend/src ../backend/drizzle \
 		backend/Dockerfile -not -path '*/node_modules/*'
 	build_image "$FRONTEND_IMAGE" frontend/Dockerfile ../frontend \
-		../frontend frontend/Dockerfile "${NO_GENERATED[@]}"
+		../frontend frontend/Dockerfile "${NO_GENERATED[@]}" -- \
+		--build-arg "NEXT_PUBLIC_TELEGRAM_WEB_ORIGIN=${TELEGRAM_WEB_ORIGIN:-}"
 	build_image "$MCP_IMAGE" mcp/Dockerfile ../mcp \
 		../mcp/package.json ../mcp/bun.lock ../mcp/src ../mcp/README.md \
 		mcp/Dockerfile -not -path '*/node_modules/*'
@@ -413,6 +426,10 @@ if [ "$ENV_NAME" = prod ]; then
 		-e GRAFANA_BASIC_AUTH_HASH="$GRAFANA_BASIC_AUTH_HASH" \
 		-e GRAFANA_UPSTREAM="$GRAFANA_UPSTREAM" \
 		-e MES_FRONTEND_UPSTREAM="$MES_FRONTEND_UPSTREAM" \
+		-e TELEGRAM_WEB_ORIGIN="${TELEGRAM_WEB_ORIGIN:-}" \
+		-e TELEGRAM_WEB_HOST="${TELEGRAM_WEB_HOST:-telegram-web.mes.local}" \
+		-e MES_PUBLIC_ORIGIN="${MES_PUBLIC_ORIGIN:-http://localhost:8080}" \
+		-e MES_PUBLIC_DOMAIN="${MES_PUBLIC_DOMAIN:-localhost}" \
 		-v "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro" \
 		-v mes_caddy-data:/data -v mes_caddy-config:/config \
 		"$CADDY_IMAGE" >/dev/null

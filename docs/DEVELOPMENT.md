@@ -164,6 +164,101 @@ curl -s http://localhost:3001/health
 
 GraphQL endpoint: `POST http://localhost:3001/api/v1/graphql`.
 
+### Connect a Shopify development store
+
+Shopify Stores supports two development connection methods. Both verify the
+shop domain and access token with Shopify and encrypt the token at rest. Keep
+real credentials only in `backend/.env`; never commit them. The example values
+live in `backend/.env.example`.
+
+Generate the AES-256 key required by either method:
+
+```bash
+openssl rand -hex 32
+```
+
+Set `SHOPIFY_TOKEN_ENCRYPTION_KEY` to that 64-character hex value, then restart
+the backend after changing any Shopify variable.
+
+#### Localhost manual token (no tunnel)
+
+Create a Custom App for the development store, grant the Admin API scopes the
+module uses, install it, and copy its Admin API offline access token. The full
+full set is `read_orders`, `read_all_orders`, `write_draft_orders`,
+`read_products`, `write_products`, `read_inventory`, `write_inventory`,
+`read_locations`, `write_merchant_managed_fulfillment_orders`,
+`read_inventory_purchase_orders`, `write_inventory_purchase_orders`,
+`read_inventory_transfers`, `write_inventory_transfers`, `read_gift_cards`,
+`write_gift_cards`, `read_gift_card_transactions`,
+`write_gift_card_transactions`, `read_customers`, `write_customers`,
+`read_discounts`, `write_discounts`, `read_shopify_payments_payouts`, and
+`read_shopify_payments_accounts`. Only grant the scopes the store actually
+needs; `read_all_orders` only extends order history past 60 days, B2B
+companies need a B2B-enabled store, and gift cards need plan support.
+
+Set only the encryption key in `backend/.env`, open **Shopify Stores**, choose
+**Add store**, enter `<store>.myshopify.com` and the token, then choose
+**Connect with token**. `SHOPIFY_API_KEY`, `SHOPIFY_API_SECRET`, and a public
+callback are not required for this development flow.
+
+A localhost-only connection is active but has **no webhook-driven
+synchronization**: MES deliberately does not attempt to register a localhost
+webhook and stores no webhook secret. To enable webhooks later, reconnect the
+same store with `SHOPIFY_API_SECRET` and a public HTTPS callback configured.
+
+#### OAuth through an HTTPS tunnel
+
+Start an operator-provided HTTPS tunnel to backend port 3001, for example with
+`cloudflared tunnel --url http://localhost:3001` or an equivalent tool. Add the
+following values to `backend/.env`:
+
+```dotenv
+SHOPIFY_API_KEY=<shopify-client-id>
+SHOPIFY_API_SECRET=<shopify-client-secret>
+SHOPIFY_TOKEN_ENCRYPTION_KEY=<64-hex-character-key>
+SHOPIFY_SCOPES=read_orders,read_all_orders,write_draft_orders,read_products,write_products,read_inventory,write_inventory,read_locations,write_merchant_managed_fulfillment_orders,read_inventory_purchase_orders,write_inventory_purchase_orders,read_inventory_transfers,write_inventory_transfers,read_gift_cards,write_gift_cards,read_gift_card_transactions,write_gift_card_transactions,read_customers,write_customers,read_discounts,write_discounts,read_shopify_payments_payouts,read_shopify_payments_accounts
+SHOPIFY_OAUTH_CALLBACK_URL=https://<your-tunnel-host>/api/v1/shoptify/oauth/callback
+```
+
+Register the **exact same callback URL** in the Shopify app's allowed
+redirection URLs, restart the backend, and choose **Connect with OAuth**. MES
+uses that callback unchanged for the authorization redirect and derives
+`https://<your-tunnel-host>/api/v1/shoptify/webhooks` for webhook registration.
+The callback must be public HTTPS with no embedded credentials, query, or
+fragment. Development never silently derives an OAuth callback from the
+localhost `BETTER_AUTH_URL`.
+
+Expected setup, validation, and Shopify rejection failures are shown in the
+connection form instead of `Internal server error`. OAuth outcomes return to
+the Stores screen as safe codes and are announced there; access tokens and
+application secrets never appear in those URLs or messages. Production keeps
+the complete credential and public-callback requirements.
+
+#### Management groups and store lifecycle
+
+Every connected store declares a non-empty set of management groups:
+`ORDERS`, `CATALOG`, `CUSTOMERS`, `FINANCE`, `AUTOMATION`, `DISCOUNTS`, and
+`ANALYTICS`. Listings only
+return data from active stores managing the matching group, while webhook
+ingestion keeps storing every active store's events — removing a group hides
+its data without deleting it, and adding it back restores the history. New
+stores start with all seven groups and are narrowed from **Edit groups**.
+
+**Archive** (`shoptifyDeactivateStore`, labelled Archive in the UI) stops
+webhook processing and hides the store but keeps its rows and credentials.
+**Restore** re-proves the stored token with Shopify before reactivating, so a
+revoked token leaves the store archived with an actionable message.
+**Delete permanently** requires typing the store's exact shop domain, removes
+the store with everything that cascades from it, clears its session rows,
+prunes customer profiles left without orders, best-effort unregisters its
+webhook subscriptions, and records an audit event with the removed row counts.
+It cannot be undone.
+
+The `SHOPIFY_SCOPES` list must stay a subset of the scopes declared in the app
+version; a scope missing from the app version fails the OAuth install with an
+invalid-scope error, and a scope the store did not grant fails the Admin API
+call that needs it.
+
 ### The frontend declares its own project root
 
 `frontend/next.config.ts` names the `frontend/` application directory as the
@@ -969,15 +1064,18 @@ storage of its own; it maps each linked account to a stable slot that the
 backend assigns and records, so two viewers sharing one browser never claim
 the same slot on the shared origin.
 
-**Environment.** One value, in `.env.example` — copy it to `.env` (never
-commit `.env`):
+**Environment.** Two values, one per application — copy each to its `.env`
+(never commit `.env`):
 
 | File | Variable | Purpose |
 | --- | --- | --- |
 | `backend/.env` | `TELEGRAM_ENCRYPTION_KEY` | 32-byte AES-256 key, generated with `openssl rand -hex 32`. Encrypts the stored session material |
+| `frontend/.env` | `NEXT_PUBLIC_TELEGRAM_WEB_ORIGIN` | Isolated origin that serves the vendored client — `http://telegram-web.localhost:3000/telegram-web` on the host (a distinct origin from `localhost:3000`, which resolves to loopback without a hosts entry), or the stack's origin from `docker/.env.prod` in containers. Inlined at build time |
 
 With no encryption key the module refuses to link an account (an actionable
-configuration error) rather than storing a session unencrypted.
+configuration error) rather than storing a session unencrypted; with no
+Telegram Web origin the module reports the missing origin and embeds nothing —
+it never falls back to embedding from the MES origin.
 
 **The vendored client build.** `frontend/public/telegram-web/` is a production
 build of telegram-tt, committed as a build artifact (GPL-3.0-or-later — see
@@ -1017,6 +1115,8 @@ this app", the account still holds an older session from this same api_id
 session there, or log the account in by phone + OTP instead, then scan a
 fresh QR. A failed run
 usually means a missing
-`TELEGRAM_ENCRYPTION_KEY` on the backend or a stale
+`TELEGRAM_ENCRYPTION_KEY` on the backend, an unset
+`NEXT_PUBLIC_TELEGRAM_WEB_ORIGIN` on the frontend (the module then reports the
+missing origin instead of embedding the client), or a stale
 `frontend/public/telegram-web/` (refresh it with
 `bun run vendor:telegram-web`).

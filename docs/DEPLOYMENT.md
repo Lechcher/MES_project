@@ -49,7 +49,7 @@ legacy `mes` pod exists, with the exact migration command.
 
 | Service | Image | Published (host) | Purpose |
 | --- | --- | --- | --- |
-| `caddy` | `docker.io/library/caddy:2` | 8080 → 80 | The single public origin; also fronts `/grafana` behind basic auth |
+| `caddy` | `docker.io/library/caddy:2` | 8080 → 80 | The single public origin; also fronts `/grafana` behind basic auth and serves the isolated Telegram Web origin |
 | `postgres` | `docker.io/library/postgres:18-alpine` | 5432 | Application database (also for local tooling) |
 | `garage` | `docker.io/dxflrs/garage:v2.4.1` | 3900 (S3), 3903 (admin) | Bundled single-node attachment store |
 | `mailpit` | `docker.io/axllent/mailpit:latest` | 1025 (SMTP), 8025 (UI) | Local mail sink for password-reset flows |
@@ -96,6 +96,15 @@ The pod publishes: `8080` (origin), `5432`, `3900`/`3903`, `1025`/`8025`, and
 so Grafana binds 3002 and Caddy proxies to it; the browser still reaches
 Grafana at `/grafana` behind basic auth.
 
+The Telegram module needs a second origin on that same published port: point
+`telegram-web.mes.local` (or your `TELEGRAM_WEB_HOST` value) at the host with
+an `/etc/hosts` entry (`127.0.0.1 telegram-web.mes.local`) or a DNS record, and
+set the paired `TELEGRAM_WEB_ORIGIN` / `TELEGRAM_WEB_HOST` values in the
+environment file — the origin is baked into the frontend image at build, so a
+changed value needs a rebuild (the script rebuilds when its inputs changed).
+With the pair unset the module reports its configuration error and embeds
+nothing; the rest of the stack is unaffected.
+
 ### The Compose path (a standard host)
 
 ```bash
@@ -108,7 +117,9 @@ docker compose --env-file .env.prod -f docker-compose.yml -f docker-compose.prod
 The base file `docker-compose.yml` carries only the services every environment
 shares; `docker-compose.prod.yml` adds the application services, the published
 ports, and the `mes_*` volume names (identical to the pre-split stack). The
-production project is `mes-prod`.
+production project is `mes-prod`. The Telegram module's second origin resolves
+to this stack the same way as in the pod path — see the Telegram Web origin
+note above.
 
 ### Configuration
 
@@ -129,8 +140,21 @@ The real environment still wins, as it does under Compose.
 | `GRAFANA_BASIC_AUTH_USER` / `GRAFANA_BASIC_AUTH_HASH` | Basic auth in front of `/grafana` (hash, never plaintext) |
 | `MES_AGENT_TOKEN` | Bearer token of the agent account for the MCP service |
 | `S3_BUCKET` / `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` | Attachment store, printed by `init-garage.sh` |
-| `MES_PUBLIC_ORIGIN` | The single origin a browser uses (`http://localhost:8080`) |
+| `MES_PUBLIC_ORIGIN` | The single origin a browser uses (`http://localhost:8080`). The Telegram Web origin permits only this origin to frame it |
 | `MES_SMTP_URL` / `MES_RESET_EMAIL_FROM` | Mail transport (Mailpit by default) |
+| `TELEGRAM_WEB_ORIGIN` | Isolated origin for the vendored Telegram Web client iframe (e.g. `http://telegram-web.mes.local:8080`). Inlined into the frontend image at build — changing it needs a rebuild. Unset, the module fails closed with a configuration error. Must name the same host as `TELEGRAM_WEB_HOST` |
+| `TELEGRAM_WEB_HOST` | The host the proxy serves the Telegram Web origin on (default `telegram-web.mes.local`). It resolves to the stack on the same published port as `MES_PUBLIC_ORIGIN` — add it to the host's hosts file or DNS. With no Telegram configured, leave the default; nothing links accounts |
+| `MES_PUBLIC_DOMAIN` | The public domain Caddy terminates TLS on (the MES site's address). Unset, the stack serves through its plain-HTTP `:80` fallback |
+| `TELEGRAM_ENCRYPTION_KEY` | AES-256 key for encrypted Telegram bot settings (64 hex characters, `openssl rand -hex 32`). Required before any Telegram bot secret is stored. |
+| `SHOPIFY_TOKEN_ENCRYPTION_KEY` | AES-256 key for encrypted Shopify tokens (64 hex characters, `openssl rand -hex 32`). Required before any Shopify connection is stored. |
+| `BETTER_AUTH_SECRET` | Must be at least 32 characters and not a known placeholder in production. |
+
+### Production network posture
+
+- **HTTPS only:** Caddy terminates TLS on `:443` and redirects `:80` to HTTPS. A public domain (`MES_PUBLIC_DOMAIN`) resolving to this host is required; Caddy obtains and manages its certificate via ACME.
+- **Backing services not public:** PostgreSQL, Garage, and Mailpit bind to `127.0.0.1` only. They are reachable from the internal compose network; host tooling uses `docker exec` or loopback.
+- **Security headers:** Caddy emits `Strict-Transport-Security`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: same-origin`, and a `Content-Security-Policy` that permits only the configured Telegram Web origin as an additional frame source.
+- **The isolated Telegram Web origin:** the vendored Telegram Web client is served on a second origin (`TELEGRAM_WEB_ORIGIN` / `TELEGRAM_WEB_HOST`) so its session material never lands on the MES origin. The proxy's Telegram Web site serves only that build, and its `frame-ancestors` policy permits only the configured `MES_PUBLIC_ORIGIN` to embed it — no other origin can frame either surface. Resolve `TELEGRAM_WEB_HOST` to the stack (hosts file or DNS); with no Telegram configured the module stays fail-closed and nothing else changes.
 
 ## The development environment
 
