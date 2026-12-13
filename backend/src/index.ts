@@ -32,7 +32,7 @@ import {
 	type MailEndpoint,
 } from "./config";
 import { closeDatabase, createDatabase, type DatabaseHandle } from "./db";
-import { pruneExpiredSessions } from "./db/maintenance";
+import { pruneExpiredExports, pruneExpiredSessions } from "./db/maintenance";
 import { runMigrations } from "./db/migrate";
 import { exportArtifacts } from "./db/schema";
 import { createShoptifyRoutes } from "./domain/shoptify/oauth.routes";
@@ -52,6 +52,7 @@ import {
 	uploadAttachments,
 } from "./files/attachments";
 import { executeGraphQL } from "./graphql";
+import { hasRole } from "./graphql/access";
 import {
 	initSentry,
 	sentryCaptureStoreFailure,
@@ -175,9 +176,12 @@ export function createService(deps: ServiceDependencies) {
 			// analysis reads a whole-context pass as a body reference and would
 			// then parse the request body ahead of the route that reads it itself.
 			.onError(({ error, request }) => {
+				// Query strings can carry OAuth codes, HMACs, Shopify ID tokens, or
+				// session credentials. The pathname is enough to locate the route.
+				const { pathname } = new URL(request.url);
 				logger.error(
 					`unhandled failure: ${describeFailure(error)} ` +
-						`(${request.method} ${request.url})`,
+						`(${request.method} ${pathname})`,
 				);
 			})
 			// The versioned endpoint reports failures in the body with a 200
@@ -224,7 +228,17 @@ export function createService(deps: ServiceDependencies) {
 						variables: payload.variables,
 						operationName: payload.operationName,
 					},
-					{ db, config, request, auth, events },
+					{
+						db,
+						config,
+						request,
+						auth,
+						events,
+						logger,
+						clientIp:
+							(request as { clientAddress?: string | null }).clientAddress ??
+							null,
+					},
 				);
 
 				set.status = 200;
@@ -248,10 +262,14 @@ export function createService(deps: ServiceDependencies) {
 					?.replace(/^Bearer\s+/i, "")
 					.trim();
 				const { resolveSession } = await import("./auth");
-				if (!token || !(await resolveSession(db, token))) {
+				const resolved = token
+					? await resolveSession(db, token)
+					: null;
+				if (!resolved) {
 					set.status = 401;
 					return { error: "Authentication is required." };
 				}
+				const { viewer } = resolved;
 
 				const [artifact] = await db
 					.select()
@@ -260,6 +278,19 @@ export function createService(deps: ServiceDependencies) {
 					.limit(1);
 
 				if (!artifact) {
+					set.status = 404;
+					return { error: "Export artifact not found." };
+				}
+
+				// Only the artifact's owner may download it; a SUPER_ADMIN may
+				// operate on any artifact. Return 404 either way so the route
+				// never confirms an artifact's existence to another viewer.
+				const isOwner = artifact.userId === viewer.id;
+				const isAdmin = hasRole(
+					{ roleCodes: viewer.roleCodes } as { roleCodes: readonly string[] },
+					"SUPER_ADMIN",
+				);
+				if (!isOwner && !isAdmin) {
 					set.status = 404;
 					return { error: "Export artifact not found." };
 				}
@@ -561,6 +592,7 @@ if (import.meta.main) {
 	const { app, deps } = await bootstrap();
 	// Keep the high-churn session table bounded; runs on startup, not per request.
 	await pruneExpiredSessions(deps.db);
+	await pruneExpiredExports(deps.db);
 	// The idle timeout must comfortably exceed the SSE heartbeat interval, or
 	// Bun closes change-free streams mid-life (see events/stream.ts).
 	// The startup line is recorded by the service's own start hook.

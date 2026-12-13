@@ -38,6 +38,15 @@ const DOCUMENTED_TEMPLATES = [
   "VIOLATION_TICKET_SUBMITTED",
   "VIOLATION_TICKET_CONFIRMED",
   "VIOLATION_TICKET_REJECTED",
+  "SHOPTIFY_ORDER_CREATED",
+  "SHOPTIFY_ORDER_PAID",
+  "SHOPTIFY_ORDER_FULFILLED",
+  "SHOPTIFY_ORDER_CANCELLED",
+  "SHOPTIFY_REFUND_CREATED",
+  "SHOPTIFY_ABANDONED_CHECKOUT",
+  "SHOPTIFY_CUSTOMER_CREATED",
+  "SHOPTIFY_DISCOUNT_CHANGED",
+  "SHOPTIFY_GIFT_CARD_ISSUED",
 ] as const;
 
 function item(overrides: Partial<InboxItem> = {}): InboxItem {
@@ -89,6 +98,19 @@ describe("event message catalogue", () => {
           "leaveCode",
           "workDate",
           "violationTicketCode",
+          "shopDomain",
+          "orderNumber",
+          "orderId",
+          "total",
+          "currency",
+          "amount",
+          "checkoutName",
+          "customerName",
+          "customerEmail",
+          "discountTitle",
+          "discountAction",
+          "action",
+          "lastCharacters",
         ]).toContain(placeholder.slice(1, -1));
       }
     }

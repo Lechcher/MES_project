@@ -27,12 +27,28 @@ export const ROLES_QUERY = /* GraphQL */ `
       code
       name
       description
+      isSystem
+      dataScope
+      memberCount
       permissions {
         id
         code
         moduleCode
         description
       }
+    }
+  }
+`;
+
+export const USER_PERMISSIONS_QUERY = /* GraphQL */ `
+  query UserPermissions($userId: ID!) {
+    userPermissions(userId: $userId) {
+      userId
+      roleCodes
+      roleGrants
+      grants
+      denies
+      effective
     }
   }
 `;
@@ -205,6 +221,65 @@ export const UPDATE_ROLE_PERMISSIONS_MUTATION = /* GraphQL */ `
         moduleCode
         description
       }
+    }
+  }
+`;
+
+export const CREATE_ROLE_MUTATION = /* GraphQL */ `
+  mutation CreateRole($input: CreateRoleInput!) {
+    createRole(input: $input) {
+      id
+      code
+      name
+      description
+      isSystem
+      dataScope
+      memberCount
+      permissions {
+        id
+        code
+        moduleCode
+        description
+      }
+    }
+  }
+`;
+
+export const UPDATE_ROLE_MUTATION = /* GraphQL */ `
+  mutation UpdateRole($input: UpdateRoleInput!) {
+    updateRole(input: $input) {
+      id
+      code
+      name
+      description
+      isSystem
+      dataScope
+      memberCount
+      permissions {
+        id
+        code
+        moduleCode
+        description
+      }
+    }
+  }
+`;
+
+export const DELETE_ROLE_MUTATION = /* GraphQL */ `
+  mutation DeleteRole($id: ID!) {
+    deleteRole(id: $id)
+  }
+`;
+
+export const UPDATE_USER_PERMISSIONS_MUTATION = /* GraphQL */ `
+  mutation UpdateUserPermissions($input: UpdateUserPermissionsInput!) {
+    updateUserPermissions(input: $input) {
+      userId
+      roleCodes
+      roleGrants
+      grants
+      denies
+      effective
     }
   }
 `;

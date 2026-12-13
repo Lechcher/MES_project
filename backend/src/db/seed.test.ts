@@ -118,9 +118,9 @@ describe("seedDatabase", () => {
 		expect(second.counts.leaveCodes).toBe(11);
 		expect(second.counts.modules).toBe(7);
 		expect(second.counts.roles).toBe(5);
-		expect(second.counts.permissions).toBe(36);
+		expect(second.counts.permissions).toBe(46);
 		expect(second.counts.kpiPointRules).toBe(9);
-		expect(second.counts.rolePermissions).toBe(112);
+		expect(second.counts.rolePermissions).toBe(145);
 		expect(second.counts.tasks).toBeGreaterThanOrEqual(55);
 		expect(second.counts.userNotifications).toBe(7);
 		expect(second.counts.bugReports).toBe(3);
@@ -163,6 +163,24 @@ describe("seedDatabase", () => {
 			staffRoleCodes.push(roleCodeById.get(links[0]?.roleId ?? "") ?? "");
 		}
 		expect(staffRoleCodes.every((code) => code === "EMPLOYEE")).toBe(true);
+	});
+
+	test("every seeded account carries a department", async () => {
+		const users = await db.select().from(user);
+		expect(users.length).toBeGreaterThan(0);
+
+		for (const spec of DEMO_USERS) {
+			const row = users.find((item) => item.email === spec.email);
+			// `NOT NULL` plus the delete-restricted foreign key guarantee the
+			// invariant: no account may be stored without a department.
+			expect(row?.departmentId).toBeTruthy();
+			expect(row?.departmentId).toBe(spec.departmentId);
+		}
+
+		for (const spec of STAFF_USERS) {
+			const row = users.find((item) => item.email === spec.email);
+			expect(row?.departmentId).toBeTruthy();
+		}
 	});
 
 	test("every department root holds multiple staff and one account is inactive", async () => {
@@ -564,15 +582,15 @@ describe("seedDatabase", () => {
 		const roleRows = await db.select().from(roles);
 		const permissionRows = await db.select().from(permissions);
 		const grants = await db.select().from(rolePermissions);
-		const permissionIdByCode = new Map(
-			permissionRows.map((row) => [row.code, row.id]),
+		const codeByPermissionId = new Map(
+			permissionRows.map((row) => [row.id, row.code]),
 		);
 		const grantCodes = (roleCode: string): Set<string> => {
 			const role = roleRows.find((row) => row.code === roleCode);
 			return new Set(
 				grants
 					.filter((row) => row.roleId === role?.id)
-					.map((row) => permissionIdByCode.get(row.permissionId) ?? ""),
+					.map((row) => codeByPermissionId.get(row.permissionId) ?? ""),
 			);
 		};
 
@@ -602,6 +620,112 @@ describe("seedDatabase", () => {
 				false,
 			);
 		}
+	});
+
+	test("the reviewed default matrix matches the documented role table", async () => {
+		const roleRows = await db.select().from(roles);
+		const permissionRows = await db.select().from(permissions);
+		const grants = await db.select().from(rolePermissions);
+		const codeByPermissionId = new Map(
+			permissionRows.map((row) => [row.id, row.code]),
+		);
+		const roleIdByCode = new Map(roleRows.map((row) => [row.code, row.id]));
+		const grantCodes = (roleCode: string): Set<string> =>
+			new Set(
+				grants
+					.filter((row) => row.roleId === roleIdByCode.get(roleCode))
+					.map((row) => codeByPermissionId.get(row.permissionId) ?? ""),
+			);
+		const allCodes = permissionRows.map((row) => row.code);
+
+		// Super Admin holds the whole catalog.
+		expect([...grantCodes("SUPER_ADMIN")].sort()).toEqual([...allCodes].sort());
+
+		// Manager / Tech Lead: everything except account management, the
+		// violation-ticket powers, and penalty-leave assignment.
+		const techLead = grantCodes("TECH_LEAD");
+		for (const code of allCodes) {
+			const excluded =
+				code === "settings.users.manage" ||
+				code === "planning.leave.assign_penalty" ||
+				code === "performance.violation.create" ||
+				code === "performance.violation.approve";
+			expect(techLead.has(code)).toBe(!excluded);
+		}
+
+		// HR Manager: all app functions, user directory in Settings only —
+		// no RBAC, webhook, bot settings, audit log, commerce, or review.
+		const hr = grantCodes("HR_MANAGER");
+		for (const code of [
+			"settings.rbac.manage",
+			"settings.webhook.manage",
+			"settings.telegram.manage",
+			"auditlog.view",
+			"auditlog.module.view",
+			"auditlog.export",
+			"shoptify.store.manage",
+			"shoptify.order.view",
+			"bug-reports.review.read",
+			"bug-reports.review.claim",
+			"bug-reports.review.resolve",
+		]) {
+			expect(hr.has(code)).toBe(false);
+		}
+		for (const code of [
+			"settings.users.manage",
+			"planning.leave.assign_penalty",
+			"performance.audit.level1_2_view",
+			"jobs.ticket.approve_return",
+			// HR files reports like every other role.
+			"bug-reports.report.create",
+		]) {
+			expect(hr.has(code)).toBe(true);
+		}
+
+		// Department Head: the documented department-scoped set, exactly.
+		expect([...grantCodes("DEPT_HEAD")].sort()).toEqual(
+			[
+				"jobs.ticket.create",
+				"jobs.ticket.view",
+				"jobs.ticket.accept_report",
+				"jobs.ticket.approve_return",
+				"jobs.ticket.cancel",
+				"jobs.ticket.reschedule",
+				"jobs.ticket.request_extension",
+				"jobs.ticket.print_export",
+				"jobs.project.view",
+				"jobs.ticket.manage",
+				"planning.calendar.view",
+				"planning.leave.register",
+				"planning.leave.approve",
+				"planning.print_export",
+				"performance.kpi.view_personal",
+				"performance.audit.level3_view",
+				"performance.print_export",
+				"performance.violation.create",
+				"bug-reports.report.create",
+				"settings.department.view",
+			].sort(),
+		);
+
+		// Employee: the personal workspace set, exactly — including the
+		// reviewed own-ticket cancel grant and the workspace read codes.
+		expect([...grantCodes("EMPLOYEE")].sort()).toEqual(
+			[
+				"jobs.ticket.view",
+				"jobs.ticket.accept_report",
+				"jobs.ticket.cancel",
+				"jobs.ticket.reschedule",
+				"jobs.ticket.request_extension",
+				"jobs.ticket.print_export",
+				"planning.calendar.view",
+				"planning.leave.register",
+				"planning.print_export",
+				"performance.kpi.view_personal",
+				"performance.print_export",
+				"bug-reports.report.create",
+			].sort(),
+		);
 	});
 
 	test("the in-app inbox seeds read and unread items for the demo accounts", async () => {

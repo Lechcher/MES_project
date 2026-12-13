@@ -18,7 +18,11 @@ import {
 import { eq } from "drizzle-orm";
 import type { DatabaseHandle } from "../../db";
 import { telegramAiUsage, user as userTable } from "../../db/schema";
-import { createTestDatabase, type TestDatabase } from "../../db/test-db";
+import {
+	createTestDatabase,
+	TEST_DEPARTMENT_ID,
+	type TestDatabase,
+} from "../../db/test-db";
 import type { Viewer } from "../../graphql/context";
 import { BUDGET_WINDOW_DAYS, consumeBudget } from "./budget";
 
@@ -33,6 +37,7 @@ async function seedUser(id: string): Promise<void> {
 		email: `${id}@mes.local`,
 		emailVerified: true,
 		userCode: `U-${id}`,
+		departmentId: TEST_DEPARTMENT_ID,
 	});
 }
 

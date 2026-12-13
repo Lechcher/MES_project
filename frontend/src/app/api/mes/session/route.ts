@@ -105,7 +105,11 @@ export async function POST(request: Request): Promise<Response> {
     expires: new Date(session.expiresAt),
   });
 
-  return json({ viewer: viewer.user });
+  // The viewer's effective permission codes travel beside the user shape, so
+  // the UI gates on the same set the server enforces.
+  return json({
+    viewer: { ...viewer.user, permissionCodes: viewer.permissionCodes ?? [] },
+  });
 }
 
 export async function GET(): Promise<Response> {
@@ -125,7 +129,12 @@ export async function GET(): Promise<Response> {
     return json({ viewer: null });
   }
 
-  return json({ viewer: result.data?.viewer?.user ?? null });
+  const viewer = result.data?.viewer;
+  return json({
+    viewer: viewer
+      ? { ...viewer.user, permissionCodes: viewer.permissionCodes ?? [] }
+      : null,
+  });
 }
 
 export async function DELETE(): Promise<Response> {

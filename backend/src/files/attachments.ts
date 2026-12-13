@@ -34,44 +34,74 @@ import { DomainError } from "../graphql/errors";
 import type { StoreFailureContext } from "../lib/sentry";
 import type { AttachmentStore, UploadedFile } from "../storage/s3";
 
-/** Extensions that are never accepted, whatever their declared type. */
-const BLOCKED_EXTENSIONS = new Set([
-	"exe",
-	"dll",
-	"bat",
-	"cmd",
-	"sh",
-	"msi",
-	"scr",
-	"com",
-	"js",
-	"jse",
-	"vbs",
-	"vbe",
-	"ps1",
-	"jar",
-	"apk",
-	"app",
-	"reg",
-	"pif",
-	"cpl",
-	"hta",
-	"msc",
-	"scf",
-	"lnk",
-	"inf",
-	"so",
-	"dylib",
-	"bin",
+/**
+ * Extensions the project accepts for uploads. Every other extension is
+ * rejected before the store is touched, so executable, script, and
+ * active-content formats can never arrive through this route.
+ */
+const ALLOWED_EXTENSIONS = new Set([
+	// Images
+	"png",
+	"jpg",
+	"jpeg",
+	"gif",
+	"webp",
+	"bmp",
+	"avif",
+	"heic",
+	"tiff",
+	// Documents
+	"pdf",
+	"doc",
+	"docx",
+	"xls",
+	"xlsx",
+	"ppt",
+	"pptx",
+	"rtf",
+	"odt",
+	"ods",
+	"odp",
+	"json",
+	"xml",
+	"txt",
+	"csv",
+	"tsv",
+	"md",
+	"log",
+	// Archives
+	"zip",
+	"gz",
+	"tar",
+	"7z",
+	"rar",
+	// Video
+	"mp4",
+	"m4v",
+	"webm",
+	"mov",
+	"avi",
+	"mkv",
+	// Audio
+	"mp3",
+	"wav",
+	"ogg",
+	"oga",
+	"weba",
+	"m4a",
+	"aac",
+	"flac",
 ]);
+
+/** Extensions whose content is active in a browser and is never accepted. */
+const ACTIVE_CONTENT_EXTENSIONS = new Set(["svg", "html", "htm", "xhtml"]);
 
 /**
  * The MIME family each known extension belongs to.
  *
  * The consistency check compares families, not exact subtypes: a `.jpg`
  * declared as `image/jpeg` is the same family, while a `.png` declared as
- * `application/zip` is not. A type absent from this table is treated as
- * unknown, so a format this project has not charted still uploads.
+ * `application/zip` is not.
  */
 const FAMILY_BY_EXTENSION: Record<string, string> = {
 	// Images
@@ -81,7 +111,6 @@ const FAMILY_BY_EXTENSION: Record<string, string> = {
 	gif: "image",
 	webp: "image",
 	bmp: "image",
-	svg: "image",
 	avif: "image",
 	heic: "image",
 	tiff: "image",
@@ -129,11 +158,81 @@ const FAMILY_BY_EXTENSION: Record<string, string> = {
 	rar: "application",
 };
 
+/** Magic-byte prefixes that identify a file's real format, by extension. */
+const MAGIC_BYTES_BY_EXTENSION: Record<string, Array<Uint8Array>> = {
+	pdf: [new Uint8Array([0x25, 0x50, 0x44, 0x46])], // %PDF
+	png: [new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])],
+	jpg: [
+		new Uint8Array([0xff, 0xd8, 0xff]),
+	],
+	jpeg: [
+		new Uint8Array([0xff, 0xd8, 0xff]),
+	],
+	gif: [new Uint8Array([0x47, 0x49, 0x46, 0x38])], // GIF8
+	webp: [
+		new Uint8Array([0x52, 0x49, 0x46, 0x46]), // RIFF ....WEBP
+	],
+	bmp: [new Uint8Array([0x42, 0x4d])], // BM
+	tiff: [
+		new Uint8Array([0x49, 0x49, 0x2a, 0x00]), // II*
+		new Uint8Array([0x4d, 0x4d, 0x00, 0x2a]), // MM *
+	],
+	doc: [new Uint8Array([0xd0, 0xcf, 0x11, 0xe0])], // OLE2
+	docx: [new Uint8Array([0x50, 0x4b, 0x03, 0x04])], // ZIP
+	xls: [new Uint8Array([0xd0, 0xcf, 0x11, 0xe0])], // OLE2
+	xlsx: [new Uint8Array([0x50, 0x4b, 0x03, 0x04])], // ZIP
+	ppt: [new Uint8Array([0xd0, 0xcf, 0x11, 0xe0])], // OLE2
+	pptx: [new Uint8Array([0x50, 0x4b, 0x03, 0x04])], // ZIP
+	zip: [new Uint8Array([0x50, 0x4b, 0x03, 0x04])], // PK
+	gz: [new Uint8Array([0x1f, 0x8b])],
+	tar: [new Uint8Array([0x75, 0x73, 0x74, 0x61, 0x72])], // ustar at offset 257
+	"7z": [new Uint8Array([0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c])],
+	rar: [
+		new Uint8Array([0x52, 0x61, 0x72, 0x21, 0x1a, 0x07, 0x00]),
+		new Uint8Array([0x52, 0x61, 0x72, 0x21, 0x1a, 0x07, 0x01, 0x00]),
+	],
+	txt: [new Uint8Array([])], // text: no magic bytes, accept anything
+	csv: [new Uint8Array([])],
+	tsv: [new Uint8Array([])],
+	md: [new Uint8Array([])],
+	log: [new Uint8Array([])],
+	json: [
+		new Uint8Array([]), // text: accept anything
+	],
+	xml: [new Uint8Array([])], // text: accept anything
+};
+
+/** Check whether `bytes` starts with any of the given magic-byte prefixes. */
+function hasMagicBytes(bytes: Uint8Array, prefixes: Uint8Array[]): boolean {
+	return prefixes.some((prefix) => {
+		if (prefix.length === 0) return true;
+		if (bytes.length < prefix.length) return false;
+		for (let i = 0; i < prefix.length; i++) {
+			if (bytes[i] !== prefix[i]) return false;
+		}
+		return true;
+	});
+}
+
 /**
  * Content types a client may send when it does not know the file's type.
  * They carry no type claim, so the consistency check is skipped for them.
  */
 const UNTYPED_CONTENT_TYPES = new Set(["application/octet-stream", ""]);
+
+/** MIME types safe to render inline in a browser; everything else downloads. */
+const INLINE_SAFE_TYPES = new Set([
+	"image/png",
+	"image/jpeg",
+	"image/jpg",
+	"image/gif",
+	"image/webp",
+	"image/bmp",
+	"image/avif",
+	"image/heic",
+	"image/tiff",
+	"application/pdf",
+]);
 
 export interface FileFailure {
 	readonly fileName: string;
@@ -178,17 +277,19 @@ function contentTypeOf(file: UploadedFile): string {
  * Validate one file against the project's upload rules.
  *
  * Returns `null` when the file is acceptable, or the failure that describes why
- * not. The rules are a denylist plus a consistency check rather than an
- * allowlist, because the accepted set is wide and still growing.
+ * not. Validation uses an allowlist of extensions plus magic-byte sniffing:
+ * only charted extensions are accepted, and the file's real bytes must match
+ * its declared extension. SVG, HTML, and other active-content extensions are
+ * rejected outright, whatever their declared type.
  */
-export function validateUpload(
+export async function validateUpload(
 	file: UploadedFile,
 	limits: {
 		maxFileBytes: number;
 		maxFilesPerRequest: number;
 		index: number;
 	},
-): FileFailure | null {
+): Promise<FileFailure | null> {
 	const name = file.name || "file";
 	if (file.size <= 0) {
 		return {
@@ -213,11 +314,19 @@ export function validateUpload(
 	}
 
 	const extension = extensionOf(name);
-	if (BLOCKED_EXTENSIONS.has(extension)) {
+	if (!ALLOWED_EXTENSIONS.has(extension)) {
 		return {
 			fileName: name,
 			code: "BLOCKED_FORMAT",
-			message: `${name} is an executable format and cannot be attached.`,
+			message: `${name} uses an extension that cannot be attached.`,
+		};
+	}
+
+	if (ACTIVE_CONTENT_EXTENSIONS.has(extension)) {
+		return {
+			fileName: name,
+			code: "BLOCKED_FORMAT",
+			message: `${name} is active content and cannot be attached.`,
 		};
 	}
 
@@ -229,6 +338,19 @@ export function validateUpload(
 				fileName: name,
 				code: "TYPE_MISMATCH",
 				message: `${name} is declared as ${contentType}, which does not match its ${extension} file type.`,
+			};
+		}
+	}
+
+	// Magic-byte sniff: the file's real bytes must match its extension.
+	const prefixes = MAGIC_BYTES_BY_EXTENSION[extension];
+	if (prefixes !== undefined) {
+		const bytes = new Uint8Array(await file.arrayBuffer());
+		if (!hasMagicBytes(bytes, prefixes)) {
+			return {
+				fileName: name,
+				code: "TYPE_MISMATCH",
+				message: `${name} does not look like a ${extension} file.`,
 			};
 		}
 	}
@@ -545,7 +667,7 @@ export async function uploadAttachments(
 	const failures: FileFailure[] = [];
 
 	for (const [index, file] of files.entries()) {
-		const validation = validateUpload(file, {
+		const validation = await validateUpload(file, {
 			maxFileBytes: deps.config.uploadMaxFileBytes,
 			maxFilesPerRequest: deps.config.uploadMaxFilesPerRequest,
 			index,
@@ -620,33 +742,65 @@ export interface DownloadOutcome {
 /**
  * Whether the caller may stream the stored object a row names.
  *
- * A pending upload is its uploader's alone until a filing or resolution
- * adopts it, and a bug report's images stream only to the report's reporter
- * and the technical reviewers — the same read scope the report itself
- * enforces. A caller outside an owner's scope receives the same answer as for
- * an unknown file, so the route never confirms an image exists.
+ * Every owner type is checked: a pending upload is its uploader's alone, a
+ * bug report's images stream only to its reporter and technical reviewers, a
+ * task attachment requires ticket-read scope, and a violation-ticket
+ * attachment requires violation-read scope. A caller outside an owner's scope
+ * receives the same answer as for an unknown file, so the route never
+ * confirms an object exists.
  */
 async function mayDownload(
 	ctx: ViewerContext,
-	row: { ownerType: string; ownerId: string; uploadedBy: string | null },
+	row: {
+		ownerType: string;
+		ownerId: string;
+		uploadedBy: string | null;
+	},
 ): Promise<boolean> {
 	const viewer = ctx.viewer;
 	if (!viewer) return false;
 	if (row.ownerType === "PENDING") {
 		return row.uploadedBy === viewer.id || row.ownerId === viewer.id;
 	}
-	if (row.ownerType !== "BUG_REPORT") return true;
-
-	const [report] = await ctx.db
-		.select({ reporterId: bugReports.reporterId })
-		.from(bugReports)
-		.where(eq(bugReports.id, row.ownerId))
-		.limit(1);
-	if (!report) return false;
-	return (
-		report.reporterId === viewer.id ||
-		hasRole(ctx, "SUPER_ADMIN", "TECH_LEAD")
-	);
+	if (row.ownerType === "BUG_REPORT") {
+		const [report] = await ctx.db
+			.select({ reporterId: bugReports.reporterId })
+			.from(bugReports)
+			.where(eq(bugReports.id, row.ownerId))
+			.limit(1);
+		if (!report) return false;
+		return (
+			report.reporterId === viewer.id ||
+			hasRole(ctx, "SUPER_ADMIN", "TECH_LEAD")
+		);
+	}
+	if (row.ownerType === "TASK") {
+		const scope = authorize(ctx, "tasks");
+		try {
+			await requireTaskRow(ctx, scope, row.ownerId);
+			return true;
+		} catch {
+			return false;
+		}
+	}
+	if (row.ownerType === "VIOLATION_TICKET") {
+		const scope = authorize(ctx, "violationTicket");
+		const [ticket] = await ctx.db
+			.select({
+				departmentId: violationTickets.departmentId,
+				issuedBy: violationTickets.issuedBy,
+			})
+			.from(violationTickets)
+			.where(eq(violationTickets.id, row.ownerId))
+			.limit(1);
+		if (!ticket) return false;
+		if (scope === "PERSONAL") return false;
+		if (scope === "DEPARTMENT_ONLY" && ticket.issuedBy !== viewer.id) {
+			return false;
+		}
+		return true;
+	}
+	return false;
 }
 
 export async function downloadAttachment(
@@ -678,7 +832,16 @@ export async function downloadAttachment(
 		.from(attachments)
 		.where(eq(attachments.url, key))
 		.limit(1);
-	if (row && !(await mayDownload(ctx, row))) {
+	// A storage key without a persisted attachment record is treated as not
+	// found: orphan objects are never readable by key alone.
+	if (!row) {
+		return {
+			status: 404,
+			body: { error: "Attachment not found." },
+			headers: {},
+		};
+	}
+	if (!(await mayDownload(ctx, row))) {
 		return {
 			status: 404,
 			body: { error: "Attachment not found." },
@@ -702,12 +865,20 @@ export async function downloadAttachment(
 			? "application/octet-stream"
 			: stored.contentType);
 
+	// Never let a browser MIME-sniff an attachment; active content is served
+	// as a forced download even when the caller asked for inline preview.
+	const inlineRequested = query.get("download") !== "1";
+	const inlineSafe = inlineRequested && INLINE_SAFE_TYPES.has(contentType);
+
 	const headers: Record<string, string> = {
 		"content-type": contentType,
+		"x-content-type-options": "nosniff",
 		"accept-ranges": "bytes",
 		"content-length": String(stored.bytes.byteLength),
 	};
-	if (query.get("download") === "1") {
+	if (inlineSafe) {
+		headers["content-disposition"] = `inline; filename="${encodeURIComponent(fileName)}"`;
+	} else {
 		headers["content-disposition"] =
 			`attachment; filename="${encodeURIComponent(fileName)}"`;
 	}

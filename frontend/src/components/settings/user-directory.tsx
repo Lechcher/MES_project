@@ -2,6 +2,7 @@
 
 import { useTranslations } from "next-intl";
 import { useState } from "react";
+import { UserPermissionsDialog } from "@/components/settings/user-permissions-dialog";
 import { PaginationBar } from "@/components/shared/pagination-bar";
 import {
   EmptyState,
@@ -84,6 +85,21 @@ const EMPTY_DRAFT: UserDraft = {
 };
 
 /**
+ * Whether a create/edit submission may be sent. Every account carries a
+ * department, so a missing department blocks submission client-side: the
+ * create button stays disabled and the submit handlers show the
+ * `departmentRequired` feedback instead of calling the API.
+ */
+export function canSubmitUserDraft(
+  draft: Pick<UserDraft, "fullName" | "email" | "password" | "departmentId">,
+  mode: "create" | "edit",
+): boolean {
+  const named = draft.fullName.trim() !== "" && draft.email.trim() !== "";
+  const credentialed = mode === "edit" || draft.password !== "";
+  return named && credentialed && draft.departmentId !== "";
+}
+
+/**
  * User Directory — searchable, filterable, with Create, Edit, Reset Password,
  * and Deactivate (soft lock). Every management action appends an audit entry
  * server-side.
@@ -107,6 +123,8 @@ export function UserDirectory() {
   const [creating, setCreating] = useState(false);
   const [resetting, setResetting] = useState<UserRef | null>(null);
   const [deactivating, setDeactivating] = useState<UserRef | null>(null);
+  /** The user whose per-user permission overrides are being edited. */
+  const [permissionsFor, setPermissionsFor] = useState<UserRef | null>(null);
   const [draft, setDraft] = useState<UserDraft>(EMPTY_DRAFT);
   const [newPassword, setNewPassword] = useState(SUGGESTED_PASSWORD);
   const [feedback, setFeedback] = useState<{
@@ -165,6 +183,13 @@ export function UserDirectory() {
 
   const submitCreate = async () => {
     setFeedback(null);
+    // Every account carries a department: block the submission client-side
+    // and name the missing field, rather than sending a request the API
+    // would refuse.
+    if (!draft.departmentId) {
+      setFeedback({ tone: "error", message: t("departmentRequired") });
+      return;
+    }
     try {
       await createUser.run({
         input: {
@@ -172,7 +197,7 @@ export function UserDirectory() {
           fullName: draft.fullName.trim(),
           email: draft.email.trim(),
           password: draft.password,
-          departmentId: draft.departmentId || undefined,
+          departmentId: draft.departmentId,
           roleCodes: [draft.roleCode],
         },
       });
@@ -193,13 +218,19 @@ export function UserDirectory() {
   const submitEdit = async () => {
     if (!editing) return;
     setFeedback(null);
+    // An edit cannot clear the department: block it client-side with the
+    // same message the API would return.
+    if (!draft.departmentId) {
+      setFeedback({ tone: "error", message: t("departmentRequired") });
+      return;
+    }
     try {
       await updateUser.run({
         input: {
           id: editing.id,
           fullName: draft.fullName.trim(),
           email: draft.email.trim(),
-          departmentId: draft.departmentId || undefined,
+          departmentId: draft.departmentId,
           roleCodes: [draft.roleCode],
           isActive: draft.isActive,
         },
@@ -304,19 +335,24 @@ export function UserDirectory() {
       <div className="grid gap-1">
         <Label htmlFor="user-department">{t("fieldDepartment")}</Label>
         <Select
-          value={draft.departmentId || "NONE"}
+          value={draft.departmentId || undefined}
           onValueChange={(value) =>
             setDraft((current) => ({
               ...current,
-              departmentId: !value || value === "NONE" ? "" : value,
+              // A cleared select keeps the draft departmentless so the
+              // required-field guard still blocks the submission.
+              departmentId: value ?? "",
             }))
           }
         >
-          <SelectTrigger id="user-department" className="w-full">
-            <SelectValue />
+          <SelectTrigger
+            id="user-department"
+            className="w-full"
+            aria-required="true"
+          >
+            <SelectValue placeholder={t("departmentPlaceholder")} />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="NONE">{t("noDepartment")}</SelectItem>
             {departments.map((department) => (
               <SelectItem key={department.id} value={department.id}>
                 {department.name}
@@ -521,6 +557,13 @@ export function UserDirectory() {
                       <Button
                         size="xs"
                         variant="outline"
+                        onClick={() => setPermissionsFor(user)}
+                      >
+                        {t("permissions")}
+                      </Button>
+                      <Button
+                        size="xs"
+                        variant="outline"
                         onClick={() => openEdit(user)}
                       >
                         {t("edit")}
@@ -579,10 +622,7 @@ export function UserDirectory() {
             </Button>
             <Button
               disabled={
-                createUser.loading ||
-                !draft.fullName ||
-                !draft.email ||
-                !draft.password
+                createUser.loading || !canSubmitUserDraft(draft, "create")
               }
               onClick={submitCreate}
             >
@@ -679,6 +719,14 @@ export function UserDirectory() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* Per-user permission overrides */}
+      <UserPermissionsDialog
+        userId={permissionsFor?.id ?? null}
+        onClose={() => setPermissionsFor(null)}
+        onSaved={(message) => setFeedback({ tone: "success", message })}
+        onFailed={(message) => setFeedback({ tone: "error", message })}
+      />
     </section>
   );
 }

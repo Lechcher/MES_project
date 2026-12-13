@@ -31,6 +31,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { humanizeCode } from "@/lib/mes/humanize";
 import { useMesFormat } from "@/lib/mes/i18n/format";
 import { useDomainLabels } from "@/lib/mes/i18n/labels";
 import { AUDIT_LOG_MODULES } from "@/lib/mes/queries/access";
@@ -281,8 +282,7 @@ export function AuditLogView() {
                   <TableHead className="w-40">{t("colTimestamp")}</TableHead>
                   <TableHead className="w-40">{t("colUser")}</TableHead>
                   <TableHead className="w-40">{t("colAction")}</TableHead>
-                  <TableHead className="w-32">{t("colResourceType")}</TableHead>
-                  <TableHead className="w-40">{t("colResourceId")}</TableHead>
+                  <TableHead className="w-40">{t("colResourceType")}</TableHead>
                   <TableHead>{t("colNew")}</TableHead>
                   <TableHead className="w-32">{t("colIp")}</TableHead>
                 </TableRow>
@@ -296,17 +296,21 @@ export function AuditLogView() {
                     <TableCell className="text-xs">
                       {log.user?.fullName ?? t("systemActor")}
                     </TableCell>
-                    <TableCell className="font-mono text-xs">
-                      {log.action}
+                    <TableCell className="text-xs">
+                      {humanizeCode(log.action)}
                     </TableCell>
                     <TableCell className="text-xs">
-                      {log.resourceType}
+                      {humanizeCode(log.resourceType)}
                     </TableCell>
-                    <TableCell className="font-mono text-xs">
-                      {log.resourceId ?? "—"}
-                    </TableCell>
-                    <TableCell className="max-w-72 truncate text-xs">
-                      {formatJson(log.newData)}
+                    <TableCell className="max-w-72 text-xs">
+                      <details>
+                        <summary className="cursor-pointer text-muted-foreground">
+                          {t("details")}
+                        </summary>
+                        <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap">
+                          {formatJson(log.newData)}
+                        </pre>
+                      </details>
                     </TableCell>
                     <TableCell className="font-mono text-xs">
                       {log.ipAddress ?? "—"}

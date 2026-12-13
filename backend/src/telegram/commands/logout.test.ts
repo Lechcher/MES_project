@@ -10,7 +10,11 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import type { DatabaseHandle } from "../../db";
 import { telegramLinks, user as userTable } from "../../db/schema";
-import { createTestDatabase, type TestDatabase } from "../../db/test-db";
+import {
+	createTestDatabase,
+	TEST_DEPARTMENT_ID,
+	type TestDatabase,
+} from "../../db/test-db";
 import type { BotContext } from "../bot-context";
 import { signOut } from "./logout";
 
@@ -51,6 +55,7 @@ beforeAll(async () => {
 		email: "logout-user@mes.local",
 		emailVerified: true,
 		userCode: "U-LOGOUT",
+		departmentId: TEST_DEPARTMENT_ID,
 	});
 	await db.insert(telegramLinks).values({
 		id: crypto.randomUUID(),

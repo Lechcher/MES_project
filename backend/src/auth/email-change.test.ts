@@ -12,7 +12,12 @@ import { eq } from "drizzle-orm";
 import { type AppConfig, loadConfig } from "../config";
 import type { DatabaseHandle } from "../db";
 import { notifications, user } from "../db/schema";
-import { createTestDatabase, type TestDatabase } from "../db/test-db";
+import {
+	createTestDatabase,
+	signUpWithDepartment,
+	TEST_DEPARTMENT_ID,
+	type TestDatabase,
+} from "../db/test-db";
 import { createRecordingMailSender, type RecordingMailSender } from "../mail";
 import {
 	type Auth,
@@ -45,8 +50,10 @@ function tokenFrom(message: { text: string }): string {
 
 async function createAccount(email: string): Promise<string> {
 	const auth = authWith(createRecordingMailSender());
-	const result = await auth.api.signUpEmail({
-		body: { email, password: PASSWORD, name: "Email Change Tester" },
+	const result = await signUpWithDepartment(auth, {
+		email,
+		password: PASSWORD,
+		name: "Email Change Tester",
 	});
 	return result.user.id;
 }
@@ -89,12 +96,15 @@ describe("user creation sends no verification mail", () => {
 		const email = "no-mail-on-signup@example.test";
 		const sender = createRecordingMailSender();
 
-		// The hook that mails verification tokens is configured globally, so
-		// this pins the boundary: MES creates users through the GraphQL
-		// `createUser` mutation, and the one library endpoint the tests use for
-		// account setup must not start sending mail either.
-		await authWith(sender).api.signUpEmail({
-			body: { email, password: PASSWORD, name: "No Mail On Signup" },
+		// In tests sign-up is enabled so the endpoint works. The hook that
+		// mails verification tokens is configured globally, so this pins the
+		// boundary: signing up must not start sending mail. MES creates users
+		// through the GraphQL `createUser` mutation in production, where
+		// sign-up is disabled.
+		await signUpWithDepartment(authWith(sender), {
+			email,
+			password: PASSWORD,
+			name: "No Mail On Signup",
 		});
 
 		expect(sender.sent).toHaveLength(0);
@@ -103,6 +113,14 @@ describe("user creation sends no verification mail", () => {
 			.from(notifications)
 			.where(eq(notifications.recipient, email));
 		expect(rows).toHaveLength(0);
+
+		// Confirm the account was created.
+		const [existing] = await db
+			.select()
+			.from(user)
+			.where(eq(user.email, email))
+			.limit(1);
+		expect(existing).toBeDefined();
 	});
 });
 

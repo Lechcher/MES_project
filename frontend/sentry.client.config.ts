@@ -66,6 +66,12 @@ export default Sentry.init({
       event.extra = scrub(event.extra) as Record<string, unknown>;
     }
 
+    // Scrub nested contexts where request headers and credentials can hide
+    // (beforeSend does not descend into contexts by default).
+    if (event.contexts) {
+      event.contexts = scrub(event.contexts) as typeof event.contexts;
+    }
+
     // Request bodies carry login and form fields — passwords never leave here.
     if (event.request?.data !== undefined) {
       event.request.data = scrub(event.request.data) as unknown;

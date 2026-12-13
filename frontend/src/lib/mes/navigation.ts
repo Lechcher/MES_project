@@ -7,6 +7,17 @@
  * authority for data access; this module only decides what the shell offers.
  */
 
+import {
+  appAllowedByPermissions,
+  canCreateTicket,
+  canFileViolation,
+  canReviewBugReports,
+  canReviewViolation,
+  canSeeApprovalBoard,
+  type SettingsMenu,
+  settingsMenusFor,
+  settingsMenusForPermissions,
+} from "./queries/access";
 import type { MesViewer } from "./session";
 
 export const MES_ROLE_CODES = [
@@ -185,6 +196,245 @@ export const MES_APPS: MesAppDescriptor[] = [
   },
 ];
 
+/** All localized message keys a navigation destination may carry. */
+export type MesNavLabelKey =
+  | "shell.nav.jobsOverview"
+  | `shell.apps.${MesModuleCode}.short`
+  | "jobs.list.createNew"
+  | "planning.view.tabCalendar"
+  | "planning.view.tabLeave"
+  | "planning.view.tabBoard"
+  | "planning.view.tabAttendance"
+  | "planning.view.createLeave"
+  | "performance.view.tabPersonal"
+  | "performance.view.tabAudit"
+  | "performance.view.tabViolations"
+  | "settings.view.menuUsers"
+  | "settings.view.menuOrg"
+  | "settings.view.menuRbac"
+  | "settings.view.menuTelegram"
+  | "settings.view.menuAudit"
+  | "settings.view.menuAccount"
+  | "shoptify.title"
+  | "shoptify.orders.title"
+  | "shoptify.products.title"
+  | "shoptify.discounts.title"
+  | "shoptify.analytics.title"
+  | "shoptify.catalog.title"
+  | "shoptify.customers.title"
+  | "shoptify.finance.title"
+  | "shoptify.automation.title"
+  | "bugReports.tabs.report"
+  | "bugReports.tabs.mine"
+  | "bugReports.tabs.review";
+
+/** One directly reachable destination in the global app switcher. */
+export interface MesNavDestination {
+  id: string;
+  href: string;
+  /** Fully qualified next-intl message key. */
+  labelKey: MesNavLabelKey;
+  /** First-level module tab represented by this destination, when applicable. */
+  tab?: string;
+  /** The module's existing default when no authorized `tab` value is present. */
+  isDefault?: boolean;
+}
+
+export interface MesTabDestination extends MesNavDestination {
+  tab: string;
+}
+
+/**
+ * Module destinations in menu order. Layer-2 entries are filtered separately
+ * so the shell, module views, and active-link resolver share one catalog.
+ */
+export const MES_NAV_DESTINATIONS: Record<
+  MesModuleCode,
+  readonly MesNavDestination[]
+> = {
+  jobs: [
+    {
+      id: "overview",
+      href: "/jobs",
+      labelKey: "shell.nav.jobsOverview",
+      isDefault: true,
+    },
+    { id: "new", href: "/jobs/new", labelKey: "jobs.list.createNew" },
+  ],
+  planning: [
+    {
+      id: "calendar",
+      href: "/planning?tab=calendar",
+      labelKey: "planning.view.tabCalendar",
+      tab: "calendar",
+      isDefault: true,
+    },
+    {
+      id: "leave",
+      href: "/planning?tab=leave",
+      labelKey: "planning.view.tabLeave",
+      tab: "leave",
+    },
+    {
+      id: "board",
+      href: "/planning?tab=board",
+      labelKey: "planning.view.tabBoard",
+      tab: "board",
+    },
+    {
+      id: "attendance",
+      href: "/planning?tab=attendance",
+      labelKey: "planning.view.tabAttendance",
+      tab: "attendance",
+    },
+    {
+      id: "leave-new",
+      href: "/planning/leave/new",
+      labelKey: "planning.view.createLeave",
+    },
+  ],
+  performance: [
+    {
+      id: "personal",
+      href: "/performance?tab=personal",
+      labelKey: "performance.view.tabPersonal",
+      tab: "personal",
+      isDefault: true,
+    },
+    {
+      id: "audit",
+      href: "/performance?tab=audit",
+      labelKey: "performance.view.tabAudit",
+      tab: "audit",
+    },
+    {
+      id: "violations",
+      href: "/performance?tab=violations",
+      labelKey: "performance.view.tabViolations",
+      tab: "violations",
+    },
+  ],
+  settings: [
+    {
+      id: "users",
+      href: "/settings?tab=users",
+      labelKey: "settings.view.menuUsers",
+      tab: "users",
+      isDefault: true,
+    },
+    {
+      id: "org",
+      href: "/settings?tab=org",
+      labelKey: "settings.view.menuOrg",
+      tab: "org",
+    },
+    {
+      id: "rbac",
+      href: "/settings?tab=rbac",
+      labelKey: "settings.view.menuRbac",
+      tab: "rbac",
+    },
+    {
+      id: "telegram",
+      href: "/settings?tab=telegram",
+      labelKey: "settings.view.menuTelegram",
+      tab: "telegram",
+    },
+    {
+      id: "audit",
+      href: "/settings?tab=audit",
+      labelKey: "settings.view.menuAudit",
+      tab: "audit",
+    },
+    {
+      id: "account",
+      href: "/settings?tab=account",
+      labelKey: "settings.view.menuAccount",
+      tab: "account",
+    },
+  ],
+  "audit-log": [
+    {
+      id: "overview",
+      href: "/audit-log",
+      labelKey: "shell.apps.audit-log.short",
+      isDefault: true,
+    },
+  ],
+  telegram: [
+    {
+      id: "workspace",
+      href: "/telegram",
+      labelKey: "shell.apps.telegram.short",
+      isDefault: true,
+    },
+  ],
+  shoptify: [
+    {
+      id: "stores",
+      href: "/shoptify",
+      labelKey: "shoptify.title",
+      isDefault: true,
+    },
+    {
+      id: "orders",
+      href: "/shoptify/orders",
+      labelKey: "shoptify.orders.title",
+    },
+    {
+      id: "products",
+      href: "/shoptify/catalog",
+      labelKey: "shoptify.products.title",
+    },
+    {
+      id: "customers",
+      href: "/shoptify/customers",
+      labelKey: "shoptify.customers.title",
+    },
+    {
+      id: "discounts",
+      href: "/shoptify/discounts",
+      labelKey: "shoptify.discounts.title",
+    },
+    {
+      id: "analytics",
+      href: "/shoptify/analytics",
+      labelKey: "shoptify.analytics.title",
+    },
+    {
+      id: "finance",
+      href: "/shoptify/finance",
+      labelKey: "shoptify.finance.title",
+    },
+    {
+      id: "automation",
+      href: "/shoptify/automation",
+      labelKey: "shoptify.automation.title",
+    },
+  ],
+  "bug-reports": [
+    {
+      id: "report",
+      href: "/bug-reports?tab=report",
+      labelKey: "bugReports.tabs.report",
+      tab: "report",
+      isDefault: true,
+    },
+    {
+      id: "mine",
+      href: "/bug-reports?tab=mine",
+      labelKey: "bugReports.tabs.mine",
+      tab: "mine",
+    },
+    {
+      id: "review",
+      href: "/bug-reports?tab=review",
+      labelKey: "bugReports.tabs.review",
+      tab: "review",
+    },
+  ],
+};
+
 function isRoleCode(value: string): value is MesRoleCode {
   return (MES_ROLE_CODES as readonly string[]).includes(value);
 }
@@ -195,11 +445,44 @@ export function primaryRoleCode(viewer: MesViewer | null): MesRoleCode | null {
   return code && isRoleCode(code) ? code : null;
 }
 
+/** The viewer's effective permission codes, or an empty set. */
+function permissionCodesOf(viewer: MesViewer | null): readonly string[] {
+  return viewer?.permissionCodes ?? [];
+}
+
+/**
+ * The Settings access a permission set opens: the full technical set, the
+ * user directory only, or the account tab only.
+ */
+function settingsAccessForCodes(codes: readonly string[]): MesAppAccess {
+  const menus = settingsMenusForPermissions(codes);
+  if (
+    menus.includes("rbac") ||
+    menus.includes("org") ||
+    menus.includes("telegram") ||
+    menus.includes("audit")
+  ) {
+    return "ALL";
+  }
+  if (menus.includes("users")) return "USER_DIRECTORY_ONLY";
+  return "ACCOUNT_ONLY";
+}
+
 export function appAccessFor(
   viewer: MesViewer | null,
   app: MesModuleCode,
 ): MesAppAccess {
   const role = primaryRoleCode(viewer);
+  const codes = permissionCodesOf(viewer);
+
+  // The matrix decides visibility; reach stays role-derived, with a custom
+  // role (no documented role code) defaulting to the personal scope.
+  if (codes.length > 0) {
+    if (!appAllowedByPermissions(app, codes)) return "HIDDEN";
+    if (app === "settings") return settingsAccessForCodes(codes);
+    return role ? MES_APP_ACCESS[app][role] : "PERSONAL";
+  }
+
   if (!role) return "HIDDEN";
   return MES_APP_ACCESS[app][role];
 }
@@ -234,6 +517,161 @@ export function appDescriptionFor(
 /** The apps the viewer may open, in launcher order. */
 export function visibleApps(viewer: MesViewer | null): MesAppDescriptor[] {
   return MES_APPS.filter((app) => canViewApp(viewer, app.code));
+}
+
+function destinationAllowed(
+  viewer: MesViewer | null,
+  app: MesModuleCode,
+  destination: MesNavDestination,
+): boolean {
+  const role = primaryRoleCode(viewer);
+  const codes = permissionCodesOf(viewer);
+  const byPermission = codes.length > 0;
+
+  if (app === "jobs" && destination.id === "new") {
+    return byPermission
+      ? codes.includes("jobs.ticket.create")
+      : canCreateTicket(role);
+  }
+  if (app === "planning" && destination.tab === "board") {
+    return byPermission
+      ? codes.includes("planning.leave.approve")
+      : canSeeApprovalBoard(role);
+  }
+  if (app === "performance" && destination.tab === "violations") {
+    return byPermission
+      ? codes.includes("performance.violation.create") ||
+          codes.includes("performance.violation.approve")
+      : canFileViolation(role) || canReviewViolation(role);
+  }
+  if (app === "settings") {
+    return byPermission
+      ? settingsMenusForPermissions(codes).includes(
+          destination.tab as SettingsMenu,
+        )
+      : settingsMenusFor(role).includes(destination.tab as SettingsMenu);
+  }
+  if (app === "bug-reports" && destination.tab === "review") {
+    return byPermission
+      ? codes.includes("bug-reports.review.read")
+      : canReviewBugReports(role);
+  }
+  return true;
+}
+
+/** Destinations the viewer may open within one app, in catalog order. */
+export function visibleDestinationsFor(
+  viewer: MesViewer | null,
+  app: MesModuleCode,
+): MesNavDestination[] {
+  const role = primaryRoleCode(viewer);
+  const codes = permissionCodesOf(viewer);
+  if ((!role && codes.length === 0) || !canViewApp(viewer, app)) return [];
+  return MES_NAV_DESTINATIONS[app].filter((destination) =>
+    destinationAllowed(viewer, app, destination),
+  );
+}
+
+/** The authorized first-level tabs within one app. */
+export function tabDestinationsFor(
+  viewer: MesViewer | null,
+  app: MesModuleCode,
+): MesTabDestination[] {
+  return visibleDestinationsFor(viewer, app).filter(
+    (destination): destination is MesTabDestination =>
+      destination.tab !== undefined,
+  );
+}
+
+/** The existing default tab, or the first authorized tab for dynamic menus. */
+export function defaultTabFor(
+  viewer: MesViewer | null,
+  app: MesModuleCode,
+): string | null {
+  const tabs = tabDestinationsFor(viewer, app);
+  return (
+    tabs.find((destination) => destination.isDefault)?.tab ??
+    tabs[0]?.tab ??
+    null
+  );
+}
+
+/** Resolve an untrusted tab value against exactly the tabs the viewer may use. */
+export function resolveAllowedTab<T extends string>(
+  requested: string | null,
+  allowed: readonly T[],
+  fallback: T,
+): T {
+  return requested !== null && allowed.includes(requested as T)
+    ? (requested as T)
+    : fallback;
+}
+
+function destinationPathname(href: string): string {
+  return href.split("?", 1)[0];
+}
+
+/**
+ * Resolve the exact destination current for a module. A missing, unknown, or
+ * unauthorized tab resolves to the same default the module view renders.
+ */
+export function activeNavDestination(
+  viewer: MesViewer | null,
+  app: MesModuleCode,
+  pathname: string,
+  search = "",
+): MesNavDestination | null {
+  const destinations = visibleDestinationsFor(viewer, app);
+  const tabDestinations = destinations.filter(
+    (destination): destination is MesTabDestination =>
+      destination.tab !== undefined,
+  );
+  const appDescriptor = MES_APPS.find((entry) => entry.code === app);
+  if (!appDescriptor) return null;
+
+  if (tabDestinations.length > 0 && pathname === appDescriptor.href) {
+    const fallback = defaultTabFor(viewer, app);
+    if (!fallback) return null;
+    const requested = new URLSearchParams(search).get("tab");
+    const effective = resolveAllowedTab(
+      requested,
+      tabDestinations.map((destination) => destination.tab),
+      fallback,
+    );
+    return (
+      tabDestinations.find((destination) => destination.tab === effective) ??
+      null
+    );
+  }
+
+  const exact = destinations.find(
+    (destination) =>
+      destination.tab === undefined &&
+      destinationPathname(destination.href) === pathname,
+  );
+  if (exact) return exact;
+
+  const moduleHome = destinations.find(
+    (destination) =>
+      destination.tab === undefined && destination.href === appDescriptor.href,
+  );
+  if (moduleHome && pathname.startsWith(`${appDescriptor.href}/`)) {
+    return moduleHome;
+  }
+  return null;
+}
+
+/** Whether one destination is the module's currently resolved destination. */
+export function isActiveNavDestination(
+  viewer: MesViewer | null,
+  app: MesModuleCode,
+  pathname: string,
+  search: string,
+  destination: MesNavDestination,
+): boolean {
+  return (
+    activeNavDestination(viewer, app, pathname, search)?.id === destination.id
+  );
 }
 
 /**

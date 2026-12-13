@@ -64,6 +64,8 @@ export interface TelegramControllerOptions {
     deviceFingerprint: DeviceFingerprint;
   }) => Promise<TelegramAccount>;
   removeAccount: (accountId: string) => Promise<void>;
+  /** Deliver a session blob to the isolated frame for a slot (postMessage). */
+  postSession?: (slot: number, blob: string) => void;
 }
 
 /** The storage surface the controller touches — stubbed in tests. */
@@ -207,7 +209,7 @@ export class TelegramController {
     const slot = entry.account.webSlot;
     const blob = entry.account.sessionString;
     if (slot !== null && blob !== null) {
-      this.storage.writeSessionBlob(slot, blob);
+      this.options.postSession?.(slot, blob);
     }
     this.patch({ activeAccountId: accountId, iframeSlot: slot });
   }

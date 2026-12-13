@@ -16,7 +16,7 @@
  */
 
 import { useTranslations } from "next-intl";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { AppPageHeader } from "@/components/shared/app-page-header";
 import { Button } from "@/components/ui/button";
 import { useThemeChoice } from "@/lib/mes/theme/provider";
@@ -25,12 +25,13 @@ import {
   useTelegramController,
   useTelegramState,
 } from "@/lib/telegram/provider";
+import { postSessionToFrame } from "@/lib/telegram/session-bridge";
 import type {
   TelegramAccountEntry,
   TelegramControllerState,
 } from "@/lib/telegram/telegram-controller";
 import { useThemeSync } from "@/lib/telegram/theme-sync";
-import { ClientFrame } from "./client-frame";
+import { ClientFrame, type ClientFrameHandle } from "./client-frame";
 
 /**
  * What the workspace shows for a controller state.
@@ -75,7 +76,11 @@ export function defaultAccountId(
   );
 }
 
-export function WorkspaceStates() {
+export function WorkspaceStates({
+  frameRef,
+}: {
+  frameRef: React.RefObject<ClientFrameHandle | null>;
+}) {
   const t = useTranslations("telegram.workspace");
   const state = useTelegramState();
   const controller = useTelegramController();
@@ -151,6 +156,7 @@ export function WorkspaceStates() {
         </p>
         <div className="mt-4 border border-border">
           <ClientFrame
+            ref={frameRef}
             slot={state.iframeSlot}
             label={t("frameLabel")}
             theme={theme}
@@ -168,6 +174,7 @@ export function WorkspaceStates() {
         </p>
       ) : null}
       <ClientFrame
+        ref={frameRef}
         slot={state.iframeSlot}
         label={activeEntry?.account.firstName ?? t("frameLabel")}
         theme={theme}
@@ -178,14 +185,20 @@ export function WorkspaceStates() {
 
 export function TelegramWorkspace() {
   const t = useTranslations("telegram");
+  const frameRef = useRef<ClientFrameHandle | null>(null);
+
   return (
-    <TelegramProvider>
+    <TelegramProvider
+      postSession={(slot, blob) => {
+        postSessionToFrame(frameRef.current?.frame ?? null, slot, blob);
+      }}
+    >
       <AppPageHeader
         eyebrow="Telegram"
         title={t("workspace.title")}
         description={t("workspace.description")}
       />
-      <WorkspaceStates />
+      <WorkspaceStates frameRef={frameRef} />
     </TelegramProvider>
   );
 }

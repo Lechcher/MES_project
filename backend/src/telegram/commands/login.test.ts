@@ -19,7 +19,11 @@ import {
 	telegramLinks,
 	user as userTable,
 } from "../../db/schema";
-import { createTestDatabase, type TestDatabase } from "../../db/test-db";
+import {
+	createTestDatabase,
+	TEST_DEPARTMENT_ID,
+	type TestDatabase,
+} from "../../db/test-db";
 import { createAuth } from "../../auth";
 import type { BotContext } from "../bot-context";
 import {
@@ -139,6 +143,7 @@ describe("/help", () => {
 			email: "help@mes.local",
 			emailVerified: true,
 			userCode: "U-HELP",
+		departmentId: TEST_DEPARTMENT_ID,
 		});
 		await db.insert(telegramLinks).values({
 			id: crypto.randomUUID(),
@@ -164,6 +169,7 @@ describe("/logout", () => {
 			email: "logout@mes.local",
 			emailVerified: true,
 			userCode: "U-LOGOUT",
+		departmentId: TEST_DEPARTMENT_ID,
 		});
 		const linkId = crypto.randomUUID();
 		await db.insert(telegramLinks).values({
@@ -201,6 +207,7 @@ describe("post-login dashboard", () => {
 			email: "dash@mes.local",
 			emailVerified: true,
 			userCode: "U-DASH",
+		departmentId: TEST_DEPARTMENT_ID,
 		});
 		const code = generateLinkCode();
 		await db.insert(telegramLinkCodes).values({
@@ -221,13 +228,38 @@ describe("post-login dashboard", () => {
 
 	test("a successful credentials sign-in confirms with the dashboard", async () => {
 		const auth = createAuth(db, config);
-		await auth.api.signUpEmail({
-			body: {
-				email: "creds@mes.local",
-				password: "dev-password-2026!",
-				name: "Creds User",
-			},
-		});
+		// Every account carries a department: supply it as the auth-layer
+		// default exactly like the development seed does, so the sign-up
+		// satisfies the NOT NULL foreign key.
+		const authContext = await (
+			auth as unknown as {
+				$context: Promise<{
+					options?: {
+						user?: {
+							additionalFields?: Record<
+								string,
+								{ defaultValue?: unknown }
+							>;
+						};
+					};
+				}>;
+			}
+		).$context;
+		const departmentField =
+			authContext.options?.user?.additionalFields?.departmentId;
+		const previousDefault = departmentField?.defaultValue;
+		if (departmentField) departmentField.defaultValue = TEST_DEPARTMENT_ID;
+		try {
+			await auth.api.signUpEmail({
+				body: {
+					email: "creds@mes.local",
+					password: "dev-password-2026!",
+					name: "Creds User",
+				},
+			});
+		} finally {
+			if (departmentField) departmentField.defaultValue = previousDefault;
+		}
 		const { replies } = await runText(
 			"/login creds@mes.local dev-password-2026!",
 			{ id: 9102 },

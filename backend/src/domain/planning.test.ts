@@ -14,7 +14,11 @@ import {
 	userNotifications,
 	userRoles,
 } from "../db/schema";
-import { createTestDatabase, type TestDatabase } from "../db/test-db";
+import {
+	createTestDatabase,
+	TEST_DEPARTMENT_ID,
+	type TestDatabase,
+} from "../db/test-db";
 import {
 	createContext,
 	type Viewer,
@@ -118,28 +122,28 @@ async function createFixture(): Promise<Fixture> {
 				name: "Mina Park",
 				email: "employee@mes.local",
 				userCode: "EM-001",
-				departmentId: null,
+				departmentId: TEST_DEPARTMENT_ID,
 			},
 			{
 				id: "u-other",
 				name: "Ola Other",
 				email: "other@mes.local",
 				userCode: "EM-002",
-				departmentId: null,
+				departmentId: TEST_DEPARTMENT_ID,
 			},
 			{
 				id: "u-hr",
 				name: "Hana Suzuki",
 				email: "hr@mes.local",
 				userCode: "HR-001",
-				departmentId: null,
+				departmentId: TEST_DEPARTMENT_ID,
 			},
 			{
 				id: "u-tech",
 				name: "Priya Raman",
 				email: "tech@mes.local",
 				userCode: "TL-001",
-				departmentId: null,
+				departmentId: TEST_DEPARTMENT_ID,
 			},
 		])
 		.onConflictDoNothing();

@@ -29,8 +29,48 @@ const STORE = createMemoryStore();
 
 let db: DatabaseHandle;
 
+/** Real magic-byte prefixes for each accepted extension, so test files pass
+ * the server's byte-based validation. Remaining bytes are zero-padding. */
+function extensionOfTest(fileName: string): string {
+	const dot = fileName.lastIndexOf(".");
+	if (dot <= 0) return "";
+	return fileName.slice(dot + 1).toLowerCase();
+}
+
+function magicBytesOf(extension: string): Uint8Array {
+	const prefixes: Record<string, number[]> = {
+		png: [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
+		jpg: [0xff, 0xd8, 0xff],
+		jpeg: [0xff, 0xd8, 0xff],
+		gif: [0x47, 0x49, 0x46, 0x38],
+		webp: [0x52, 0x49, 0x46, 0x46],
+		bmp: [0x42, 0x4d],
+		tiff: [0x49, 0x49, 0x2a, 0x00],
+		pdf: [0x25, 0x50, 0x44, 0x46],
+		doc: [0xd0, 0xcf, 0x11, 0xe0],
+		docx: [0x50, 0x4b, 0x03, 0x04],
+		xls: [0xd0, 0xcf, 0x11, 0xe0],
+		xlsx: [0x50, 0x4b, 0x03, 0x04],
+		ppt: [0xd0, 0xcf, 0x11, 0xe0],
+		pptx: [0x50, 0x4b, 0x03, 0x04],
+		zip: [0x50, 0x4b, 0x03, 0x04],
+		gz: [0x1f, 0x8b],
+		txt: [],
+		csv: [],
+		tsv: [],
+		md: [],
+		log: [],
+		json: [],
+		xml: [],
+	};
+	const bytes = prefixes[extension] ?? [];
+	return new Uint8Array(bytes);
+}
+
 function fakeFile(name: string, type: string, size: number): UploadedFile {
-	const bytes = new Uint8Array(size);
+	const prefix = magicBytesOf(extensionOfTest(name));
+	const bytes = new Uint8Array(Math.max(size, prefix.length));
+	bytes.set(prefix);
 	return {
 		name,
 		type,
@@ -136,8 +176,8 @@ beforeAll(async () => {
 	// A violation ticket the Department Head filed, so the route's
 	// violation-owner branch has a record to attach to.
 	await db.$client.query(
-		`INSERT INTO violation_tickets (id, code, user_id, department_id, issued_by, province, reason, consequences, commitment, state)
-		 VALUES ('viol-1', 'V202510-0001', 'u-e1', 'dept-a', 'u-head', 'Hanoi', 'Reason.', 'Consequences.', 'Commitment.', 'REQ')`,
+		`INSERT INTO violation_tickets (id, code, user_id, department_id, issued_by, state, decision_reason)
+		 VALUES ('viol-1', 'V202510-0001', 'u-e1', 'dept-a', 'u-head', 'REQ', 'Reason.')`,
 	);
 	await db.$client.query(
 		`INSERT INTO tasks (id, task_code, title, task_type, state, created_by, assigned_to, department_id, progress_percentage)
@@ -194,7 +234,7 @@ describe("upload validation", () => {
 		index: 0,
 	};
 
-	test("accepts a wide mixed-format batch", () => {
+	test("accepts a wide mixed-format batch", async () => {
 		for (const file of [
 			fakeFile("photo.png", "image/png", 10),
 			fakeFile("report.pdf", "application/pdf", 10),
@@ -211,11 +251,49 @@ describe("upload validation", () => {
 				10,
 			),
 		]) {
-			expect(validateUpload(file, limits)).toBeNull();
+			expect(await validateUpload(file, limits)).toBeNull();
 		}
 	});
 
-	test("rejects executables and their relatives", () => {
+	test("rejects active content whatever its declared type", async () => {
+		for (const [name, type] of [
+			["evil.svg", "image/svg+xml"],
+			["evil.html", "text/html"],
+			["evil.htm", "text/html"],
+			["evil.xhtml", "application/xhtml+xml"],
+		]) {
+			expect(
+				(await validateUpload(fakeFile(name, type, 10), limits))?.code,
+			).toBe("BLOCKED_FORMAT");
+		}
+	});
+
+	test("rejects a file whose bytes disagree with its extension", async () => {
+		// A .png file whose bytes are actually PDF is rejected.
+		const pngBytes = new Uint8Array([
+			0x25, 0x50, 0x44, 0x46, // %PDF
+			0x00, 0x00, 0x00, 0x00,
+		]);
+		expect(
+			(
+				await validateUpload(
+					{
+						name: "photo.png",
+						type: "image/png",
+						size: pngBytes.length,
+						arrayBuffer: async () => pngBytes.buffer as ArrayBuffer,
+					},
+					limits,
+				)
+			)?.code,
+		).toBe("TYPE_MISMATCH");
+		expect(
+			(await validateUpload(fakeFile("notes.csv", "text/csv", 0), limits))
+				?.code,
+		).toBe("EMPTY_FILE");
+	});
+
+	test("rejects executables and their relatives", async () => {
 		for (const name of [
 			"payload.exe",
 			"run.bat",
@@ -224,55 +302,71 @@ describe("upload validation", () => {
 			"script.ps1",
 		]) {
 			expect(
-				validateUpload(fakeFile(name, "application/octet-stream", 10), limits)
-					?.code,
+				(
+					await validateUpload(
+						fakeFile(name, "application/octet-stream", 10),
+						limits,
+					)
+				)?.code,
 			).toBe("BLOCKED_FORMAT");
 		}
 	});
 
-	test("rejects a MIME type that disagrees with the extension", () => {
+	test("rejects a MIME type that disagrees with the extension", async () => {
 		expect(
-			validateUpload(fakeFile("photo.png", "application/zip", 10), limits)
-				?.code,
+			(
+				await validateUpload(
+					fakeFile("photo.png", "application/zip", 10),
+					limits,
+				)
+			)?.code,
 		).toBe("TYPE_MISMATCH");
 		expect(
-			validateUpload(
-				fakeFile("notes.csv", "application/vnd.ms-excel", 10),
-				limits,
+			(
+				await validateUpload(
+					fakeFile("notes.csv", "application/vnd.ms-excel", 10),
+					limits,
+				)
 			)?.code,
 		).toBe("TYPE_MISMATCH");
 	});
 
-	test("accepts an undeclared content type", () => {
+	test("accepts an undeclared content type", async () => {
 		expect(
-			validateUpload(
+			await validateUpload(
 				fakeFile("photo.png", "application/octet-stream", 10),
 				limits,
 			),
 		).toBeNull();
 	});
 
-	test("rejects an empty file", () => {
+	test("rejects an empty file", async () => {
 		expect(
-			validateUpload(fakeFile("empty.txt", "text/plain", 0), limits)?.code,
+			(
+				await validateUpload(fakeFile("empty.txt", "text/plain", 0), limits)
+			)?.code,
 		).toBe("EMPTY_FILE");
 	});
 
-	test("rejects a file over the per-file limit", () => {
+	test("rejects a file over the per-file limit", async () => {
 		expect(
-			validateUpload(
-				fakeFile("big.zip", "application/zip", config.uploadMaxFileBytes + 1),
-				limits,
+			(
+				await validateUpload(
+					fakeFile("big.zip", "application/zip", config.uploadMaxFileBytes + 1),
+					limits,
+				)
 			)?.code,
 		).toBe("FILE_TOO_LARGE");
 	});
 
-	test("rejects a file past the per-request count limit", () => {
+	test("rejects a file past the per-request count limit", async () => {
 		expect(
-			validateUpload(fakeFile("extra.pdf", "application/pdf", 10), {
-				...limits,
-				index: config.uploadMaxFilesPerRequest,
-			})?.code,
+			(
+				await validateUpload(fakeFile("extra.pdf", "application/pdf", 10), {
+					...limits,
+					index: config.uploadMaxFilesPerRequest,
+				})
+			)?.code,
 		).toBe("TOO_MANY_FILES");
 	});
 });
@@ -391,7 +485,7 @@ describe("upload route", () => {
 });
 
 describe("download route", () => {
-	test("serves a stored object inline", async () => {
+	test("serves a stored object inline with nosniff", async () => {
 		const key = "tasks/task-1/1-photo.png";
 		await STORE.write(key, new Uint8Array([1, 2, 3]));
 		await db.$client.query(
@@ -408,10 +502,62 @@ describe("download route", () => {
 		);
 		expect(outcome.status).toBe(200);
 		expect(outcome.headers["content-type"]).toBe("image/png");
-		expect(outcome.headers["content-length"]).toBe("3");
-		expect(outcome.headers["accept-ranges"]).toBe("bytes");
-		expect(outcome.headers["content-disposition"]).toBeUndefined();
+		expect(outcome.headers["x-content-type-options"]).toBe("nosniff");
+		expect(outcome.headers["content-disposition"]).toContain("inline");
 		expect(outcome.body).toEqual(new Uint8Array([1, 2, 3]));
+	});
+
+	test("forces download for non-inline types with nosniff", async () => {
+		const key = "tasks/task-1/legacy.svg";
+		await STORE.write(key, new Uint8Array([1, 2, 3]));
+		await db.$client.query(
+			`INSERT INTO attachments (id, owner_type, owner_id, url, file_name, mime_type, size_bytes, uploaded_by)
+			 VALUES ('att-legacy', 'TASK', 'task-1', '${key}', 'legacy.svg', 'image/svg+xml', 3, 'u-e1')`,
+		);
+		const outcome = await downloadAttachment(
+			deps(),
+			new Request(`http://localhost:3001/api/v1/files/${key}`, {
+				headers: { authorization: "Bearer employee-token" },
+			}),
+			key,
+			new URLSearchParams(),
+		);
+		expect(outcome.status).toBe(200);
+		expect(outcome.headers["x-content-type-options"]).toBe("nosniff");
+		expect(outcome.headers["content-disposition"]).toContain("attachment");
+	});
+
+	test("returns 404 for an out-of-scope attachment", async () => {
+		const key = "tasks/task-1/out-of-scope.png";
+		await STORE.write(key, new Uint8Array([1]));
+		// attachment owned by task-1, but 'other' viewer can't read task-1
+		await db.$client.query(
+			`INSERT INTO attachments (id, owner_type, owner_id, url, file_name, mime_type, size_bytes, uploaded_by)
+			 VALUES ('att-oos', 'TASK', 'task-1', '${key}', 'out.png', 'image/png', 1, 'u-e1')`,
+		);
+		const outcome = await downloadAttachment(
+			deps(),
+			new Request(`http://localhost:3001/api/v1/files/${key}`, {
+				headers: { authorization: "Bearer other-token" },
+			}),
+			key,
+			new URLSearchParams(),
+		);
+		expect(outcome.status).toBe(404);
+		expect(outcome.body).toEqual({ error: "Attachment not found." });
+	});
+
+	test("returns 404 for a key with no attachment record", async () => {
+		await STORE.write("orphan/orphan.png", new Uint8Array([1]));
+		const outcome = await downloadAttachment(
+			deps(),
+			new Request("http://localhost:3001/api/v1/files/orphan/orphan.png", {
+				headers: { authorization: "Bearer employee-token" },
+			}),
+			"orphan/orphan.png",
+			new URLSearchParams(),
+		);
+		expect(outcome.status).toBe(404);
 	});
 
 	test("asks for a download when ?download=1", async () => {

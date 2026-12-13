@@ -12,7 +12,12 @@ import { eq } from "drizzle-orm";
 import { type AppConfig, loadConfig } from "../config";
 import type { DatabaseHandle } from "../db";
 import { notifications, user } from "../db/schema";
-import { createTestDatabase, type TestDatabase } from "../db/test-db";
+import {
+	createTestDatabase,
+	signUpWithDepartment,
+	TEST_DEPARTMENT_ID,
+	type TestDatabase,
+} from "../db/test-db";
 import { createLogger, type Logger } from "../logging";
 import {
 	createRecordingMailSender,
@@ -66,8 +71,10 @@ function tokenFrom(message: { text: string }): string {
 
 async function createAccount(email: string): Promise<string> {
 	const auth = authWith(createRecordingMailSender());
-	const result = await auth.api.signUpEmail({
-		body: { email, password: PASSWORD, name: "Reset Tester" },
+	const result = await signUpWithDepartment(auth, {
+		email,
+		password: PASSWORD,
+		name: "Reset Tester",
 	});
 	return result.user.id;
 }
@@ -111,10 +118,15 @@ describe("a request whose message was attempted and failed reports failure", () 
 		sender.failNext(new Error("connect ECONNREFUSED 127.0.0.1:1"));
 
 		await expect(
-			requestPasswordReset(authWith(sender), config, {
-				email,
-				redirectTo: "http://localhost:3000/reset-password",
-			}),
+			requestPasswordReset(
+				authWith(sender),
+				db,
+				config,
+				{
+					email,
+					redirectTo: "http://localhost:3000/reset-password",
+				},
+			),
 		).rejects.toThrow(/could not be delivered/);
 	});
 
@@ -128,10 +140,15 @@ describe("a request whose message was attempted and failed reports failure", () 
 
 		let message = "";
 		try {
-			await requestPasswordReset(authWith(sender), config, {
-				email,
-				redirectTo: "http://localhost:3000/reset-password",
-			});
+			await requestPasswordReset(
+				authWith(sender),
+				db,
+				config,
+				{
+					email,
+					redirectTo: "http://localhost:3000/reset-password",
+				},
+			);
 		} catch (error) {
 			message = error instanceof Error ? error.message : String(error);
 		}
@@ -154,10 +171,15 @@ describe("an address with no account stays neutral", () => {
 		const sender = createRecordingMailSender();
 		const before = await mailAttempts();
 
-		const result = await requestPasswordReset(authWith(sender), config, {
-			email: "nobody-here@example.test",
-			redirectTo: "http://localhost:3000/reset-password",
-		});
+		const result = await requestPasswordReset(
+			authWith(sender),
+			db,
+			config,
+			{
+				email: "nobody-here@example.test",
+				redirectTo: "http://localhost:3000/reset-password",
+			},
+		);
 
 		expect(result).toBe(true);
 		// The transport was never invoked, and nothing was recorded for it.
@@ -173,10 +195,15 @@ describe("no mail endpoint configured", () => {
 		const before = await mailAttempts();
 
 		await expect(
-			requestPasswordReset(authWith(sender), withoutMail, {
-				email,
-				redirectTo: "http://localhost:3000/reset-password",
-			}),
+			requestPasswordReset(
+				authWith(sender),
+				db,
+				withoutMail,
+				{
+					email,
+					redirectTo: "http://localhost:3000/reset-password",
+				},
+			),
 		).rejects.toThrow(/no mail sender is configured/);
 
 		expect(sender.sent).toHaveLength(0);
@@ -192,10 +219,15 @@ describe("the hook completes before the request returns", () => {
 		// If delivery moved off the awaited path, the row would still be PENDING
 		// here and the honest-outcome guarantee would silently stop holding.
 		const sender = createRecordingMailSender();
-		const result = await requestPasswordReset(authWith(sender), config, {
-			email,
-			redirectTo: "http://localhost:3000/reset-password",
-		});
+		const result = await requestPasswordReset(
+			authWith(sender),
+			db,
+			config,
+			{
+				email,
+				redirectTo: "http://localhost:3000/reset-password",
+			},
+		);
 		expect(result).toBe(true);
 
 		const rows = await db
@@ -215,7 +247,7 @@ describe("the composed link is the one the reset endpoint accepts", () => {
 
 		const sender = createRecordingMailSender();
 		const auth = authWith(sender);
-		await requestPasswordReset(auth, config, {
+		await requestPasswordReset(auth, db, config, {
 			email,
 			redirectTo: "http://localhost:3000/reset-password",
 		});
@@ -277,7 +309,7 @@ describe("an invalid or expired token is a validation failure", () => {
 
 		const sender = createRecordingMailSender();
 		const auth = authWith(sender);
-		await requestPasswordReset(auth, config, {
+		await requestPasswordReset(auth, db, config, {
 			email,
 			redirectTo: "http://localhost:3000/reset-password",
 		});
@@ -336,7 +368,7 @@ describe("the delivery outcome is recorded", () => {
 		const sender = createRecordingMailSender();
 		const { auth, lines } = authWithLogging(sender);
 
-		await requestPasswordReset(auth, config, {
+		await requestPasswordReset(auth, db, config, {
 			email,
 			redirectTo: "http://localhost:3000/reset-password",
 		});
@@ -361,7 +393,7 @@ describe("the delivery outcome is recorded", () => {
 		const { auth, lines } = authWithLogging(sender);
 
 		await expect(
-			requestPasswordReset(auth, config, {
+			requestPasswordReset(auth, db, config, {
 				email,
 				redirectTo: "http://localhost:3000/reset-password",
 			}),
@@ -385,7 +417,7 @@ describe("the delivery outcome is recorded", () => {
 		const { auth, lines } = authWithLogging(sender);
 		const before = await mailAttempts();
 
-		await requestPasswordReset(auth, config, {
+		await requestPasswordReset(auth, db, config, {
 			email,
 			redirectTo: "http://localhost:3000/reset-password",
 		});
@@ -401,7 +433,7 @@ describe("the delivery outcome is recorded", () => {
 		const sender = createRecordingMailSender();
 		const { auth, lines } = authWithLogging(sender);
 
-		await requestPasswordReset(auth, config, {
+		await requestPasswordReset(auth, db, config, {
 			email: "nobody-recorded@example.test",
 			redirectTo: "http://localhost:3000/reset-password",
 		});

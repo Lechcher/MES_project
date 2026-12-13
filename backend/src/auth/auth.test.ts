@@ -10,8 +10,23 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { type AppConfig, loadConfig } from "../config";
 import type { DatabaseHandle } from "../db";
-import { departments, roles, user, userRoles } from "../db/schema";
-import { createTestDatabase, type TestDatabase } from "../db/test-db";
+import {
+	account,
+	departments,
+	permissions,
+	rolePermissions,
+	roles,
+	user,
+	userPermissions,
+	userRoles,
+} from "../db/schema";
+import { PERMISSION_SEED, permissionsForRole } from "../db/permission-matrix";
+import {
+	createTestDatabase,
+	signUpWithDepartment,
+	TEST_DEPARTMENT_ID,
+	type TestDatabase,
+} from "../db/test-db";
 import {
 	type Auth,
 	createAuth,
@@ -36,8 +51,10 @@ async function createAccount(
 	email: string,
 	options: { roleCode?: string | null; isActive?: boolean } = {},
 ): Promise<string> {
-	const result = await auth.api.signUpEmail({
-		body: { email, password: PASSWORD, name: `User ${email}` },
+	const result = await signUpWithDepartment(auth, {
+		email,
+		password: PASSWORD,
+		name: `User ${email}`,
 	});
 	const userId = result.user.id;
 
@@ -118,6 +135,60 @@ describe("account creation", () => {
 
 	test("returns null for a missing account", async () => {
 		expect(await loadViewer(db, crypto.randomUUID())).toBeNull();
+	});
+
+	test("resolves the effective permission set from the matrix and the overrides", async () => {
+		// The role carries the documented default grants.
+		const [employeeRole] = await db
+			.select()
+			.from(roles)
+			.where(eq(roles.code, "EMPLOYEE"))
+			.limit(1);
+		for (const permission of PERMISSION_SEED) {
+			await db
+				.insert(permissions)
+				.values({ id: `perm-${permission.code}`, ...permission })
+				.onConflictDoNothing();
+		}
+		for (const code of permissionsForRole("EMPLOYEE")) {
+			await db
+				.insert(rolePermissions)
+				.values({
+					id: crypto.randomUUID(),
+					roleId: employeeRole?.id ?? "",
+					permissionId: `perm-${code}`,
+				})
+				.onConflictDoNothing();
+		}
+
+		const userId = await createAccount("overrides@example.test", {
+			roleCode: "EMPLOYEE",
+		});
+		const plain = await loadViewer(db, userId);
+		expect(plain?.permissions?.has("jobs.ticket.cancel")).toBe(true);
+		expect(plain?.permissions?.has("bug-reports.review.read")).toBe(false);
+		expect(plain?.roleGrants?.get("EMPLOYEE")?.codes.has("jobs.ticket.cancel")).toBe(true);
+
+		// A deny removes the role's grant; a grant adds a code the role lacks.
+		await db.insert(userPermissions).values([
+			{
+				id: crypto.randomUUID(),
+				userId,
+				permissionId: "perm-jobs.ticket.cancel",
+				effect: "DENY",
+				setBy: null,
+			},
+			{
+				id: crypto.randomUUID(),
+				userId,
+				permissionId: "perm-bug-reports.review.read",
+				effect: "GRANT",
+				setBy: null,
+			},
+		]);
+		const overridden = await loadViewer(db, userId);
+		expect(overridden?.permissions?.has("jobs.ticket.cancel")).toBe(false);
+		expect(overridden?.permissions?.has("bug-reports.review.read")).toBe(true);
 	});
 });
 
@@ -211,10 +282,16 @@ describe("password change", () => {
 
 		const headers = new Headers({ authorization: `Bearer ${token}` });
 		expect(
-			await changePassword(auth, headers, {
-				currentPassword: PASSWORD,
-				newPassword: NEW_PASSWORD,
-			}),
+			await changePassword(
+				auth,
+				db,
+				headers,
+				{
+					currentPassword: PASSWORD,
+					newPassword: NEW_PASSWORD,
+				},
+				email,
+			),
 		).toBe(true);
 
 		const reissued = await signIn(auth, db, {
@@ -237,10 +314,16 @@ describe("password change", () => {
 		const headers = new Headers({ authorization: `Bearer ${token}` });
 
 		await expect(
-			changePassword(auth, headers, {
-				currentPassword: "wrong-current",
-				newPassword: NEW_PASSWORD,
-			}),
+			changePassword(
+				auth,
+				db,
+				headers,
+				{
+					currentPassword: "wrong-current",
+					newPassword: NEW_PASSWORD,
+				},
+				email,
+			),
 		).rejects.toBeDefined();
 	});
 });
@@ -273,6 +356,7 @@ describe("administrative password reset", () => {
 			name: "Orphan",
 			email: `orphan-${orphanId}@example.test`,
 			userCode: `OR-${orphanId.slice(0, 6)}`,
+			departmentId,
 			isActive: true,
 			emailVerified: true,
 		});

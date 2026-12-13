@@ -5,7 +5,12 @@ import createNextIntlPlugin from "next-intl/plugin";
 
 const projectRoot = join(__dirname);
 
-const allowedDevOrigins = ["mes.localhost:3000"];
+// Loopback hostnames the dev server accepts cross-origin requests from.
+// `mes.localhost` and `telegram-web.localhost` are distinct origins from
+// `localhost` that resolve to the same dev server — the Telegram Web client
+// iframe is served from the latter so its session material stays off the
+// MES origin (see frontend/.env.example, NEXT_PUBLIC_TELEGRAM_WEB_ORIGIN).
+const allowedDevOrigins = ["mes.localhost:3000", "telegram-web.localhost:3000"];
 
 const nextConfig: NextConfig = {
   allowedDevOrigins,

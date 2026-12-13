@@ -9,6 +9,7 @@
 
 import type { Composer } from "grammy";
 import { verifyCredentials } from "../../auth";
+import { checkThrottle, recordFailure, recordSuccess } from "../../auth/throttle";
 import type { AppConfig } from "../../config";
 import type { DatabaseHandle } from "../../db";
 import { createContext } from "../../graphql/context";

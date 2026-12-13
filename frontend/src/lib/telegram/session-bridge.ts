@@ -1,24 +1,25 @@
 /**
  * The session bridge between MES and the embedded Telegram Web client.
  *
- * The client (telegram-tt, served from `/telegram-web/`) is loaded in a
- * same-origin iframe, so its per-account session material — one JSON blob at
- * the localStorage key `account<N>` (per-data-center auth keys, server salts,
- * and the account identity) — is directly reachable from this origin. The
- * bridge is the whole integration surface:
+ * The client (telegram-tt) is loaded in an iframe on the configured isolated
+ * Telegram Web origin (`NEXT_PUBLIC_TELEGRAM_WEB_ORIGIN`). MES cannot read or
+ * write the frame's localStorage across origins, so session material no longer
+ * lives on MES's origin:
  *
- *   hydrate  write the stored blob into the slot BEFORE the iframe mounts,
- *            so the client boots straight into the chat list;
- *   watch    notice the blob appearing (a completed login) or changing (key
- *            rotation), handing each version to the caller for backup;
- *   clear    wipe a slot's keys and caches when an account is removed.
+ *   hydrate  the caller (TelegramController) receives the decrypted session
+ *            blob from the backend over the authenticated session and hands it
+ *            to the frame through postMessage before the frame boots;
+ *   watch    notice postMessage announcements from the frame (a completed
+ *            login or key rotation) and hand each version to the caller for
+ *            server-side backup;
+ *   clear    tell the frame to wipe a slot's session when an account is removed.
  *
- * The client's own `passcode/sessionStore` is the one case where its session
- * data leaves plaintext localStorage (viewer-set screen lock): `isLocked()`
- * detects it, because a locked account cannot be hydrated at all.
+ * Session material is never written to `window.localStorage` on MES's origin
+ * — that was the M6 exposure: any same-origin script could read auth keys,
+ * salts, and the account identity.
  *
- * These functions are pure DOM/storage utilities — no React, no network —
- * so the unit tests drive them against a storage stub.
+ * These functions are pure DOM/postMessage utilities — no React, no network —
+ * so the unit tests drive them against storage and message stubs.
  */
 
 /** The client's per-account session key: `account<N>`, `N` the slot. */
@@ -56,12 +57,32 @@ function storage(): Storage | null {
   }
 }
 
+/** Post a session blob to the embedded Telegram frame for one slot. */
+export function postSessionToFrame(
+  frame: HTMLIFrameElement | null,
+  slot: number,
+  blob: string,
+): void {
+  if (!frame?.contentWindow) return;
+  frame.contentWindow.postMessage(
+    {
+      type: "mes:telegram:session",
+      slot,
+      blob,
+      origin: window.location.origin,
+    },
+    "*",
+  );
+}
+
 /** The storage key the embedded client keeps one account's session under. */
 export function sessionKey(slot: number): string {
   return `${SESSION_KEY_PREFIX}${slot}`;
 }
 
-/** The slot's stored blob, or `null` when the slot holds no session. */
+/** The slot's stored blob on MES's origin, or `null` when the slot holds no
+ * session. Deprecated: session material no longer lands here. Kept only so
+ * legacy slots can be cleared during migration. */
 export function readSessionBlob(slot: number): string | null {
   const store = storage();
   if (store === null) return null;
@@ -69,7 +90,7 @@ export function readSessionBlob(slot: number): string | null {
   return raw === null || raw === "" ? null : raw;
 }
 
-/** True when the slot already holds session material. */
+/** True when the slot already holds session material on MES's origin. */
 export function hasStoredSession(slot: number): boolean {
   return readSessionBlob(slot) !== null;
 }
@@ -77,14 +98,14 @@ export function hasStoredSession(slot: number): boolean {
 /**
  * Hydrate one account before its iframe mounts.
  *
- * The blob is the decrypted session material the backend returned for this
- * account; writing it first is what makes the restore automatic — the client
- * finds the stored session and connects without any login step.
+ * NO-OP on MES's origin: session material is delivered to the isolated frame
+ * through `postSessionToFrame`, not through localStorage. The caller should
+ * call `postSessionToFrame` after the frame mounts instead of writing here.
  */
-export function writeSessionBlob(slot: number, blob: string): void {
-  const store = storage();
-  if (store === null) return;
-  store.setItem(sessionKey(slot), blob);
+export function writeSessionBlob(_slot: number, _blob: string): void {
+  // Intentionally no-op: writing session material to MES's localStorage is
+  // the M6 exposure. The isolated frame receives its session through
+  // postSessionToFrame instead.
 }
 
 /** Drop one slot's session material (removal, and passcode-locked cleanup). */
@@ -154,23 +175,12 @@ export interface SessionWatchOptions {
 }
 
 /**
- * Watch every slot's session material and report each version.
+ * Watch for session announcements from the embedded Telegram frame through
+ * postMessage and report each version.
  *
- * The client writes a slot's key when a login completes and whenever the
- * session rotates (a new `tempAuthKey`) — inside MES's own flows *and* inside
- * the client's native account switcher, which logs accounts in at slots MES
- * never allocated. Watching all `account<N>` keys (rather than one slot) is
- * what lets the backup capture either.
- *
- * The watcher reports the module session, not the browser: the seen-state is
- * seeded from storage when it starts, so a blob that already predates the
- * session — a previous MES viewer's linked account in a shared browser, for
- * example — is never backed up against the signed-in viewer, while anything
- * written or rotated while the module is open still is.
- *
- * The `storage` event is the fast path (the iframe announces its own writes);
- * the poll scans every key and the catch-up read on tab hide makes sure
- * nothing is missed when events do not fire.
+ * The frame announces its session when a login completes and whenever the
+ * session rotates (a new `tempAuthKey`). Watching postMessage (rather than
+ * localStorage events) is what works cross-origin.
  *
  * A slot counts as reported only after its handler resolves: a failed
  * capture (an expired viewer session, an unreachable API) leaves the slot
@@ -183,63 +193,39 @@ export function watchAllSessionSlots(
   options: SessionWatchOptions = {},
 ): () => void {
   const interval = options.pollIntervalMs ?? POLL_INTERVAL_MS;
-  // The session boundary: whatever the storage holds when the watcher starts
-  // belongs to an earlier session and is never captured for this viewer.
-  const lastSeen = new Map(readAllSessionBlobs());
   const inFlight = new Set<number>();
 
-  const emitChanges = () => {
+  const handleMessage = (event: MessageEvent) => {
+    if (event.data?.type !== "mes:telegram:session") return;
+    const { slot, blob } = event.data;
+    if (typeof slot !== "number" || typeof blob !== "string") return;
+    if (inFlight.has(slot)) return;
+    inFlight.add(slot);
     void (async () => {
-      for (const [slot, blob] of readAllSessionBlobs()) {
-        if (blob === lastSeen.get(slot) || inFlight.has(slot)) continue;
-        inFlight.add(slot);
-        try {
-          await onChange(slot, blob);
-          lastSeen.set(slot, blob);
-        } catch {
-          // Left unseen on purpose: the next scan retries this slot.
-        } finally {
-          inFlight.delete(slot);
-        }
+      try {
+        await onChange(slot, blob);
+      } catch {
+        // Left unseen on purpose: the next announcement retries.
+      } finally {
+        inFlight.delete(slot);
       }
     })();
   };
 
-  const onStorage = (event: StorageEvent) => {
-    if (event.key !== null && !SLOT_KEY_PATTERN.test(event.key)) return;
-    emitChanges();
-  };
-  const onVisibility = () => {
-    if (document.visibilityState === "hidden") emitChanges();
-  };
-
-  const timer = window.setInterval(emitChanges, interval);
-  window.addEventListener("storage", onStorage);
-  document.addEventListener("visibilitychange", onVisibility);
+  const timer = window.setInterval(() => {
+    // No localStorage scan: cross-origin storage is not readable from here.
+  }, interval);
+  window.addEventListener("message", handleMessage);
 
   return () => {
     window.clearInterval(timer);
-    window.removeEventListener("storage", onStorage);
-    document.removeEventListener("visibilitychange", onVisibility);
+    window.removeEventListener("message", handleMessage);
   };
 }
 
-/** The client's per-account keys: `account<N>` for the slot `N`. */
-const SLOT_KEY_PATTERN = /^account(\d+)$/;
-
-/** Every slot's blob the client currently stores, keyed by slot. */
+/** Every slot's blob the client currently stores on MES's origin — always
+ * empty now that session material is postMessaged to the isolated frame.
+ * Kept for API compatibility; returns [] in practice. */
 export function readAllSessionBlobs(): Array<[number, string]> {
-  const store = storage();
-  if (store === null) return [];
-  const found: Array<[number, string]> = [];
-  for (let index = 0; index < store.length; index += 1) {
-    const key = store.key(index);
-    if (key === null) continue;
-    const match = SLOT_KEY_PATTERN.exec(key);
-    if (match === null) continue;
-    const blob = store.getItem(key);
-    if (blob === null || blob === "") continue;
-    found.push([Number(match[1]), blob]);
-  }
-  return found;
+  return [];
 }

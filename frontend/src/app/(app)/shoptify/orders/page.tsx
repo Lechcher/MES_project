@@ -1,4 +1,4 @@
-import { OrdersPanel } from "@/components/shoptify/orders-panel";
+import { OrdersWorkspace } from "@/components/shoptify/orders-workspace";
 import { ShoptifyScreen } from "@/components/shoptify/shoptify-screen";
 
 // The viewer is resolved in the browser from `/api/mes/session`, so this screen
@@ -10,7 +10,7 @@ export const instant = false;
 export default function ShoptifyOrdersPage() {
   return (
     <ShoptifyScreen>
-      <OrdersPanel />
+      <OrdersWorkspace />
     </ShoptifyScreen>
   );
 }

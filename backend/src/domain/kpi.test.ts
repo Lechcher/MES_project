@@ -85,11 +85,7 @@ async function seedDepartment(db: DatabaseHandle, id: string, code: string) {
 	await db.insert(departments).values({ id, code, name: `${code} Dept` });
 }
 
-async function seedUser(
-	db: DatabaseHandle,
-	id: string,
-	departmentId: string | null,
-) {
+async function seedUser(db: DatabaseHandle, id: string, departmentId: string) {
 	await db.insert(user).values({
 		id,
 		name: `User ${id}`,

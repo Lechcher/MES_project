@@ -2,12 +2,13 @@
 
 import Link from "next/link";
 import { useTranslations } from "next-intl";
-import { useState } from "react";
+import { Suspense } from "react";
 import { ApprovalBoard } from "@/components/planning/approval-board";
 import { AttendanceSummary } from "@/components/planning/attendance-summary";
 import { LeaveRequestsSection } from "@/components/planning/leave-requests";
 import { ScheduleView } from "@/components/planning/schedule/schedule-view";
 import { AppPageHeader } from "@/components/shared/app-page-header";
+import { LoadingState } from "@/components/shared/query-states";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useDomainLabels } from "@/lib/mes/i18n/labels";
@@ -17,17 +18,32 @@ import {
 } from "@/lib/mes/queries/access";
 import type { RoleCode } from "@/lib/mes/queries/types";
 import { useRoleCode, useViewer } from "@/lib/mes/session";
+import { useTabNavigation } from "@/lib/mes/use-tab-navigation";
+
+type PlanningTab = "calendar" | "leave" | "board" | "attendance";
 
 /**
  * Planning & Attendance: the Schedule, leave requests, the role-gated
  * Approval Board, and the attendance/leave-fund summary.
  */
 export function PlanningView() {
+  return (
+    <Suspense fallback={<LoadingState rows={4} />}>
+      <PlanningViewInner />
+    </Suspense>
+  );
+}
+
+function PlanningViewInner() {
   const t = useTranslations("planning.view");
   const labels = useDomainLabels();
   const viewer = useViewer();
   const role = useRoleCode() as RoleCode | null;
-  const [tab, setTab] = useState("calendar");
+  const { activeTab, selectTab } = useTabNavigation<PlanningTab>(
+    viewer,
+    "planning",
+  );
+  const tab = activeTab ?? "calendar";
 
   if (!viewer) return null;
 
@@ -51,7 +67,10 @@ export function PlanningView() {
         }
       />
 
-      <Tabs value={tab} onValueChange={(value) => setTab(String(value))}>
+      <Tabs
+        value={tab}
+        onValueChange={(value) => selectTab(value as PlanningTab)}
+      >
         <TabsList variant="line">
           <TabsTrigger value="calendar">{t("tabCalendar")}</TabsTrigger>
           <TabsTrigger value="leave">{t("tabLeave")}</TabsTrigger>

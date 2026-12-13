@@ -52,7 +52,7 @@ async function seedRole(code: RoleCode): Promise<string> {
 async function seedUser(
 	id: string,
 	roleCodes: RoleCode[],
-	departmentId: string | null,
+	departmentId: string,
 ): Promise<Viewer> {
 	await db.insert(userTable).values({
 		id,

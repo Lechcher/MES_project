@@ -10,8 +10,12 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { type Auth, createAuth } from "../auth";
 import { type AppConfig, loadConfig } from "../config";
 import type { DatabaseHandle } from "../db";
-import { roles, session, user, userRoles } from "../db/schema";
-import { createTestDatabase, type TestDatabase } from "../db/test-db";
+import { roles, session, user, userPermissions, userRoles } from "../db/schema";
+import {
+	createTestDatabase,
+	insertRoleWithDefaultGrants,
+	type TestDatabase,
+} from "../db/test-db";
 import { executeGraphQL } from "./index";
 
 let testDb: TestDatabase;
@@ -53,11 +57,9 @@ beforeAll(async () => {
 	auth = createAuth(db, config);
 
 	const departmentId = crypto.randomUUID();
-	await db.insert(roles).values({
-		id: crypto.randomUUID(),
-		code: "EMPLOYEE",
-		name: "Employee",
-	});
+	// The role carries its documented default grants: authorization reads
+	// the permission matrix, so a grant-less role would grant nothing.
+	await insertRoleWithDefaultGrants(db, "EMPLOYEE");
 
 	// The department table is required by the user's foreign key.
 	const { departments } = await import("../db/schema");
@@ -128,6 +130,62 @@ describe("request and response envelope", () => {
 		expect(data.viewer.user.userCode).toBe("T-0001");
 		expect(data.viewer.user.department?.code).toBe("ENG");
 		expect(data.viewer.user.roles.map((r) => r.code)).toEqual(["EMPLOYEE"]);
+	});
+
+	test("the viewer exposes the effective permission codes the server enforces", async () => {
+		const result = await execute(
+			{ query: "query { viewer { permissionCodes } }" },
+			token,
+		);
+		expect(result.errors).toBeUndefined();
+		const codes = (result.data as { viewer: { permissionCodes: string[] } })
+			.viewer.permissionCodes;
+		// The viewer holds the EMPLOYEE role's documented grants.
+		expect(codes).toContain("jobs.ticket.view");
+		expect(codes).toContain("jobs.ticket.cancel");
+		// ...and not a capability the role does not grant.
+		expect(codes).not.toContain("settings.rbac.manage");
+	});
+
+	test("an override moves the viewer's codes and the next operation alike", async () => {
+		// Deny the role's cancel grant and grant review read directly.
+		await db.insert(userPermissions).values([
+			{
+				id: crypto.randomUUID(),
+				userId: VIEWER_ID,
+				permissionId: "perm-jobs.ticket.cancel",
+				effect: "DENY",
+				setBy: null,
+			},
+			{
+				id: crypto.randomUUID(),
+				userId: VIEWER_ID,
+				permissionId: "perm-bug-reports.review.read",
+				effect: "GRANT",
+				setBy: null,
+			},
+		]);
+		const codes = (
+			(await execute({ query: "query { viewer { permissionCodes } }" }, token))
+				.data as { viewer: { permissionCodes: string[] } }
+		).viewer.permissionCodes;
+		expect(codes).not.toContain("jobs.ticket.cancel");
+		expect(codes).toContain("bug-reports.review.read");
+
+		// The very next operation follows the same set: the denied cancel is
+		// refused, the granted review read is permitted.
+		const denied = await execute(
+			{
+				query: `mutation { cancelTask(input: { taskId: "t-1", reason: "test" }) { id } }`,
+			},
+			token,
+		);
+		expect(denied.errors?.[0]?.extensions?.code).toBe("FORBIDDEN");
+		const allowed = await execute(
+			{ query: "{ bugReports { nodes { id } } }" },
+			token,
+		);
+		expect(allowed.errors).toBeUndefined();
 	});
 
 	test("accepts variables and an operationName", async () => {

@@ -25,8 +25,8 @@ import {
 	rejectViolationTicket,
 	submitViolationTicket,
 	type ViolationTicketFilter,
-	violationTicketById,
 	type ViolationTicketView,
+	violationTicketById,
 } from "../../domain/violations";
 import { authorize } from "../access";
 import type { ViewerContext } from "../context";

@@ -53,7 +53,12 @@ async function pushWrapperLanguage(
 }
 
 /**
- * Deliver one message to every linked, push-enabled chat.
+ * Deliver one message to a specific recipient's linked Telegram chat.
+ *
+ * When `recipientUserId` is given, only that user's active links receive the
+ * message — a notification never broadcasts to every linked chat. When
+ * omitted, all active links receive it (legacy broadcast path, kept for
+ * callers that intentionally fan out).
  *
  * The bot's global push-alert toggle decides whether this channel is
  * attempted at all; each active link gets the message. The wrapper around the
@@ -66,6 +71,7 @@ async function pushWrapperLanguage(
 export async function deliverTelegramPush(
 	db: DatabaseHandle,
 	text: string,
+	recipientUserId?: string | null,
 ): Promise<{ delivered: boolean; reasons: string[] }> {
 	if (!sender) {
 		return { delivered: false, reasons: ["Telegram push is not active."] };
@@ -74,9 +80,21 @@ export async function deliverTelegramPush(
 	const links = await db
 		.select()
 		.from(telegramLinks)
-		.where(and(eq(telegramLinks.isActive, true)));
+		.where(
+			recipientUserId !== null && recipientUserId !== undefined
+				? and(
+						eq(telegramLinks.isActive, true),
+						eq(telegramLinks.userId, recipientUserId),
+				  )
+				: eq(telegramLinks.isActive, true),
+		);
 	if (links.length === 0) {
-		return { delivered: false, reasons: ["No linked Telegram accounts."] };
+		return {
+			delivered: false,
+			reasons: recipientUserId
+				? ["No linked Telegram account for the recipient."]
+				: ["No linked Telegram accounts."],
+		};
 	}
 
 	const reasons: string[] = [];

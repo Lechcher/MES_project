@@ -13,7 +13,11 @@ import { eq } from "drizzle-orm";
 import { ConfigurationError, loadConfig } from "../config";
 import type { DatabaseHandle } from "../db";
 import { systemAuditLogs, telegramAccounts, user } from "../db/schema";
-import { createTestDatabase, type TestDatabase } from "../db/test-db";
+import {
+	createTestDatabase,
+	TEST_DEPARTMENT_ID,
+	type TestDatabase,
+} from "../db/test-db";
 import type { Viewer, ViewerContext } from "../graphql/context";
 import { toGraphQLError } from "../graphql/errors";
 import {
@@ -78,6 +82,7 @@ async function seedUser(db: DatabaseHandle, id: string): Promise<void> {
 		email: `${id}@mes.local`,
 		emailVerified: true,
 		userCode: `U-${id}`,
+		departmentId: TEST_DEPARTMENT_ID,
 	});
 }
 

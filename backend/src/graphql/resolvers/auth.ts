@@ -80,11 +80,14 @@ const queryResolvers: Record<string, Resolver> = {
 			user: toUser(row),
 			session: {
 				id: ctx.session.id,
-				token: ctx.session.token,
+				// The bearer token is issued at login and delivered once; it is
+				// not re-echoed on viewer reads so a logged response or Sentry
+				// event cannot carry it a second time.
 				expiresAt: ctx.session.expiresAt,
 				ipAddress: ctx.session.ipAddress,
 				userAgent: ctx.session.userAgent,
 			},
+			permissionCodes: [...(ctx.viewer.permissions ?? [])],
 		};
 	},
 };
@@ -95,10 +98,15 @@ const mutationResolvers: Record<string, Resolver> = {
 		args: { input: { email: string; password: string } },
 		{ ctx, auth }: AuthContextValue,
 	) => {
-		const result = await signIn(auth, ctx.db, {
-			email: args.input.email,
-			password: args.input.password,
-		});
+		const result = await signIn(
+			auth,
+			ctx.db,
+			{
+				email: args.input.email,
+				password: args.input.password,
+			},
+			ctx.session?.ipAddress ?? null,
+		);
 
 		const [userRow] = await ctx.db
 			.select()
@@ -126,7 +134,11 @@ const mutationResolvers: Record<string, Resolver> = {
 
 		return {
 			session: sessionShape,
-			viewer: { user: toUser(userRow), session: sessionShape },
+			viewer: {
+				user: toUser(userRow),
+				session: sessionShape,
+				permissionCodes: [...(result.viewer.permissions ?? [])],
+			},
 		};
 	},
 
@@ -140,10 +152,16 @@ const mutationResolvers: Record<string, Resolver> = {
 		args: { email: string },
 		{ ctx, auth }: AuthContextValue,
 	) => {
-		return requestPasswordReset(auth, ctx.config, {
-			email: args.email,
-			redirectTo: `${ctx.config.webOrigin}/reset-password`,
-		});
+		return requestPasswordReset(
+			auth,
+			ctx.db,
+			ctx.config,
+			{
+				email: args.email,
+				redirectTo: `${ctx.config.webOrigin}/reset-password`,
+			},
+			ctx.session.ipAddress,
+		);
 	},
 
 	resetPassword: async (
@@ -163,10 +181,17 @@ const mutationResolvers: Record<string, Resolver> = {
 		{ ctx, auth }: AuthContextValue,
 	) => {
 		const viewer = requireViewer(ctx);
-		const changed = await changePassword(auth, headersFrom(ctx), {
-			currentPassword: args.input.currentPassword,
-			newPassword: args.input.newPassword,
-		});
+		const changed = await changePassword(
+			auth,
+			ctx.db,
+			headersFrom(ctx),
+			{
+				currentPassword: args.input.currentPassword,
+				newPassword: args.input.newPassword,
+			},
+			viewer.email,
+			ctx.session.ipAddress,
+		);
 		await recordCredentialChangeAudit(ctx, {
 			action: SETTINGS_AUDIT_ACTIONS.USER_PASSWORD_CHANGE,
 			userId: viewer.id,

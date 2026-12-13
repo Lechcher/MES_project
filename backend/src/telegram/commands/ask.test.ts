@@ -26,7 +26,11 @@ import {
 	telegramAiUsage,
 	user as userTable,
 } from "../../db/schema";
-import { createTestDatabase, type TestDatabase } from "../../db/test-db";
+import {
+	createTestDatabase,
+	TEST_DEPARTMENT_ID,
+	type TestDatabase,
+} from "../../db/test-db";
 import {
 	createContext,
 	type Viewer,
@@ -110,6 +114,7 @@ async function seedUser(id: string): Promise<Viewer> {
 		email: `${id}@mes.local`,
 		emailVerified: true,
 		userCode: `U-${id}`,
+		departmentId: TEST_DEPARTMENT_ID,
 	});
 	return {
 		id,

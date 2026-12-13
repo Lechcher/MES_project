@@ -145,9 +145,23 @@ export function createBugReportTools(api: BugReportApi): BugReportTool[] {
       name: "claim_bug_report",
       title: "Claim a bug report for fixing",
       description:
-        "Claim an OPEN bug report, moving it to IN_PROGRESS with your principal recorded as its claimant. Requires review permissions. A report that is already claimed or fixed fails with STATE_TRANSITION_INVALID.",
-      inputSchema: z.object({ id: z.string().describe("The report's id.") }),
-      handler: async (args: { id: string }) => {
+        "Claim an OPEN bug report, moving it to IN_PROGRESS with your principal recorded as its claimant. Requires review permissions. A report that is already claimed or fixed fails with STATE_TRANSITION_INVALID. The `confirm` field is required: it must be the string `claim:<reportId>` and represents the human's explicit approval of this mutation — protocol receipt alone is not proof of human approval.",
+      inputSchema: z.object({
+        id: z.string().describe("The report's id."),
+        confirm: z
+          .string()
+          .describe(
+            'Explicit human-approval token: must equal `claim:<reportId>` (e.g. `claim:abc-123`).',
+          ),
+      }),
+      handler: async (args: { id: string; confirm: string }) => {
+        const expected = `claim:${args.id}`;
+        if (args.confirm !== expected) {
+          return toolError({
+            code: "VALIDATION_FAILED",
+            message: `Confirmation token mismatch: expected ${expected}.`,
+          });
+        }
         try {
           return toolResult(reportPayload(await api.claimReport(args.id)));
         } catch (cause) {
@@ -160,7 +174,7 @@ export function createBugReportTools(api: BugReportApi): BugReportTool[] {
       name: "resolve_bug_report",
       title: "Resolve a bug report with its fix record",
       description:
-        "Resolve a bug report, recording the fix's title, what was fixed, and the attachment ids of the after-fix images. Requires review permissions. The after-fix images must already be uploaded to the caller's pending slot on the files route; a report already fixed fails with STATE_TRANSITION_INVALID, and an incomplete fix record with VALIDATION_FAILED.",
+        "Resolve a bug report, recording the fix's title, what was fixed, and the attachment ids of the after-fix images. Requires review permissions. The after-fix images must already be uploaded to the caller's pending slot on the files route; a report already fixed fails with STATE_TRANSITION_INVALID, and an incomplete fix record with VALIDATION_FAILED. The `confirm` field is required: it must be the string `resolve:<reportId>` and represents the human's explicit approval of this mutation.",
       inputSchema: z.object({
         id: z.string().describe("The report's id."),
         fixedTitle: z.string().describe("The fix record's title."),
@@ -168,13 +182,26 @@ export function createBugReportTools(api: BugReportApi): BugReportTool[] {
         afterFixAttachmentIds: z
           .array(z.string())
           .describe("Attachment ids of the after-fix images."),
+        confirm: z
+          .string()
+          .describe(
+            'Explicit human-approval token: must equal `resolve:<reportId>` (e.g. `resolve:abc-123`).',
+          ),
       }),
       handler: async (args: {
         id: string;
         fixedTitle: string;
         fixedContent: string;
         afterFixAttachmentIds: string[];
+        confirm: string;
       }) => {
+        const expected = `resolve:${args.id}`;
+        if (args.confirm !== expected) {
+          return toolError({
+            code: "VALIDATION_FAILED",
+            message: `Confirmation token mismatch: expected ${expected}.`,
+          });
+        }
         try {
           return toolResult(
             reportPayload(

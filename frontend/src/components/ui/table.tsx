@@ -2,6 +2,7 @@
 
 import { cn } from "cn";
 import * as React from "react";
+import { computeHeaderShift, parseTranslateY } from "./table-header-park";
 import { deriveColumnLabels } from "./table-labels";
 
 /**
@@ -19,11 +20,13 @@ const TableLabelContext = React.createContext<{
 } | null>(null);
 
 /**
- * Where the shell's sticky navigation ends, so a sticky column header parks
+ * Where the shell's sticky navigation ends, so a parked column header rests
  * below it instead of underneath. The navigation measures 49px; 48px parks the
- * header a hair under its border.
+ * header a hair under its border. The parking itself is driven in JS (see the
+ * effect in `Table`) because CSS `position: sticky` on a `<thead>` parks in
+ * Chromium and WebKit but not in Firefox.
  */
-const SHELL_NAV_TOP = "top-12";
+const SHELL_NAV_TOP_PX = 48;
 
 function cellSpans(cell: Element): boolean {
   const span = Number(cell.getAttribute("colspan") ?? "1");
@@ -32,7 +35,7 @@ function cellSpans(cell: Element): boolean {
 }
 
 function Table({ className, ...props }: React.ComponentProps<"table">) {
-  const wrapperRef = React.useRef<HTMLDivElement | null>(null);
+  const wrapperRef = React.useRef<HTMLElement | null>(null);
   const labelId = React.useId();
   const [hasCaption, setHasCaption] = React.useState(false);
   // The stacked layout waits for its labels: until the derivation has run, the
@@ -70,6 +73,61 @@ function Table({ className, ...props }: React.ComponentProps<"table">) {
     setLabelsReady(true);
   });
 
+  // Park the column header while the page scrolls through a long table.
+  //
+  // The shift is computed per frame instead of relying on CSS `sticky`:
+  // Chromium and WebKit park a sticky `<thead>`, Firefox applies the sticky
+  // offset as an immediate shift — the header lands on the first data row and
+  // never parks — so one explicit mechanism serves every browser identically.
+  React.useEffect(() => {
+    const wrapper = wrapperRef.current;
+    const table = wrapper?.querySelector<HTMLTableElement>(
+      'table[data-slot="table"]',
+    );
+    const header = table?.querySelector<HTMLElement>(
+      'thead[data-slot="table-header"]',
+    );
+    if (!table || !header) return;
+
+    let frame = 0;
+    const park = () => {
+      frame = 0;
+      // A hidden header (the stacked layout) and a header with no layout box
+      // have nothing to park.
+      if (!header.offsetParent) return;
+      const scrollY = window.scrollY;
+      const headerRect = header.getBoundingClientRect();
+      // The rendered top includes the shift a previous frame applied, so the
+      // natural document position is recovered by subtracting it back out.
+      const current = parseTranslateY(header.style.transform);
+      const shift = computeHeaderShift({
+        parkOffsetPx: SHELL_NAV_TOP_PX,
+        headerTop: headerRect.top + scrollY - current,
+        headerHeight: headerRect.height,
+        tableBottom: table.getBoundingClientRect().bottom + scrollY,
+        scrollY,
+      });
+      if (shift !== current) {
+        header.style.transform = shift === 0 ? "" : `translateY(${shift}px)`;
+      }
+    };
+    // One coalesced frame per burst of scroll events; scroll is passive so
+    // the listener never delays the browser's own scrolling.
+    const schedule = () => {
+      if (frame === 0) frame = window.requestAnimationFrame(park);
+    };
+
+    window.addEventListener("scroll", schedule, { passive: true });
+    window.addEventListener("resize", schedule);
+    park();
+    return () => {
+      window.removeEventListener("scroll", schedule);
+      window.removeEventListener("resize", schedule);
+      if (frame !== 0) window.cancelAnimationFrame(frame);
+      header.style.transform = "";
+    };
+  });
+
   const labelledBy = hasCaption ? labelId : undefined;
 
   return (
@@ -79,11 +137,11 @@ function Table({ className, ...props }: React.ComponentProps<"table">) {
         registerCaption: () => setHasCaption(true),
       }}
     >
-      <div
+      <section
         ref={wrapperRef}
         data-slot="table-container"
         data-labels={labelsReady ? "ready" : undefined}
-        role="region"
+        // biome-ignore lint/a11y/noNoninteractiveTabindex: the overflow region is keyboard-reachable for scrolling wide tables.
         tabIndex={0}
         aria-labelledby={labelledBy}
         // `overflow-x-auto` alone would normalize `overflow-y` to `auto`, which
@@ -105,7 +163,7 @@ function Table({ className, ...props }: React.ComponentProps<"table">) {
           )}
           {...props}
         />
-      </div>
+      </section>
     </TableLabelContext.Provider>
   );
 }
@@ -117,9 +175,11 @@ function TableHeader({ className, ...props }: React.ComponentProps<"thead">) {
       className={cn(
         "[&_tr]:border-b",
         // The header row stays visible while the page scrolls through a long
-        // table, parked below the shell's sticky navigation; the header cells
-        // carry an opaque background so rows do not show through.
-        `sticky ${SHELL_NAV_TOP} z-1`,
+        // table, parked below the shell's sticky navigation by the effect in
+        // `Table`; `z-1` keeps it above the rows that scroll beneath it, and
+        // the header cells carry an opaque background so rows do not show
+        // through.
+        "z-1",
         "@max-[600px]:group-data-[labels=ready]/table:hidden",
         className,
       )}

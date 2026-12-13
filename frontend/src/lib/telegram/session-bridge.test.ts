@@ -1,10 +1,11 @@
 /**
- * Session bridge tests — the MES ↔ embedded-client storage seam.
+ * Session bridge tests — the MES ↔ embedded Telegram client seam.
  *
- * The bridge is plain DOM/storage code, so these tests run it against a
- * minimal window/document stub rather than a browser. The client's storage
- * contract (`account<N>` session key, the passcode lock key) is what the
- * tests pin: a drift there silently breaks auto-login.
+ * The bridge now keeps session material off MES's origin: MES reads and clears
+ * only legacy localStorage slots, while live sessions travel to the isolated
+ * frame over postMessage. These tests pin that contract with a minimal
+ * window/document stub: no MES write, no localStorage scan, and postMessage
+ * announcements are what the watcher backs up.
  */
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
@@ -55,10 +56,10 @@ function runTimers(): void {
   for (const timer of [...liveTimers.values()]) timer();
 }
 
-/** Storage writes from the "iframe" — announced to the parent like a browser does. */
-function announceIframeWrite(key: string): void {
-  for (const listener of listeners.get("storage") ?? []) {
-    listener({ key, newValue: store.getItem(key) });
+/** A session announcement from the isolated frame, as postMessage delivers it. */
+function announceFrameSession(slot: number, blob: string): void {
+  for (const listener of listeners.get("message") ?? []) {
+    listener({ data: { type: "mes:telegram:session", slot, blob } });
   }
 }
 
@@ -111,27 +112,38 @@ afterEach(() => {
   (globalThis as any).document = undefined;
 });
 
-describe("session key and blob round-trip", () => {
+describe("session material on MES's origin", () => {
   test("uses the client's per-slot key", () => {
     expect(sessionKey(7)).toBe("account7");
   });
 
-  test("writes, reads and clears a slot's blob", () => {
+  test("MES never writes a session blob to its own origin", () => {
+    writeSessionBlob(3, '{"dcId":2}');
     expect(readSessionBlob(3)).toBeNull();
     expect(hasStoredSession(3)).toBe(false);
+  });
 
-    writeSessionBlob(3, '{"dcId":2}');
-    expect(readSessionBlob(3)).toBe('{"dcId":2}');
-    expect(hasStoredSession(3)).toBe(true);
+  test("legacy slots are still readable until cleared", () => {
+    store.setItem("account4", "legacy-blob");
+    expect(readSessionBlob(4)).toBe("legacy-blob");
+    expect(hasStoredSession(4)).toBe(true);
 
-    clearSessionBlob(3);
-    expect(readSessionBlob(3)).toBeNull();
+    clearSessionBlob(4);
+    expect(readSessionBlob(4)).toBeNull();
   });
 
   test("an empty stored value reads as no session", () => {
-    store.setItem("account4", "");
-    expect(readSessionBlob(4)).toBeNull();
-    expect(hasStoredSession(4)).toBe(false);
+    store.setItem("account5", "");
+    expect(readSessionBlob(5)).toBeNull();
+    expect(hasStoredSession(5)).toBe(false);
+  });
+
+  test("no slot is listed for backup from MES storage", () => {
+    store.setItem("account2", "legacy-2");
+    store.setItem("account4242", "legacy-4242");
+    store.setItem("tt-is-screen-locked", "true");
+
+    expect(readAllSessionBlobs()).toEqual([]);
   });
 });
 
@@ -150,31 +162,12 @@ describe("isPasscodeLocked", () => {
   });
 });
 
-describe("readAllSessionBlobs", () => {
-  test("lists every stored slot's blob, ignoring non-session keys", () => {
-    writeSessionBlob(2, "blob-2");
-    writeSessionBlob(4242, "blob-4242");
-    store.setItem("tt-is-screen-locked", "true");
-
-    expect(readAllSessionBlobs()).toEqual([
-      [2, "blob-2"],
-      [4242, "blob-4242"],
-    ]);
-  });
-
-  test("an empty slot value is not a blob", () => {
-    store.setItem("account3", "");
-    expect(readAllSessionBlobs()).toEqual([]);
-  });
-});
-
 describe("watchAllSessionSlots", () => {
-  test("reports the slot and blob when the iframe announces it", () => {
+  test("reports the slot and blob when the isolated frame announces it", () => {
     const seen: Array<[number, string]> = [];
     const stop = watchAllSessionSlots((slot, blob) => seen.push([slot, blob]));
 
-    writeSessionBlob(5, "login-blob");
-    announceIframeWrite("account5");
+    announceFrameSession(5, "login-blob");
 
     expect(seen).toEqual([[5, "login-blob"]]);
     stop();
@@ -185,26 +178,22 @@ describe("watchAllSessionSlots", () => {
     const stop = watchAllSessionSlots((slot, blob) => seen.push([slot, blob]));
 
     // A login the client performed at a slot MES never allocated.
-    writeSessionBlob(1, "native-blob");
-    announceIframeWrite("account1");
+    announceFrameSession(1, "native-blob");
 
     expect(seen).toEqual([[1, "native-blob"]]);
     stop();
   });
 
-  test("the poll catches writes no event announced", () => {
+  test("the poll never backs up cross-origin storage", () => {
     const seen: Array<[number, string]> = [];
     const stop = watchAllSessionSlots((slot, blob) => seen.push([slot, blob]), {
       pollIntervalMs: 10,
     });
 
-    writeSessionBlob(6, "rotated-blob");
+    store.setItem(sessionKey(6), "storage-blob");
     runTimers();
-    expect(seen).toEqual([[6, "rotated-blob"]]);
 
-    // A second poll of an unchanged blob reports nothing again.
-    runTimers();
-    expect(seen).toEqual([[6, "rotated-blob"]]);
+    expect(seen).toEqual([]);
     stop();
   });
 
@@ -213,52 +202,35 @@ describe("watchAllSessionSlots", () => {
     const stop = watchAllSessionSlots((slot, blob) => seen.push([slot, blob]));
     stop();
 
-    writeSessionBlob(8, "late-blob");
-    announceIframeWrite("account8");
-    runTimers();
+    announceFrameSession(8, "late-blob");
     expect(seen).toEqual([]);
   });
 
   test("a blob already in storage before the session is not reported", () => {
-    // A previous MES viewer's linked account, left in a shared browser's
+    // A previous MES viewer's legacy account, left in a shared browser's
     // storage: it must not be backed up against the signed-in viewer.
-    writeSessionBlob(9, "stale-blob");
+    store.setItem(sessionKey(9), "stale-blob");
     const seen: Array<[number, string]> = [];
     const stop = watchAllSessionSlots((slot, blob) => seen.push([slot, blob]));
 
-    announceIframeWrite("account9");
     runTimers();
     expect(seen).toEqual([]);
     stop();
   });
 
-  test("a change to a pre-session blob during the session is reported", () => {
-    // A rotation of a restored account: the module hydrated this slot at
-    // start, the client re-wrote it while the module was open.
-    writeSessionBlob(9, "stale-blob");
+  test("a change during the session is reported by its own announcement", () => {
+    store.setItem(sessionKey(9), "legacy-blob");
     const seen: Array<[number, string]> = [];
     const stop = watchAllSessionSlots((slot, blob) => seen.push([slot, blob]));
 
-    writeSessionBlob(9, "rotated-blob");
-    announceIframeWrite("account9");
+    // A rotation of a restored account, announced by the frame.
+    announceFrameSession(9, "rotated-blob");
+
     expect(seen).toEqual([[9, "rotated-blob"]]);
     stop();
   });
 
-  test("a login during the session is reported while pre-session slots stay unseen", () => {
-    writeSessionBlob(9, "stale-blob");
-    const seen: Array<[number, string]> = [];
-    const stop = watchAllSessionSlots((slot, blob) => seen.push([slot, blob]));
-
-    // The linking flow's login, at a slot no MES account record holds yet.
-    writeSessionBlob(10, "new-login-blob");
-    announceIframeWrite("account10");
-    runTimers();
-    expect(seen).toEqual([[10, "new-login-blob"]]);
-    stop();
-  });
-
-  test("a failed capture is retried by the next scan", async () => {
+  test("a failed capture is retried by the next announcement", async () => {
     const seen: Array<[number, string]> = [];
     let failures = 2;
     const stop = watchAllSessionSlots(
@@ -272,23 +244,16 @@ describe("watchAllSessionSlots", () => {
       { pollIntervalMs: 10 },
     );
 
-    writeSessionBlob(6, "retry-blob");
-    runTimers();
+    announceFrameSession(6, "retry-blob");
     await settle();
-    expect(seen).toEqual([[6, "retry-blob"]]);
-
-    runTimers();
+    announceFrameSession(6, "retry-blob");
     await settle();
     expect(seen).toEqual([
       [6, "retry-blob"],
       [6, "retry-blob"],
     ]);
 
-    runTimers();
-    await settle();
-    // Third attempt succeeds — the slot is no longer re-reported.
-    expect(seen).toHaveLength(3);
-    runTimers();
+    announceFrameSession(6, "retry-blob");
     await settle();
     expect(seen).toHaveLength(3);
     stop();
@@ -302,16 +267,13 @@ function settle(): Promise<void> {
 
 describe("clearSlot", () => {
   test("drops the session material", async () => {
-    writeSessionBlob(9, "blob");
+    store.setItem(sessionKey(9), "blob");
     await clearSlot(9);
     expect(readSessionBlob(9)).toBeNull();
   });
 
   test("cache cleanup skips silently without IndexedDB", async () => {
-    // biome-ignore lint/suspicious/noExplicitAny: no IndexedDB in the stub
-    (globalThis as any).indexedDB = undefined;
     await clearSlotCaches(9);
-    // The promise resolves — best effort by design.
     expect(readSessionBlob(9)).toBeNull();
   });
 });

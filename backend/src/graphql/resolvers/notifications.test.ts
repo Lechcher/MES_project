@@ -149,7 +149,10 @@ describe("inboxItems", () => {
 		await item("inb-o-1", OTHER_ID, { minutesAgo: 5 });
 
 		const result = await execute(
-			{ query: "{ inboxItems { nodes { id template } pageInfo { totalCount hasNextPage } } }" },
+			{
+				query:
+					"{ inboxItems { nodes { id template } pageInfo { totalCount hasNextPage } } }",
+			},
 			token,
 		);
 		expect(result.errors).toBeUndefined();
@@ -212,27 +215,26 @@ describe("markInboxItemRead", () => {
 
 		const first = await execute(
 			{
-				query:
-					"mutation { markInboxItemRead(id: \"inb-v-mark\") { id readAt } }",
+				query: 'mutation { markInboxItemRead(id: "inb-v-mark") { id readAt } }',
 			},
 			token,
 		);
 		expect(first.errors).toBeUndefined();
-		const firstReadAt = (first.data as { markInboxItemRead: { readAt: string } })
-			.markInboxItemRead.readAt;
+		const firstReadAt = (
+			first.data as { markInboxItemRead: { readAt: string } }
+		).markInboxItemRead.readAt;
 		expect(firstReadAt).not.toBeNull();
 
 		const second = await execute(
 			{
-				query:
-					"mutation { markInboxItemRead(id: \"inb-v-mark\") { id readAt } }",
+				query: 'mutation { markInboxItemRead(id: "inb-v-mark") { id readAt } }',
 			},
 			token,
 		);
 		expect(second.errors).toBeUndefined();
 		expect(
-			(second.data as { markInboxItemRead: { readAt: string } }).markInboxItemRead
-				.readAt,
+			(second.data as { markInboxItemRead: { readAt: string } })
+				.markInboxItemRead.readAt,
 		).toBe(firstReadAt);
 	});
 
@@ -241,8 +243,7 @@ describe("markInboxItemRead", () => {
 
 		const result = await execute(
 			{
-				query:
-					"mutation { markInboxItemRead(id: \"inb-o-foreign\") { id } }",
+				query: 'mutation { markInboxItemRead(id: "inb-o-foreign") { id } }',
 			},
 			token,
 		);
@@ -258,8 +259,7 @@ describe("markInboxItemRead", () => {
 	test("an unknown id fails with the same not-found error", async () => {
 		const result = await execute(
 			{
-				query:
-					"mutation { markInboxItemRead(id: \"no-such-item\") { id } }",
+				query: 'mutation { markInboxItemRead(id: "no-such-item") { id } }',
 			},
 			token,
 		);

@@ -13,7 +13,11 @@ import { eq } from "drizzle-orm";
 import { type AppConfig, loadConfig } from "../config";
 import type { DatabaseHandle } from "../db";
 import { departments, user } from "../db/schema";
-import { createTestDatabase, type TestDatabase } from "../db/test-db";
+import {
+	createTestDatabase,
+	signUpWithDepartment,
+	type TestDatabase,
+} from "../db/test-db";
 import { type Auth, createAuth, verifyCredentials } from "./index";
 
 let testDb: TestDatabase;
@@ -41,9 +45,11 @@ beforeAll(async () => {
 		name: "Headquarters",
 	});
 
-	await auth.api.signUpEmail({
-		body: { email: "known@mes.local", password: PASSWORD, name: "Known User" },
-	});
+	await signUpWithDepartment(
+		auth,
+		{ email: "known@mes.local", password: PASSWORD, name: "Known User" },
+		departmentId,
+	);
 	const [known] = await db
 		.select()
 		.from(user)
@@ -54,9 +60,11 @@ beforeAll(async () => {
 		.set({ departmentId, userCode: "V0000123" })
 		.where(eq(user.id, known.id));
 
-	await auth.api.signUpEmail({
-		body: { email: "off@mes.local", password: PASSWORD, name: "Off User" },
-	});
+	await signUpWithDepartment(
+		auth,
+		{ email: "off@mes.local", password: PASSWORD, name: "Off User" },
+		departmentId,
+	);
 	const [off] = await db
 		.select()
 		.from(user)

@@ -46,6 +46,7 @@ export function StateBadge({
       <Badge
         variant="outline"
         title={name}
+        data-state={code}
         className={className}
         style={{
           backgroundColor: `${hex}1a`,
@@ -74,6 +75,7 @@ export function StateBadge({
     <Badge
       variant={isOutline ? "outline" : "default"}
       title={name}
+      data-state={ticketStateCode}
       className={className}
       style={
         isOutline

@@ -39,6 +39,8 @@ export interface MesViewer {
   email: string;
   department: { id: string; code: string; name: string } | null;
   roles: { code: string; name: string }[];
+  /** The effective permission codes the server enforces for this viewer. */
+  permissionCodes: string[];
 }
 
 export const VIEWER_QUERY = /* GraphQL */ `
@@ -59,6 +61,7 @@ export const VIEWER_QUERY = /* GraphQL */ `
           name
         }
       }
+      permissionCodes
       session {
         id
         expiresAt

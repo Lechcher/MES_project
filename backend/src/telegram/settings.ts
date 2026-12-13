@@ -24,6 +24,11 @@ import {
 	telegramUserPrefs,
 } from "../db/schema";
 import type { Viewer } from "../graphql/context";
+import {
+	decodeTelegramEncryptionKey as decodeKey,
+	decryptSecret,
+	isCiphertext,
+} from "./encryption";
 
 /** The fully resolved runtime configuration the bot runs on. */
 export interface ResolvedBotSettings {
@@ -87,11 +92,14 @@ export async function resolveMenuBotSettings(
 	const { telegramWebhookConfig } = await import("../db/schema");
 	const [webhook] = await db.select().from(telegramWebhookConfig).limit(1);
 
-	const botToken =
+	const rawBotToken =
 		row.botToken?.trim() ||
 		config.telegramBotToken ||
 		webhook?.botToken?.trim() ||
 		null;
+	const botToken = rawBotToken && isCiphertext(rawBotToken)
+		? decryptSecret(rawBotToken, decodeKey(config.telegramEncryptionKey ?? ""))
+		: rawBotToken;
 
 	return {
 		enabled: row.isEnabled || config.telegramBotEnabled,
@@ -99,7 +107,10 @@ export async function resolveMenuBotSettings(
 		settingsRowId: row.id,
 		pushAlertsEnabled: row.pushAlertsEnabled,
 		aiBaseUrl: row.aiBaseUrl?.trim() || config.telegramAiBaseUrl || null,
-		aiApiKey: row.aiApiKey?.trim() || config.telegramAiApiKey || null,
+		aiApiKey: (row.aiApiKey?.trim() || config.telegramAiApiKey || null) &&
+			isCiphertext(row.aiApiKey ?? "")
+			? decryptSecret(row.aiApiKey!, decodeKey(config.telegramEncryptionKey ?? ""))
+			: row.aiApiKey?.trim() || config.telegramAiApiKey || null,
 		aiDefaultModel:
 			row.aiDefaultModel?.trim() || config.telegramAiDefaultModel || null,
 	};
@@ -119,13 +130,27 @@ export async function resolveAiBotSettings(
 ): Promise<ResolvedBotSettings> {
 	const row = await loadBotSettingsRow(db);
 
+	const key = config.telegramEncryptionKey
+		? decodeKey(config.telegramEncryptionKey)
+		: null;
+	const decryptIfCiphertext = (value: string | null): string | null => {
+		if (!value || !key) return value;
+		return isCiphertext(value) ? decryptSecret(value, key) : value;
+	};
+
 	return {
 		enabled: row.aiBotEnabled || config.telegramAiBotEnabled,
-		botToken: row.aiBotToken?.trim() || config.telegramAiBotToken || null,
+		botToken:
+			decryptIfCiphertext(row.aiBotToken?.trim()) ||
+			config.telegramAiBotToken ||
+			null,
 		settingsRowId: row.id,
 		pushAlertsEnabled: row.pushAlertsEnabled,
 		aiBaseUrl: row.aiBaseUrl?.trim() || config.telegramAiBaseUrl || null,
-		aiApiKey: row.aiApiKey?.trim() || config.telegramAiApiKey || null,
+		aiApiKey:
+			decryptIfCiphertext(row.aiApiKey?.trim()) ||
+			config.telegramAiApiKey ||
+			null,
 		aiDefaultModel:
 			row.aiDefaultModel?.trim() || config.telegramAiDefaultModel || null,
 	};

@@ -16,7 +16,12 @@ import { type Auth, createAuth } from "../auth";
 import { type AppConfig, loadConfig } from "../config";
 import type { DatabaseHandle } from "../db";
 import { kpiPointRules, roles, user, userRoles } from "../db/schema";
-import { createTestDatabase, type TestDatabase } from "../db/test-db";
+import {
+	createTestDatabase,
+	insertRoleWithDefaultGrants,
+	TEST_DEPARTMENT_ID,
+	type TestDatabase,
+} from "../db/test-db";
 import { type ChangeBus, createChangeBus } from "../events/event-bus";
 import { createService } from "../index";
 import { createMemoryStore } from "../storage/s3";
@@ -44,10 +49,10 @@ beforeAll(async () => {
 	events = createChangeBus();
 	app = createService({ db, auth, config, events, attachmentStore });
 
-	await db.insert(roles).values([
-		{ id: "role-EMPLOYEE", code: "EMPLOYEE", name: "Employee" },
-		{ id: "role-HR_MANAGER", code: "HR_MANAGER", name: "HR Manager" },
-	]);
+	// The roles carry their documented default grants: authorization reads
+	// the permission matrix, so a grant-less role would grant nothing.
+	await insertRoleWithDefaultGrants(db, "EMPLOYEE");
+	await insertRoleWithDefaultGrants(db, "HR_MANAGER");
 	for (const [id, code] of [
 		[ASSIGNEE, "EA"],
 		[REVIEWER, "ER"],
@@ -57,6 +62,7 @@ beforeAll(async () => {
 			name: `Flow ${code}`,
 			email: `${id}@example.test`,
 			userCode: code,
+			departmentId: TEST_DEPARTMENT_ID,
 			isActive: true,
 			emailVerified: true,
 		});

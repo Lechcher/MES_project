@@ -14,10 +14,14 @@ import type { DatabaseHandle } from "../db";
 import type { RoleCode } from "../db/enums";
 import {
 	departments,
+	permissions,
+	rolePermissions,
 	roles,
+	systemAuditLogs,
 	telegramLinkCodes,
 	telegramLinks,
 	user,
+	userPermissions,
 	userRoles,
 } from "../db/schema";
 import { createTestDatabase, type TestDatabase } from "../db/test-db";
@@ -30,16 +34,30 @@ import {
 import { toAppSetting } from "../graphql/shapes";
 import { resolveBotSettings } from "../telegram/settings";
 import {
+	defaultPermissionsFor,
+	PERMISSION_SEED,
+	permissionsForRole,
+} from "../db/permission-matrix";
+import {
+	createRole,
 	createUser,
 	deactivateUser,
+	deleteRole,
 	getTelegramBotSettings,
 	issueTelegramLinkCode,
+	SETTINGS_AUDIT_ACTIONS,
 	listAppSettings,
+	listRoleDetails,
 	listTelegramLinks,
+	listUserPermissions,
 	revokeTelegramLinkById,
 	saveTelegramBotSettings,
 	updateAppSetting,
+	updateRole,
+	updateUser,
+	updateRolePermissions,
 	updateTelegramWebhookConfig,
+	updateUserPermissions,
 } from "./settings";
 
 const testDbs: TestDatabase[] = [];
@@ -93,7 +111,9 @@ function expectForbidden(fn: () => unknown): void {
 }
 
 async function seedRole(db: DatabaseHandle, code: RoleCode) {
-	await db.insert(roles).values({ id: `role-${code}`, code, name: code });
+	await db
+		.insert(roles)
+		.values({ id: `role-${code}`, code, name: code, isSystem: true });
 }
 
 async function seedUser(
@@ -237,6 +257,153 @@ describe("account lifecycle", () => {
 		expect(before?.isActive).toBe(true);
 		expect(after?.isActive).toBe(false);
 		expect(after?.deletedAt).not.toBeNull();
+	});
+});
+
+/**
+ * Every account carries a department (NOT NULL, delete-restricted foreign
+ * key): create/update fail cleanly with VALIDATION_FAILED rather than storing
+ * or clearing a department.
+ */
+describe("mandatory user department", () => {
+	function codeOf(error: unknown): string | undefined {
+		const shape = error as {
+			code?: string;
+			extensions?: { code?: string };
+		};
+		return shape.code ?? shape.extensions?.code;
+	}
+
+	async function expectValidationFailed(run: () => Promise<unknown>) {
+		let thrown: unknown;
+		try {
+			await run();
+		} catch (error) {
+			thrown = error;
+		}
+		expect(codeOf(thrown)).toBe("VALIDATION_FAILED");
+	}
+
+	test("a create without a department is rejected and stores nothing", async () => {
+		const db = await freshDatabase("require-dept-create-missing");
+		await seedBase(db);
+		const hr = context(db, viewer("u-hr", ["HR_MANAGER"], "d1"));
+
+		let credentialCalls = 0;
+		await expectValidationFailed(() =>
+			createUser(
+				hr,
+				{
+					userCode: "U-NODEPT",
+					fullName: "No Dept",
+					email: "no.dept@mes.local",
+					password: "supersecret",
+					departmentId: "",
+					roleCodes: ["EMPLOYEE"],
+				} as unknown as Parameters<typeof createUser>[1],
+				async () => {
+					credentialCalls += 1;
+				},
+			),
+		);
+
+		expect(credentialCalls).toBe(0);
+		// seedBase's four accounts stay, and no row for the rejected create.
+		const rows = await db
+			.select()
+			.from(user)
+			.where(eq(user.email, "no.dept@mes.local"));
+		expect(rows).toHaveLength(0);
+		const audit = await db
+			.select()
+			.from(systemAuditLogs)
+			.where(eq(systemAuditLogs.action, SETTINGS_AUDIT_ACTIONS.USER_CREATE));
+		expect(audit).toHaveLength(0);
+	});
+
+	test("a create naming an unknown department is rejected", async () => {
+		const db = await freshDatabase("require-dept-create-unknown");
+		await seedBase(db);
+		const hr = context(db, viewer("u-hr", ["HR_MANAGER"], "d1"));
+
+		await expectValidationFailed(() =>
+			createUser(
+				hr,
+				{
+					userCode: "U-GHOST",
+					fullName: "Ghost Dept",
+					email: "ghost.dept@mes.local",
+					password: "supersecret",
+					departmentId: "nope",
+					roleCodes: ["EMPLOYEE"],
+				},
+				async () => {},
+			),
+		);
+
+		const rows = await db
+			.select()
+			.from(user)
+			.where(eq(user.email, "ghost.dept@mes.local"));
+		expect(rows).toHaveLength(0);
+	});
+
+	test("an update clearing the department is refused and changes nothing", async () => {
+		const db = await freshDatabase("require-dept-update-null");
+		await seedBase(db);
+		await db
+			.insert(departments)
+			.values({ id: "d2", code: "HQ", name: "Headquarters" });
+		await db
+			.update(user)
+			.set({ departmentId: "d2" })
+			.where(eq(user.id, "u-target"));
+		const hr = context(db, viewer("u-hr", ["HR_MANAGER"], "d1"));
+
+		await expectValidationFailed(() =>
+			updateUser(hr, {
+				id: "u-target",
+				departmentId: null,
+			}),
+		);
+
+		const [row] = await db
+			.select()
+			.from(user)
+			.where(eq(user.id, "u-target"))
+			.limit(1);
+		expect(row?.departmentId).toBe("d2");
+	});
+
+	test("an update naming an unknown department is refused", async () => {
+		const db = await freshDatabase("require-dept-update-unknown");
+		await seedBase(db);
+		const hr = context(db, viewer("u-hr", ["HR_MANAGER"], "d1"));
+
+		await expectValidationFailed(() =>
+			updateUser(hr, { id: "u-target", departmentId: "nope" }),
+		);
+
+		const [row] = await db
+			.select()
+			.from(user)
+			.where(eq(user.id, "u-target"))
+			.limit(1);
+		expect(row?.departmentId).toBe("d1");
+	});
+
+	test("an update that omits the department keeps it", async () => {
+		const db = await freshDatabase("require-dept-update-omit");
+		await seedBase(db);
+		const hr = context(db, viewer("u-hr", ["HR_MANAGER"], "d1"));
+
+		const row = await updateUser(hr, {
+			id: "u-target",
+			fullName: "Renamed Person",
+		});
+
+		expect(row.departmentId).toBe("d1");
+		expect(row.name).toBe("Renamed Person");
 	});
 });
 
@@ -483,3 +650,298 @@ describe("telegram link codes and links", () => {
 function rowsUserCode(id: string): string {
 	return `U-${id}`;
 }
+
+describe("custom roles and per-user overrides", () => {
+	/** The permission catalog the matrix edits against. */
+	async function seedCatalog(db: DatabaseHandle) {
+		for (const permission of PERMISSION_SEED) {
+			await db
+				.insert(permissions)
+				.values({ id: `perm-${permission.code}`, ...permission })
+				.onConflictDoNothing();
+		}
+	}
+
+	/** A role's documented default grants, so its matrix is not empty. */
+	async function seedRoleGrants(db: DatabaseHandle, code: RoleCode) {
+		for (const permissionCode of permissionsForRole(code)) {
+			await db
+				.insert(rolePermissions)
+				.values({
+					id: `rp-${code}-${permissionCode}`,
+					roleId: `role-${code}`,
+					permissionId: `perm-${permissionCode}`,
+				})
+				.onConflictDoNothing();
+		}
+	}
+
+	test("a custom role is created with its grants and audited", async () => {
+		const db = await freshDatabase("rbac-create-role");
+		await seedBase(db);
+		await seedCatalog(db);
+		const ctx = context(db, viewer("u-tech", ["TECH_LEAD"], "d1"));
+
+		const role = await createRole(ctx, {
+			code: "AUDITOR",
+			name: "Auditor",
+			description: "Read-only audit reviewer",
+			dataScope: "COMPANY_WIDE",
+			permissionCodes: ["auditlog.view", "auditlog.module.view"],
+		});
+		expect(role.code).toBe("AUDITOR");
+		expect(role.isSystem).toBe(false);
+		expect(role.dataScope).toBe("COMPANY_WIDE");
+		expect(role.permissionCodes).toEqual(["auditlog.module.view", "auditlog.view"]);
+		expect(role.memberCount).toBe(0);
+
+		const details = await listRoleDetails(ctx);
+		const auditor = details.find((row) => row.code === "AUDITOR");
+		expect(auditor?.memberCount).toBe(0);
+
+		const events = await db.select().from(systemAuditLogs);
+		const created = events.filter((e) => e.action === "role.create");
+		expect(created).toHaveLength(1);
+		expect(JSON.parse(created[0]?.newData ?? "null")).toMatchObject({
+			code: "AUDITOR",
+			dataScope: "COMPANY_WIDE",
+			permissionCodes: ["auditlog.view", "auditlog.module.view"],
+		});
+	});
+
+	test("a duplicate or malformed role code is refused", async () => {
+		const db = await freshDatabase("rbac-create-conflict");
+		await seedBase(db);
+		await seedCatalog(db);
+		const ctx = context(db, viewer("u-tech", ["TECH_LEAD"], "d1"));
+
+		await expect(
+			createRole(ctx, {
+				code: "TECH_LEAD",
+				name: "Copy",
+				dataScope: "PERSONAL",
+				permissionCodes: [],
+			}),
+		).rejects.toThrow(/already exists/);
+		await expect(
+			createRole(ctx, {
+				code: "lower_case",
+				name: "Bad",
+				dataScope: "PERSONAL",
+				permissionCodes: [],
+			}),
+		).rejects.toThrow(/upper-case letters/);
+		await expect(
+			createRole(ctx, {
+				code: "AUDITOR",
+				name: "Auditor",
+				dataScope: "EVERYWHERE",
+				permissionCodes: [],
+			}),
+		).rejects.toThrow(/Unknown data scope/);
+		await expect(
+			createRole(ctx, {
+				code: "AUDITOR",
+				name: "Auditor",
+				dataScope: "PERSONAL",
+				permissionCodes: ["not.a.code"],
+			}),
+		).rejects.toThrow(/Unknown permission code/);
+	});
+
+	test("a custom role updates; a system role is fixed", async () => {
+		const db = await freshDatabase("rbac-update-role");
+		await seedBase(db);
+		await seedCatalog(db);
+		const ctx = context(db, viewer("u-tech", ["TECH_LEAD"], "d1"));
+		const created = await createRole(ctx, {
+			code: "AUDITOR",
+			name: "Auditor",
+			dataScope: "PERSONAL",
+			permissionCodes: ["auditlog.view"],
+		});
+
+		const renamed = await updateRole(ctx, created.id, {
+			name: "Read-only Auditor",
+			dataScope: "COMPANY_WIDE",
+			permissionCodes: ["auditlog.view", "auditlog.module.view"],
+		});
+		expect(renamed.name).toBe("Read-only Auditor");
+		expect(renamed.dataScope).toBe("COMPANY_WIDE");
+		expect(renamed.permissionCodes).toEqual([
+			"auditlog.module.view",
+			"auditlog.view",
+		]);
+
+		await expect(
+			updateRole(ctx, "role-SUPER_ADMIN", { name: "Root" }),
+		).rejects.toThrow(/system roles are fixed/);
+	});
+
+	test("a system role never deletes; a sole role does not either", async () => {
+		const db = await freshDatabase("rbac-delete-role");
+		await seedBase(db);
+		await seedCatalog(db);
+		const ctx = context(db, viewer("u-tech", ["TECH_LEAD"], "d1"));
+		await expect(deleteRole(ctx, "role-EMPLOYEE")).rejects.toThrow(
+			/system roles cannot be deleted/,
+		);
+
+		const custom = await createRole(ctx, {
+			code: "NIGHT_SHIFT",
+			name: "Night Shift",
+			dataScope: "DEPARTMENT_ONLY",
+			permissionCodes: ["jobs.ticket.view"],
+		});
+		await db.insert(userRoles).values({
+			id: "ur-sole-night",
+			userId: "u-target",
+			roleId: custom.id,
+		});
+		await expect(deleteRole(ctx, custom.id)).rejects.toThrow(
+			/still has members/,
+		);
+	});
+
+	test("deleting an unused custom role takes its matrix rows", async () => {
+		const db = await freshDatabase("rbac-delete-unused");
+		await seedBase(db);
+		await seedCatalog(db);
+		const ctx = context(db, viewer("u-tech", ["TECH_LEAD"], "d1"));
+		const custom = await createRole(ctx, {
+			code: "NIGHT_SHIFT",
+			name: "Night Shift",
+			dataScope: "PERSONAL",
+			permissionCodes: ["jobs.ticket.view"],
+		});
+		await deleteRole(ctx, custom.id);
+
+		const roleRows = await db
+			.select()
+			.from(roles)
+			.where(eq(roles.code, "NIGHT_SHIFT"));
+		expect(roleRows).toHaveLength(0);
+		const grantRows = await db
+			.select()
+			.from(rolePermissions)
+			.where(eq(rolePermissions.roleId, custom.id));
+		expect(grantRows).toHaveLength(0);
+		const events = await db.select().from(systemAuditLogs);
+		expect(events.filter((e) => e.action === "role.delete")).toHaveLength(1);
+	});
+
+	test("per-user overrides replace the set and settle the effective codes", async () => {
+		const db = await freshDatabase("rbac-user-overrides");
+		await seedBase(db);
+		await seedCatalog(db);
+		await seedRoleGrants(db, "EMPLOYEE");
+		const ctx = context(db, viewer("u-tech", ["TECH_LEAD"], "d1"));
+
+		const first = await updateUserPermissions(ctx, "u-target", {
+			grants: ["bug-reports.review.read"],
+			denies: ["jobs.ticket.cancel"],
+		});
+		expect(first.grants).toEqual(["bug-reports.review.read"]);
+		expect(first.denies).toEqual(["jobs.ticket.cancel"]);
+		expect(first.effective).toContain("bug-reports.review.read");
+		expect(first.effective).not.toContain("jobs.ticket.cancel");
+
+		// A second save replaces the whole set.
+		const second = await updateUserPermissions(ctx, "u-target", {
+			grants: ["settings.rbac.manage"],
+			denies: [],
+		});
+		expect(second.grants).toEqual(["settings.rbac.manage"]);
+		expect(second.denies).toEqual([]);
+		// The employee's role grants are back because the deny is gone.
+		expect(second.effective).toContain("jobs.ticket.cancel");
+
+		const events = await db.select().from(systemAuditLogs);
+		const updates = events.filter((e) => e.action === "user.permissions.update");
+		expect(updates).toHaveLength(2);
+		// The first save's new state carried the deny; the second's old
+		// state read it back.
+		expect(JSON.parse(updates[0]?.newData ?? "null")).toMatchObject({
+			denies: ["jobs.ticket.cancel"],
+		});
+		expect(JSON.parse(updates[1]?.oldData ?? "null")).toMatchObject({
+			grants: ["bug-reports.review.read"],
+			denies: ["jobs.ticket.cancel"],
+		});
+	});
+
+	test("unknown override codes are refused", async () => {
+		const db = await freshDatabase("rbac-overrides-validation");
+		await seedBase(db);
+		await seedCatalog(db);
+		const ctx = context(db, viewer("u-tech", ["TECH_LEAD"], "d1"));
+		await expect(
+			updateUserPermissions(ctx, "u-target", {
+				grants: ["nope.nope"],
+				denies: [],
+			}),
+		).rejects.toThrow(/Unknown permission code/);
+	});
+
+	test("an administrator cannot deny their own RBAC access", async () => {
+		const db = await freshDatabase("rbac-self-deny");
+		await seedBase(db);
+		await seedCatalog(db);
+		const ctx = context(db, viewer("u-tech", ["TECH_LEAD"], "d1"));
+		await expect(
+			updateUserPermissions(ctx, "u-tech", {
+				grants: [],
+				denies: ["settings.rbac.manage"],
+			}),
+		).rejects.toThrow(/own account access to RBAC management/);
+	});
+
+	test("stripping the actor's own role of RBAC management is refused", async () => {
+		const db = await freshDatabase("rbac-self-strip");
+		await seedBase(db);
+		await seedCatalog(db);
+		// The actor is a Super Admin holding the role being edited, with the
+		// matrix grants their role carries.
+		const superAdminCodes = new Set(defaultPermissionsFor(["SUPER_ADMIN"]));
+		const actor: Viewer = {
+			id: "u-tech",
+			userCode: "U-u-tech",
+			fullName: "User u-tech",
+			email: "u-tech@mes.local",
+			departmentId: "d1",
+			isActive: true,
+			roleCodes: ["SUPER_ADMIN"],
+			permissions: superAdminCodes,
+			roleGrants: new Map([
+				["SUPER_ADMIN", { codes: superAdminCodes, dataScope: null }],
+			]),
+		};
+		const ctx = context(db, actor);
+		await expect(
+			updateRolePermissions(ctx, "role-SUPER_ADMIN", ["settings.users.manage"]),
+		).rejects.toThrow(/own access to RBAC management/);
+	});
+
+	test("a grant-less role grants nothing (fail-closed)", async () => {
+		const db = await freshDatabase("rbac-empty-role");
+		await seedBase(db);
+		await seedCatalog(db);
+		await seedRoleGrants(db, "EMPLOYEE");
+		const ctx = context(db, viewer("u-tech", ["TECH_LEAD"], "d1"));
+		const empty = await createRole(ctx, {
+			code: "EMPTY_ROLE",
+			name: "Empty",
+			dataScope: "PERSONAL",
+			permissionCodes: [],
+		});
+		await db.insert(userRoles).values({
+			id: "ur-empty",
+			userId: "u-target",
+			roleId: empty.id,
+		});
+		const view = await listUserPermissions(ctx, "u-target");
+		// The target still holds EMPLOYEE — the empty role adds nothing.
+		expect(view.effective).toContain("jobs.ticket.view");
+		expect(view.roleCodes).toContain("EMPTY_ROLE");
+	});
+});

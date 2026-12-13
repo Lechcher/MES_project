@@ -18,7 +18,7 @@ import { badgeCount, NotificationBell } from "./notification-bell";
 
 function render(locale: "en" | "vi", messages: typeof en | typeof vi) {
   return renderToStaticMarkup(
-    <NextIntlClientProvider locale={locale} messages={messages}>
+    <NextIntlClientProvider locale={locale} messages={messages} timeZone="UTC">
       <NotificationBell />
     </NextIntlClientProvider>,
   );

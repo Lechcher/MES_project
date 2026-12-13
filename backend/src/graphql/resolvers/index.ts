@@ -11,15 +11,16 @@ import { authMutation, authQuery } from "./auth";
 import { bugReportsMutation, bugReportsQuery } from "./bugReports";
 import { coreMutation, coreQuery } from "./core";
 import { jobsMutation, jobsQuery } from "./jobs";
-import {
-	notificationsMutation,
-	notificationsQuery,
-} from "./notifications";
+import { notificationsMutation, notificationsQuery } from "./notifications";
 import { performanceMutation, performanceQuery } from "./performance";
 import { planningMutation, planningQuery } from "./planning";
 import { reportsMutation } from "./reports";
 import { settingsMutation, settingsQuery } from "./settings";
 import { shoptifyMutation, shoptifyQuery } from "./shoptify";
+import {
+	shoptifySurfaceMutation,
+	shoptifySurfaceQuery,
+} from "./shoptify-surfaces";
 import {
 	telegramAccountsMutation,
 	telegramAccountsQuery,
@@ -52,6 +53,7 @@ export const queryResolvers: Record<string, Resolver> = {
 	...settingsQuery,
 	...auditLogQuery,
 	...shoptifyQuery,
+	...shoptifySurfaceQuery,
 	...telegramAccountsQuery,
 };
 
@@ -67,5 +69,6 @@ export const mutationResolvers: Record<string, Resolver> = {
 	...auditLogMutation,
 	...reportsMutation,
 	...shoptifyMutation,
+	...shoptifySurfaceMutation,
 	...telegramAccountsMutation,
 };

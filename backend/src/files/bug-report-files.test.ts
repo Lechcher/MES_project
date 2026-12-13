@@ -21,7 +21,11 @@ import {
 	user,
 	userRoles,
 } from "../db/schema";
-import { createTestDatabase, type TestDatabase } from "../db/test-db";
+import {
+	createTestDatabase,
+	insertRoleWithDefaultGrants,
+	type TestDatabase,
+} from "../db/test-db";
 import { createMemoryStore, type UploadedFile } from "../storage/s3";
 import type { FileRouteDependencies } from "./attachments";
 import { downloadAttachment, uploadAttachments } from "./attachments";
@@ -123,11 +127,11 @@ beforeAll(async () => {
 		departmentType: "DEPARTMENT",
 		autoForkingEnabled: false,
 	});
-	await db
-		.insert(roles)
-		.values(
-			ROLE_CODES.map((code) => ({ id: `role-${code}`, code, name: code })),
-		);
+	// The roles carry their documented default grants: authorization reads
+	// the permission matrix, so a grant-less role would grant nothing.
+	for (const code of ROLE_CODES) {
+		await insertRoleWithDefaultGrants(db, code);
+	}
 	for (const account of [
 		{ id: "u-e1", code: "E1", role: "EMPLOYEE" as const, email: "e1@example.com" },
 		{ id: "u-other", code: "OT", role: "EMPLOYEE" as const, email: "other@example.com" },

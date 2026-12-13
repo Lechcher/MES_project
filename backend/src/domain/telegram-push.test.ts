@@ -19,7 +19,11 @@ import {
 import { loadConfig } from "../config";
 import type { DatabaseHandle } from "../db";
 import { notifications, telegramBotSettings, user } from "../db/schema";
-import { createTestDatabase, type TestDatabase } from "../db/test-db";
+import {
+	createTestDatabase,
+	TEST_DEPARTMENT_ID,
+	type TestDatabase,
+} from "../db/test-db";
 import { createContext, type ViewerContext } from "../graphql/context";
 import { setTelegramSender } from "../telegram/sender";
 import { dispatchNotification } from "./notifications";
@@ -87,6 +91,7 @@ async function link(chatId: string, userId: string): Promise<void> {
 		email: `${userId}@mes.local`,
 		emailVerified: true,
 		userCode: `U-${userId}`,
+			departmentId: TEST_DEPARTMENT_ID,
 	});
 	await import("../db/schema").then(({ telegramLinks }) =>
 		db.insert(telegramLinks).values({

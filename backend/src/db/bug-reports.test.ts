@@ -11,7 +11,11 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { bugReports, user } from "./schema";
-import { createTestDatabase, type TestDatabase } from "./test-db";
+import {
+	createTestDatabase,
+	TEST_DEPARTMENT_ID,
+	type TestDatabase,
+} from "./test-db";
 
 let testDb: TestDatabase;
 
@@ -32,6 +36,7 @@ async function createAccount(id: string): Promise<string> {
 			name: `Account ${id}`,
 			email: `${id}@mes.local`,
 			userCode: id,
+			departmentId: TEST_DEPARTMENT_ID,
 			emailVerified: true,
 			isActive: true,
 		})

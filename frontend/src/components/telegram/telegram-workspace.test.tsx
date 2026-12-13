@@ -21,9 +21,10 @@
  * Assertions keep clear of the query separator, which static markup escapes.
  */
 
-import { describe, expect, test } from "bun:test";
+import { describe, expect, mock, test } from "bun:test";
 import { NextIntlClientProvider } from "next-intl";
 import { renderToStaticMarkup } from "react-dom/server";
+import * as mesServer from "@/lib/mes/server";
 import { ThemeProvider } from "@/lib/mes/theme/provider";
 import { TelegramContext } from "@/lib/telegram/provider";
 import { LINKING_SLOT_MIN } from "@/lib/telegram/session-store";
@@ -33,7 +34,16 @@ import {
 } from "@/lib/telegram/telegram-controller";
 import type { TelegramAccount } from "@/lib/telegram/types";
 import en from "../../../messages/en.json";
-import { defaultAccountId, WorkspaceStates } from "./telegram-workspace";
+
+// Unit tests pin that the frame mounts with a configured isolated origin; the
+// real value comes from the environment at app runtime.
+mock.module("@/lib/mes/server", () => ({
+  ...mesServer,
+  TELEGRAM_WEB_ORIGIN: "/telegram-web",
+}));
+const { defaultAccountId, WorkspaceStates } = await import(
+  "./telegram-workspace"
+);
 
 const LINK_HINT = "Sign in to Telegram in the client below.";
 const RELINK_HINT = "session needs a sign-in again";
@@ -75,7 +85,7 @@ function controllerWith(accounts: TelegramAccount[]): TelegramController {
 
 function renderWorkspace(controller: TelegramController): string {
   return renderToStaticMarkup(
-    <NextIntlClientProvider locale="en" messages={en}>
+    <NextIntlClientProvider locale="en" messages={en} timeZone="UTC">
       <ThemeProvider>
         <TelegramContext.Provider value={controller}>
           <WorkspaceStates />

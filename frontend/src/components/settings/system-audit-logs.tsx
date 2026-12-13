@@ -27,6 +27,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { humanizeCode } from "@/lib/mes/humanize";
 import { useMesFormat } from "@/lib/mes/i18n/format";
 import {
   SYSTEM_AUDIT_LOGS_QUERY,
@@ -199,8 +200,7 @@ export function SystemAuditLogsPanel() {
                 <TableHead className="w-40">{t("colTimestamp")}</TableHead>
                 <TableHead className="w-40">{t("colUser")}</TableHead>
                 <TableHead className="w-40">{t("colAction")}</TableHead>
-                <TableHead className="w-32">{t("colResourceType")}</TableHead>
-                <TableHead className="w-40">{t("colResourceId")}</TableHead>
+                <TableHead className="w-40">{t("colResourceType")}</TableHead>
                 <TableHead>{t("colOld")}</TableHead>
                 <TableHead>{t("colNew")}</TableHead>
                 <TableHead className="w-32">{t("colIp")}</TableHead>
@@ -216,11 +216,10 @@ export function SystemAuditLogsPanel() {
                     {log.user?.fullName ?? t("systemActor")}
                   </TableCell>
                   <TableCell className="font-mono text-xs">
-                    {log.action}
+                    {humanizeCode(log.action)}
                   </TableCell>
-                  <TableCell className="text-xs">{log.resourceType}</TableCell>
-                  <TableCell className="font-mono text-xs">
-                    {log.resourceId ?? "—"}
+                  <TableCell className="text-xs">
+                    {humanizeCode(log.resourceType)}
                   </TableCell>
                   <TableCell className="max-w-56 truncate text-xs">
                     {formatJson(log.oldData)}

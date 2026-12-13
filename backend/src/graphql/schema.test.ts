@@ -11,6 +11,7 @@ import {
 	buildSchema,
 	GraphQLEnumType,
 	type GraphQLField,
+	GraphQLObjectType,
 	validateSchema,
 } from "graphql";
 import { typeDefs } from "./schema";
@@ -61,12 +62,35 @@ const DOCUMENTED_QUERIES = [
 	"auditLogs",
 	"moduleActivity",
 	"shoptifyStores",
+	"shoptifyStoreHealth",
 	"shoptifyOrders",
 	"shoptifyOrder",
+	"shoptifyOrderDetail",
 	"shoptifyProducts",
 	"shoptifyCustomers",
 	"shoptifyPayouts",
 	"shoptifyAutomationRules",
+	"shoptifyDraftOrders",
+	"shoptifyDraftOrder",
+	"shoptifyAbandonedCheckouts",
+	"shoptifyAbandonedCheckout",
+	"shoptifyCollections",
+	"shoptifyCollection",
+	"shoptifyLocations",
+	"shoptifyVariantInventory",
+	"shoptifyPurchaseOrders",
+	"shoptifyPurchaseOrder",
+	"shoptifyTransfers",
+	"shoptifyTransfer",
+	"shoptifyGiftCards",
+	"shoptifyGiftCard",
+	"shoptifySegments",
+	"shoptifySegmentMembers",
+	"shoptifyCompanies",
+	"shoptifyDiscounts",
+	"shoptifyDiscount",
+	"shoptifyCommerceAnalytics",
+	"userPermissions",
 ] as const;
 
 const DOCUMENTED_MUTATIONS = [
@@ -111,6 +135,10 @@ const DOCUMENTED_MUTATIONS = [
 	"createDepartment",
 	"updateDepartment",
 	"updateRolePermissions",
+	"createRole",
+	"updateRole",
+	"deleteRole",
+	"updateUserPermissions",
 	"updateAppSetting",
 	"updateTelegramWebhookConfig",
 	"saveTelegramBotSettings",
@@ -132,6 +160,10 @@ const DOCUMENTED_MUTATIONS = [
 	"shoptifyBeginOAuth",
 	"shoptifyConnectStore",
 	"shoptifyDeactivateStore",
+	"shoptifyRestoreStore",
+	"shoptifyDeleteStore",
+	"shoptifyRefreshStore",
+	"shoptifyRepairStoreWebhooks",
 	"shoptifyUpdateOrderFlags",
 	"shoptifyBulkFulfill",
 	"shoptifyUpdateVariant",
@@ -143,6 +175,49 @@ const DOCUMENTED_MUTATIONS = [
 	"shoptifyDeleteRule",
 	"shoptifyExportOrders",
 	"shoptifyExportProducts",
+	"shoptifyDraftCreate",
+	"shoptifyDraftUpdate",
+	"shoptifyDraftComplete",
+	"shoptifyDraftDelete",
+	"shoptifyDraftCalculate",
+	"shoptifyDraftInvoiceSend",
+	"shoptifyDraftMarkPaid",
+	"shoptifyDraftDuplicate",
+	"shoptifyCheckoutToDraft",
+	"shoptifyOrderArchive",
+	"shoptifyOrderUnarchive",
+	"shoptifyOrderMarkPaid",
+	"shoptifyOrderCancel",
+	"shoptifyOrderHold",
+	"shoptifyOrderRelease",
+	"shoptifyOrderFulfill",
+	"shoptifyProductCreate",
+	"shoptifyProductUpdate",
+	"shoptifyProductDelete",
+	"shoptifyCollectionCreate",
+	"shoptifyCollectionUpdate",
+	"shoptifyCollectionDelete",
+	"shoptifyCollectionSetProducts",
+	"shoptifyAdjustInventory",
+	"shoptifyTransferCreate",
+	"shoptifyTransferSetItems",
+	"shoptifyTransferEdit",
+	"shoptifyTransferReady",
+	"shoptifyTransferCancel",
+	"shoptifyGiftCardIssue",
+	"shoptifyGiftCardDeactivate",
+	"shoptifyGiftCardAdjust",
+	"shoptifySegmentCreate",
+	"shoptifySegmentUpdate",
+	"shoptifySegmentDelete",
+	"shoptifyCompanyCreate",
+	"shoptifyCompanyUpdate",
+	"shoptifyDiscountCreate",
+	"shoptifyDiscountUpdate",
+	"shoptifyDiscountActivate",
+	"shoptifyDiscountDeactivate",
+	"shoptifyDiscountDelete",
+	"shoptifyBackfillRecentOrders",
 	"markInboxItemRead",
 	"markAllInboxItemsRead",
 	"fileBugReport",
@@ -426,5 +501,21 @@ describe("telegram bot settings shapes", () => {
 		expect(fields).toContain("aiBotToken");
 		expect(fields).toContain("clearAiBotToken");
 		expect(fields).toContain("aiBotEnabled");
+	});
+});
+
+describe("ShoptifyDraftOrder payment terms", () => {
+	test("keeps Shopify's due flag and the scheduled date apart", () => {
+		const type = schema.getType("ShoptifyDraftOrder");
+		if (!(type instanceof GraphQLObjectType)) {
+			throw new Error("ShoptifyDraftOrder is not an object type");
+		}
+		const fields = type.getFields();
+		// `paymentTerms.due` is a Boolean in the Admin API. Declaring it as
+		// DateTime made a `false` value fail leaf serialisation and replaced
+		// the whole draft page with an internal error.
+		expect(String(fields.dueNow?.type)).toBe("Boolean!");
+		expect(String(fields.dueAt?.type)).toBe("DateTime");
+		expect(fields.due).toBeUndefined();
 	});
 });

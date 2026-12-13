@@ -58,10 +58,10 @@ ledger và task scoping:
 | Role | Phạm vi dữ liệu | Ghi chú khi test |
 | --- | --- | --- |
 | `SUPER_ADMIN` | Toàn bộ hệ thống | Xem được Audit Log, RBAC, webhook; là role duy nhất tự xác nhận violation ticket của chính mình |
-| `TECH_LEAD` | Toàn bộ hệ thống | Giống SA **trừ** quản lý account (create/edit/reset/lock) và quyền violation ticket |
+| `TECH_LEAD` | Toàn bộ hệ thống | Giống SA **trừ** quản lý account (create/edit/reset/lock), quyền violation ticket, và penalty leave `UAL`/`USL` (chỉ SA + HR) |
 | `HR_MANAGER` | Company-wide (mọi department) | Thấy user directory; **không** thấy menu RBAC/webhook; biết gán penalty leave `UAL`/`USL` |
 | `DEPT_HEAD` | Chỉ department `ENG` | Chỉ tạo/ticket trong department mình; duyệt ticket & leave của ENG |
-| `EMPLOYEE` | Chỉ bản ghi của chính mình | **Không** tạo được ticket cho người khác; approve/return bị ẩn |
+| `EMPLOYEE` | Chỉ bản ghi của chính mình | **Không** tạo được ticket cho người khác; approve/return bị ẩn; **hủy ticket của chính mình** và nộp bug report được |
 
 Ví dụ test nhanh: đăng nhập `employee@mes.local` → Jobs chỉ thấy ticket của
 Mina Park, nút `+ Create New Ticket` không hiện; đăng nhập
@@ -86,3 +86,18 @@ Seed tạo: 15 tài khoản, 104 ticket trải đủ vòng đời (`REQ`→`ACT`
   `DEV_SEED_PASSWORD`).
 - Frontend e2e dùng chính các tài khoản này (xem
   `frontend/tests/tests/jobs/*.spec.ts`).
+## Ma trận quyền (RBAC) là dữ liệu — đọc khi test
+
+Quyền hạn thực tế đến từ **ma trận permission** trong database, không phải
+tên role trong code. Điều này có nghĩa:
+
+- Sửa ma trận trong màn RBAC (Settings → RBAC) làm thay đổi ngay những gì
+  server chấp nhận ở request tiếp theo — không cần khởi động lại backend.
+- Có thể tạo **vai trò tùy chỉnh** và đặt **quyền riêng cho từng tài khoản**
+  (cấp thêm hoặc thu hồi một quyền so với vai trò; thu hồi luôn thắng).
+- Các bảng seed mặc định theo ma trận đã rà soát: xem
+  `DATABASE_SCHEMA_EXAMPLE_OPTIMIZED.sql` (mục *Reviewed default matrix*).
+  Nếu một test kỳ vọng quyền mặc định mà DB đã bị chỉnh (ví dụ bị thu hồi
+  hàng loạt khi test UI), hãy cấp lại theo bảng đó trước khi chạy.
+- Không thể tự thu hồi quyền `settings.rbac.manage` của chính mình, và vai
+  trò đang là vai trò duy nhất của một user thì không xóa được.

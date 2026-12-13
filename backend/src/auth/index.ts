@@ -15,13 +15,18 @@ import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { hashPassword, verifyPassword } from "better-auth/crypto";
 import { bearer } from "better-auth/plugins";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 import type { AppConfig } from "../config";
 import type { DatabaseHandle } from "../db";
-import { ROLE_CODES, type RoleCode } from "../db/enums";
 import { account, session, user, verification } from "../db/schema";
-import type { ResolvedSession, Viewer } from "../graphql/context";
+import type { DataScope } from "../graphql/access";
+import type {
+	ResolvedSession,
+	Viewer,
+	ViewerRoleGrant,
+} from "../graphql/context";
 import { DomainError } from "../graphql/errors";
+import { checkThrottle, recordFailure, recordSuccess } from "./throttle";
 import { createSilentLogger, type Logger } from "../logging";
 import {
 	CONFIRM_EMAIL_ROUTE_PATH,
@@ -92,6 +97,10 @@ export function createAuth(
 		emailAndPassword: {
 			enabled: true,
 			requireEmailVerification: false,
+			// Sign-up is disabled in production and development — MES provisions
+			// users through the GraphQL `createUser` mutation. Enabled in tests
+			// so account setup can use the library's own API.
+			disableSignUp: config.env !== "test",
 			/**
 			 * Compose and deliver the reset message.
 			 *
@@ -207,20 +216,25 @@ export function createAuth(
 
 /**
  * A `U-0001`-style code for accounts created without an explicit user code.
- * Uniqueness is still enforced by the database.
+ * Allocates from the maximum existing code rather than a row count, so deleted
+ * users never leave a reusable gap. The insert boundary retries on uniqueness
+ * conflict to survive concurrent creation.
  */
 async function nextUserCode(db: DatabaseHandle): Promise<string> {
-	const rows = await db.select({ id: user.id }).from(user);
-	return `U-${String(rows.length + 1).padStart(4, "0")}`;
+	const [max] = await db
+		.select({ userCode: user.userCode })
+		.from(user)
+		.orderBy(desc(user.userCode))
+		.limit(1);
+	const next = max?.userCode
+		? String(Number(max.userCode.slice(2)) + 1).padStart(4, "0")
+		: "0001";
+	return `U-${next}`;
 }
 
 /* ------------------------------------------------------------------ */
 /* Viewer resolution                                                   */
 /* ------------------------------------------------------------------ */
-
-function isRoleCode(value: string): value is RoleCode {
-	return (ROLE_CODES as readonly string[]).includes(value);
-}
 
 /**
  * Load the viewer and their roles for an authenticated user id.
@@ -238,7 +252,70 @@ export async function loadViewer(
 
 	if (!row?.isActive) return null;
 
-	const roleCodes = await loadRoleCodes(db, userId);
+	const {
+		permissions,
+		rolePermissions,
+		roles,
+		userPermissions,
+		userRoles,
+	} = await import("../db/schema");
+
+	// Each held role, with its own scope (custom roles only) and its id, so
+	// the matrix grants can be read back per role.
+	const roleRows = await db
+		.select({
+			roleId: userRoles.roleId,
+			code: roles.code,
+			dataScope: roles.dataScope,
+		})
+		.from(userRoles)
+		.innerJoin(roles, eq(roles.id, userRoles.roleId))
+		.where(eq(userRoles.userId, userId));
+
+	const roleCodes = roleRows.map((role) => role.code);
+	const roleIdToCode = new Map(
+		roleRows.map((role) => [role.roleId, role.code] as const),
+	);
+	const roleGrants = new Map<string, ViewerRoleGrant>();
+	for (const role of roleRows) {
+		roleGrants.set(role.code, {
+			codes: new Set<string>(),
+			dataScope: role.dataScope as DataScope | null,
+		});
+	}
+
+	// The roles' granted codes.
+	if (roleRows.length > 0) {
+		const grantRows = await db
+			.select({ roleId: rolePermissions.roleId, code: permissions.code })
+			.from(rolePermissions)
+			.innerJoin(permissions, eq(permissions.id, rolePermissions.permissionId))
+			.where(
+				inArray(
+					rolePermissions.roleId,
+					roleRows.map((role) => role.roleId),
+				),
+			);
+		for (const grant of grantRows) {
+			roleGrants.get(roleIdToCode.get(grant.roleId) ?? "")?.codes.add(grant.code);
+		}
+	}
+
+	// The effective set: every role's grants, plus this user's GRANT
+	// overrides, minus their DENY overrides — a deny always wins.
+	const permissionCodes = new Set<string>();
+	for (const roleGrant of roleGrants.values()) {
+		for (const code of roleGrant.codes) permissionCodes.add(code);
+	}
+	const overrideRows = await db
+		.select({ code: permissions.code, effect: userPermissions.effect })
+		.from(userPermissions)
+		.innerJoin(permissions, eq(permissions.id, userPermissions.permissionId))
+		.where(eq(userPermissions.userId, userId));
+	for (const override of overrideRows) {
+		if (override.effect === "DENY") permissionCodes.delete(override.code);
+		else permissionCodes.add(override.code);
+	}
 
 	return {
 		id: row.id,
@@ -248,20 +325,23 @@ export async function loadViewer(
 		departmentId: row.departmentId ?? null,
 		isActive: row.isActive,
 		roleCodes,
+		permissions: permissionCodes,
+		roleGrants,
 	};
 }
 
+/** Every role code the user holds — system and custom alike. */
 export async function loadRoleCodes(
 	db: DatabaseHandle,
 	userId: string,
-): Promise<RoleCode[]> {
+): Promise<string[]> {
 	const { roles, userRoles } = await import("../db/schema");
 	const rows = await db
 		.select({ code: roles.code })
 		.from(userRoles)
 		.innerJoin(roles, eq(roles.id, userRoles.roleId))
 		.where(eq(userRoles.userId, userId));
-	return rows.map((r) => r.code).filter(isRoleCode);
+	return rows.map((r) => r.code);
 }
 
 /**
@@ -393,13 +473,22 @@ export async function signIn(
 	auth: Auth,
 	db: DatabaseHandle,
 	input: { email: string; password: string },
+	ipAddress?: string,
 ): Promise<SignInResult> {
+	// Throttle before any credential is verified, so guessing costs nothing
+	// when the budget is already exhausted.
+	if (ipAddress) {
+		const blocked = await checkThrottle(db, input.email, ipAddress);
+		if (blocked) throw blocked;
+	}
+
 	let result: Awaited<ReturnType<Auth["api"]["signInEmail"]>>;
 	try {
 		result = await auth.api.signInEmail({
 			body: { email: input.email, password: input.password },
 		});
 	} catch (error) {
+		if (ipAddress) await recordFailure(db, input.email, ipAddress);
 		// Better Auth rejects unknown credentials with its own error type; the
 		// contract requires a stable UNAUTHENTICATED code instead.
 		throw new DomainError("UNAUTHENTICATED", "Invalid email or password.", {
@@ -408,16 +497,20 @@ export async function signIn(
 	}
 
 	if (!result?.token || !result.user) {
+		if (ipAddress) await recordFailure(db, input.email, ipAddress);
 		throw new DomainError("UNAUTHENTICATED", "Invalid email or password.");
 	}
 
 	const viewer = await loadViewer(db, result.user.id);
 	if (!viewer) {
+		if (ipAddress) await recordFailure(db, input.email, ipAddress);
 		throw new DomainError(
 			"FORBIDDEN",
 			"This account is deactivated. Contact an administrator.",
 		);
 	}
+
+	if (ipAddress) await recordSuccess(db, input.email, ipAddress);
 
 	return {
 		token: result.token,
@@ -443,9 +536,16 @@ export async function signOut(auth: Auth, headers: Headers): Promise<boolean> {
 
 export async function changePassword(
 	auth: Auth,
+	db: DatabaseHandle,
 	headers: Headers,
 	input: { currentPassword: string; newPassword: string },
+	identity: string,
+	ipAddress?: string,
 ): Promise<boolean> {
+	if (ipAddress) {
+		const blocked = await checkThrottle(db, identity, ipAddress);
+		if (blocked) throw blocked;
+	}
 	try {
 		await auth.api.changePassword({
 			body: {
@@ -456,6 +556,7 @@ export async function changePassword(
 			headers,
 		});
 	} catch (error) {
+		if (ipAddress) await recordFailure(db, identity, ipAddress);
 		// A wrong current password is an input problem, not an internal fault,
 		// so it is reported as one instead of a generic failure.
 		if (authErrorCode(error) === "INVALID_PASSWORD") {
@@ -466,6 +567,7 @@ export async function changePassword(
 		}
 		throw error;
 	}
+	if (ipAddress) await recordSuccess(db, identity, ipAddress);
 	return true;
 }
 
@@ -483,9 +585,16 @@ export async function changePassword(
  */
 export async function requestPasswordReset(
 	auth: Auth,
+	db: DatabaseHandle,
 	config: AppConfig,
 	input: { email: string; redirectTo: string },
+	ipAddress?: string,
 ): Promise<boolean> {
+	if (ipAddress) {
+		const blocked = await checkThrottle(db, input.email, ipAddress);
+		if (blocked) throw blocked;
+	}
+
 	if (!config.smtpUrl) {
 		throw new DomainError(
 			"INTERNAL",
@@ -494,13 +603,19 @@ export async function requestPasswordReset(
 	}
 
 	const store: PendingResetAttempt = { outcome: null };
-	await resetAttempt.run(store, async () => {
-		await auth.api.requestPasswordReset({
-			body: { email: input.email, redirectTo: input.redirectTo },
+	try {
+		await resetAttempt.run(store, async () => {
+			await auth.api.requestPasswordReset({
+				body: { email: input.email, redirectTo: input.redirectTo },
+			});
 		});
-	});
+	} catch (error) {
+		if (ipAddress) await recordFailure(db, input.email, ipAddress);
+		throw error;
+	}
 
 	if (store.outcome && !store.outcome.delivered) {
+		if (ipAddress) await recordFailure(db, input.email, ipAddress);
 		throw new DomainError(
 			"INTERNAL",
 			`The reset message could not be delivered: ${store.outcome.errorMessage}`,
@@ -508,6 +623,7 @@ export async function requestPasswordReset(
 		);
 	}
 
+	if (ipAddress) await recordSuccess(db, input.email, ipAddress);
 	return true;
 }
 

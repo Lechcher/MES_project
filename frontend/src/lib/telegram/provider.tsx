@@ -54,11 +54,14 @@ export interface TelegramProviderProps {
   children: ReactNode;
   /** Test seam: injects a pre-built controller instead of the live one. */
   controller?: TelegramController;
+  /** Delivers a session blob to the isolated frame for a slot (postMessage). */
+  postSession?: (slot: number, blob: string) => void;
 }
 
 export function TelegramProvider({
   children,
   controller,
+  postSession,
 }: TelegramProviderProps) {
   const [own] = useState(
     () =>
@@ -66,6 +69,7 @@ export function TelegramProvider({
         loadAccounts: fetchTelegramAccounts,
         saveAccount: saveTelegramAccount,
         removeAccount: removeTelegramAccount,
+        postSession,
       }),
   );
   const active = controller ?? own;

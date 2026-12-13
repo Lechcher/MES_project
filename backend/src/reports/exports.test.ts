@@ -53,6 +53,7 @@ import {
 	printLeaveRequest,
 	printTaskSlip,
 	printViolationTicket,
+	toCsv,
 } from "./exports";
 import {
 	exportSchedule,
@@ -1060,5 +1061,53 @@ describe("violation penalty document", () => {
 			code = (error as { extensions?: { code?: string } }).extensions?.code;
 		}
 		expect(code).toBe("FORBIDDEN");
+	});
+});
+
+describe("CSV formula neutralization", () => {
+	test("neutralizes leading equals sign", () => {
+		const csv = toCsv(["title"], [["=SUM(A1:A10)"]]);
+		expect(csv).toContain("'=SUM(A1:A10)");
+	});
+
+	test("neutralizes leading plus sign", () => {
+		const csv = toCsv(["title"], [["+1+2"]]);
+		expect(csv).toContain("'+1+2");
+	});
+
+	test("neutralizes leading minus sign", () => {
+		const csv = toCsv(["title"], [["-10"]]);
+		expect(csv).toContain("'-10");
+	});
+
+	test("neutralizes leading at sign", () => {
+		const csv = toCsv(["title"], [["@SUM(A1)"]]);
+		expect(csv).toContain("'@SUM(A1)");
+	});
+
+	test("neutralizes leading tab", () => {
+		const csv = toCsv(["title"], [["\t=1+1"]]);
+		expect(csv).toContain("'\t=1+1");
+	});
+
+	test("neutralizes quoted dangerous value", () => {
+		const csv = toCsv(["title"], [['="evil",with,commas']]);
+		// Formula marker is prepended, then CSV quoting doubles embedded quotes.
+		expect(csv).toContain("'");
+		expect(csv).toContain('""');
+		// The cell must not start with a bare formula marker.
+		const lines = csv.split("\r\n");
+		expect(lines[1]).not.toMatch(/^[=+-\@\t\r]/);
+	});
+
+	test("preserves ordinary text values", () => {
+		const csv = toCsv(["title"], [["hello world"]]);
+		expect(csv).toContain("hello world");
+		expect(csv).not.toContain("'");
+	});
+
+	test("preserves numeric values", () => {
+		const csv = toCsv(["count"], [[42]]);
+		expect(csv).toContain("42");
 	});
 });

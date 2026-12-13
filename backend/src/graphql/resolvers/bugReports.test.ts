@@ -12,8 +12,21 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { type Auth, createAuth } from "../../auth";
 import { type AppConfig, loadConfig } from "../../config";
-import { attachments, bugReports, departments, roles, session, user, userRoles } from "../../db/schema";
-import { createTestDatabase, type TestDatabase } from "../../db/test-db";
+import { defaultPermissionsFor } from "../../db/permission-matrix";
+import {
+	attachments,
+	bugReports,
+	departments,
+	roles,
+	session,
+	user,
+	userRoles,
+} from "../../db/schema";
+import {
+	createTestDatabase,
+	insertRoleWithDefaultGrants,
+	type TestDatabase,
+} from "../../db/test-db";
 import { executeGraphQL } from "../index";
 
 const REPORTER_ID = "br-reporter";
@@ -65,10 +78,7 @@ async function pendingImage(ownerId: string, name: string): Promise<string> {
 }
 
 /** File one report through the API; returns its id. */
-async function fileReport(
-	bearer: string,
-	title: string,
-): Promise<string> {
+async function fileReport(bearer: string, title: string): Promise<string> {
 	const evidenceId = await pendingImage(
 		bearer === reporterToken
 			? REPORTER_ID
@@ -83,7 +93,11 @@ async function fileReport(
 			  fileBugReport(input: $input) { id state reporterId title location evidence { id } }
 			}`,
 			variables: {
-				input: { title, location: "Somewhere", evidenceAttachmentIds: [evidenceId] },
+				input: {
+					title,
+					location: "Somewhere",
+					evidenceAttachmentIds: [evidenceId],
+				},
 			},
 		},
 		bearer,
@@ -104,10 +118,12 @@ beforeAll(async () => {
 	await db
 		.insert(departments)
 		.values({ id: "dept-br", code: "BR", name: "Bug Reports" });
-	await db.insert(roles).values([
-		{ id: "role-br-employee", code: "EMPLOYEE", name: "Employee" },
-		{ id: "role-br-tech", code: "TECH_LEAD", name: "Manager / Tech Lead" },
-	]);
+	// The roles carry their documented default grants: authorization reads
+	// the permission matrix, so a grant-less role would grant nothing.
+	await insertRoleWithDefaultGrants(db, "EMPLOYEE", {
+		id: "role-br-employee",
+	});
+	await insertRoleWithDefaultGrants(db, "TECH_LEAD", { id: "role-br-tech" });
 	await db.insert(user).values([
 		{
 			id: REPORTER_ID,
@@ -171,7 +187,10 @@ afterAll(async () => {
 
 describe("bug report operations", () => {
 	test("filing creates an OPEN report attributed to the caller", async () => {
-		const id = await fileReport(reporterToken, "Export returns an empty spreadsheet");
+		const id = await fileReport(
+			reporterToken,
+			"Export returns an empty spreadsheet",
+		);
 		const result = await execute(
 			{
 				query: `query ($id: ID!) { bugReport(id: $id) { id state title location evidence { fileName } } }`,
@@ -200,7 +219,11 @@ describe("bug report operations", () => {
 				  fileBugReport(input: $input) { id }
 				}`,
 				variables: {
-					input: { title: "Broken", location: "Somewhere", evidenceAttachmentIds: [] },
+					input: {
+						title: "Broken",
+						location: "Somewhere",
+						evidenceAttachmentIds: [],
+					},
 				},
 			},
 			reporterToken,
@@ -221,7 +244,10 @@ describe("bug report operations", () => {
 		);
 		expect(result.errors).toBeUndefined();
 		const data = result.data as {
-			myBugReports: { nodes: { title: string }[]; pageInfo: { totalCount: number } };
+			myBugReports: {
+				nodes: { title: string }[];
+				pageInfo: { totalCount: number };
+			};
 		};
 		expect(data.myBugReports.pageInfo.totalCount).toBe(3);
 		expect(data.myBugReports.nodes.map((node) => node.title)).not.toContain(
@@ -349,7 +375,11 @@ describe("bug report operations", () => {
 				}`,
 				variables: {
 					id,
-					input: { fixedTitle: "Fix", fixedContent: "", afterFixAttachmentIds: [] },
+					input: {
+						fixedTitle: "Fix",
+						fixedContent: "",
+						afterFixAttachmentIds: [],
+					},
 				},
 			},
 			reviewerToken,
@@ -368,7 +398,8 @@ describe("bug report operations", () => {
 					id,
 					input: {
 						fixedTitle: "Empty export",
-						fixedContent: "The export ignored the date filter; it now applies it.",
+						fixedContent:
+							"The export ignored the date filter; it now applies it.",
 						afterFixAttachmentIds: [afterFixId],
 					},
 				},
@@ -409,5 +440,90 @@ describe("bug report operations", () => {
 		expect(twice.errors?.[0]?.extensions?.code).toBe(
 			"STATE_TRANSITION_INVALID",
 		);
+	});
+});
+describe("RBAC management operations over the API", () => {
+	test("a matrix revoke and a per-user override change the next operation", async () => {
+		// The reviewer reads every report through the badge review read.
+		const before = await execute(
+			{ query: "{ bugReports { nodes { id } } }" },
+			reviewerToken,
+		);
+		expect(before.errors).toBeUndefined();
+
+		// The administer-tech revokes review read from TECH_LEAD through the
+		// API: the reviewer's next call is denied, without a redeploy.
+		const revoke = await execute(
+			{
+				query: `mutation Update($codes: [String!]!) {
+					updateRolePermissions(input: { roleId: "role-br-tech", permissionCodes: $codes }) { code }
+				}`,
+				variables: {
+					codes: [...defaultPermissionsFor(["TECH_LEAD"])].filter(
+						(code) => code !== "bug-reports.review.read",
+					),
+				},
+			},
+			reviewerToken,
+		);
+		expect(revoke.errors).toBeUndefined();
+		const denied = await execute(
+			{ query: "{ bugReports { nodes { id } } }" },
+			reviewerToken,
+		);
+		expect(denied.errors?.[0]?.extensions?.code).toBe("FORBIDDEN");
+		expect(denied.errors?.[0]?.message).toContain("bugReports");
+
+		// A per-user grant lifts exactly one account back: the reviewer reads
+		// again, while the reporter — same API call, different account — stays
+		// without the capability.
+		const override = await execute(
+			{
+				query: `mutation Grant($input: UpdateUserPermissionsInput!) {
+					updateUserPermissions(input: $input) { userId grants denies effective }
+				}`,
+				variables: {
+					input: {
+						userId: REVIEWER_ID,
+						grants: ["bug-reports.review.read"],
+						denies: [],
+					},
+				},
+			},
+			reviewerToken,
+		);
+		expect(override.errors).toBeUndefined();
+		const data = override.data as {
+			updateUserPermissions: { grants: string[]; effective: string[] };
+		};
+		expect(data.updateUserPermissions.grants).toEqual([
+			"bug-reports.review.read",
+		]);
+		expect(data.updateUserPermissions.effective).toContain(
+			"bug-reports.review.read",
+		);
+		const allowed = await execute(
+			{ query: "{ bugReports { nodes { id } } }" },
+			reviewerToken,
+		);
+		expect(allowed.errors).toBeUndefined();
+
+		const other = await execute(
+			{
+				query: `mutation Grant($input: UpdateUserPermissionsInput!) {
+					updateUserPermissions(input: $input) { userId }
+				}`,
+				variables: {
+					input: { userId: OTHER_ID, grants: [], denies: [] },
+				},
+			},
+			reviewerToken,
+		);
+		expect(other.errors).toBeUndefined();
+		const reporterStillDenied = await execute(
+			{ query: "{ bugReports { nodes { id } } }" },
+			reporterToken,
+		);
+		expect(reporterStillDenied.errors?.[0]?.extensions?.code).toBe("FORBIDDEN");
 	});
 });

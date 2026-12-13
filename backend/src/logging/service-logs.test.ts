@@ -150,18 +150,26 @@ describe("a run of the service", () => {
 		expect(record).toContain("codes=VALIDATION_FAILED");
 	});
 
-	test("a route that throws records the failure and its stack", async () => {
+	test("a route that throws records its stack without query credentials", async () => {
 		// A body the route's schema rejects throws before the handler runs,
 		// which is how a request drives an unhandled failure here.
-		const response = await fetch(`${baseUrl}/api/v1/files`, {
-			method: "POST",
-			headers: { "content-type": "application/json" },
-			body: JSON.stringify({}),
-		});
+		const response = await fetch(
+			`${baseUrl}/api/v1/files?id_token=shopify-id-token&hmac=oauth-hmac&session=shopify-session&code=oauth-code&state=oauth-state`,
+			{
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({}),
+			},
+		);
 		expect(response.status).toBe(422);
 
 		const record = lineContaining("unhandled failure");
 		expect(record).toContain("/api/v1/files");
+		expect(record).not.toContain("shopify-id-token");
+		expect(record).not.toContain("oauth-hmac");
+		expect(record).not.toContain("shopify-session");
+		expect(record).not.toContain("oauth-code");
+		expect(record).not.toContain("oauth-state");
 		// The thrown validation failure, and the stack it carries.
 		expect(record).toContain("validation");
 		expect(record).toContain(" at ");

@@ -1,4 +1,4 @@
-import { CustomersPanel } from "@/components/shoptify/customers-panel";
+import { CustomersWorkspace } from "@/components/shoptify/customers-workspace";
 import { ShoptifyScreen } from "@/components/shoptify/shoptify-screen";
 
 // The viewer is resolved in the browser from `/api/mes/session`, so this screen
@@ -10,7 +10,7 @@ export const instant = false;
 export default function ShoptifyCustomersPage() {
   return (
     <ShoptifyScreen>
-      <CustomersPanel />
+      <CustomersWorkspace />
     </ShoptifyScreen>
   );
 }

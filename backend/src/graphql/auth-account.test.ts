@@ -13,7 +13,12 @@ import { type Auth, createAuth, signIn } from "../auth";
 import { type AppConfig, loadConfig } from "../config";
 import type { DatabaseHandle } from "../db";
 import { systemAuditLogs, user } from "../db/schema";
-import { createTestDatabase, type TestDatabase } from "../db/test-db";
+import {
+	createTestDatabase,
+	signUpWithDepartment,
+	TEST_DEPARTMENT_ID,
+	type TestDatabase,
+} from "../db/test-db";
 import { createRecordingMailSender } from "../mail";
 import { executeGraphQL } from "./index";
 
@@ -49,8 +54,10 @@ async function execute(body: unknown, bearer?: string) {
 }
 
 async function createAccount(email: string): Promise<string> {
-	const result = await auth.api.signUpEmail({
-		body: { email, password: PASSWORD, name: `Account ${email}` },
+	const result = await signUpWithDepartment(auth, {
+		email,
+		password: PASSWORD,
+		name: `Account ${email}`,
 	});
 	return result.user.id;
 }

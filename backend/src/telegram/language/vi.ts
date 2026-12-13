@@ -142,6 +142,8 @@ export const vi: Record<MessageId, string> = {
 		"🤖 Việc chọn mô hình nằm ở bot chat AI. Mở bot đó và gửi /model tại đó.",
 	"guard.callbackSignIn":
 		"Hãy đăng nhập trước: gửi /start để xem hướng dẫn.",
+	"guard.privateChatOnly":
+		"Bot này chỉ hoạt động trong chat riêng. Hãy mở chat riêng với bot để sử dụng.",
 	"bot.errorGeneric":
 		"⚠️ Đã có lỗi khi xử lý yêu cầu đó. Vui lòng thử lại.",
 	"bot.unknownCommand": "Lệnh không xác định. Gửi /help để xem danh sách.",

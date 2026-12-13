@@ -8,9 +8,23 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { buildSchema } from "graphql";
+import { buildSchema, GraphQLError } from "graphql";
 import { ROLE_CODES, type RoleCode } from "../db/enums";
-import { OPERATIONS, type OperationName, operationPolicy } from "./access";
+import {
+	defaultPermissionsFor,
+	PERMISSION_SEED,
+} from "../db/permission-matrix";
+import {
+	authorize,
+	CARVE_OUT_OPERATIONS,
+	type DataScope,
+	OPERATIONS,
+	type OperationName,
+	operationPolicy,
+	resolveScope,
+} from "./access";
+import { createContext, type Viewer, type ViewerContext } from "./context";
+import { errors } from "./errors";
 import { typeDefs } from "./schema";
 
 const schema = buildSchema(typeDefs);
@@ -263,5 +277,180 @@ describe("effective data scopes", () => {
 				expect(policy.scope[role]).toBeDefined();
 			}
 		}
+	});
+});
+
+describe("every protected operation names one permission code", () => {
+	const catalog = new Set(PERMISSION_SEED.map((p) => p.code));
+
+	test("no policy outside the carve-out set lacks a code", () => {
+		for (const [name, policy] of Object.entries(OPERATIONS)) {
+			if (CARVE_OUT_OPERATIONS.has(name)) {
+				expect(policy.permission).toBeNull();
+				continue;
+			}
+			expect(
+				policy.permission,
+				`operation ${name} needs a permission code`,
+			).toBeTruthy();
+			expect(catalog.has(policy.permission as string)).toBe(true);
+		}
+	});
+
+	test("every carve-out entry is a real operation", () => {
+		for (const name of CARVE_OUT_OPERATIONS) {
+			expect(OPERATIONS[name as OperationName]).toBeDefined();
+		}
+	});
+
+	test("the carve-out set stays documented: self-service and reference", () => {
+		for (const name of ["inboxItems", "myBugReports", "ticketStates"]) {
+			expect(CARVE_OUT_OPERATIONS.has(name)).toBe(true);
+		}
+		// The public auth operations sit outside the policy table entirely.
+		expect(CARVE_OUT_OPERATIONS.has("viewer")).toBe(false);
+		expect(PUBLIC_OPERATIONS.has("viewer")).toBe(true);
+	});
+});
+
+/** A viewer context for the matrix-driven checks, without a database. */
+function ctxFor(
+	roleCodes: string[],
+	permissions?: ReadonlySet<string>,
+	roleGrants?: Map<
+		string,
+		{ codes: ReadonlySet<string>; dataScope: DataScope | null }
+	>,
+): ViewerContext {
+	const viewer: Viewer = {
+		id: "viewer-1",
+		userCode: "V0000001",
+		fullName: "Matrix Checker",
+		email: "matrix@example.test",
+		departmentId: null,
+		isActive: true,
+		roleCodes,
+		...(permissions ? { permissions } : {}),
+		...(roleGrants ? { roleGrants } : {}),
+	};
+	return {
+		viewer,
+		session: null,
+		db: undefined as never,
+		config: undefined as never,
+		request: { ipAddress: null, userAgent: null },
+		cache: new Map(),
+	};
+}
+
+describe("authorize follows the effective permission set", () => {
+	test("a held code permits the operation within the role's scope", () => {
+		const ctx = ctxFor(["DEPT_HEAD"], defaultPermissionsFor(["DEPT_HEAD"]));
+		expect(authorize(ctx, "approveTask")).toBe("DEPARTMENT_ONLY");
+	});
+
+	test("a revoke denies the operation and names the required code", () => {
+		const held = new Set(
+			[...defaultPermissionsFor(["DEPT_HEAD"])].filter(
+				(code) => code !== "jobs.ticket.approve_return",
+			),
+		);
+		const ctx = ctxFor(["DEPT_HEAD"], held);
+		try {
+			authorize(ctx, "approveTask");
+			throw new Error("expected FORBIDDEN");
+		} catch (error) {
+			expect(error).toBeInstanceOf(GraphQLError);
+			expect((error as GraphQLError).extensions?.code).toBe("FORBIDDEN");
+			expect(
+				((error as GraphQLError).extensions?.details as Record<string, unknown>)
+					?.requiredPermission,
+			).toBe("jobs.ticket.approve_return");
+		}
+	});
+
+	test("a per-user grant elevates one account without its role", () => {
+		const employee = new Set(defaultPermissionsFor(["EMPLOYEE"]));
+		employee.add("bug-reports.review.read");
+		const ctx = ctxFor(["EMPLOYEE"], employee);
+		expect(authorize(ctx, "bugReports")).toBe("ALL");
+	});
+
+	test("a per-user deny removes one account's role-granted capability", () => {
+		const hr = new Set(
+			[...defaultPermissionsFor(["HR_MANAGER"])].filter(
+				(code) => code !== "planning.leave.approve",
+			),
+		);
+		const ctx = ctxFor(["HR_MANAGER"], hr);
+		expect(() => authorize(ctx, "reviewLeave")).toThrow();
+	});
+
+	test("a viewer built without the matrix falls back to the documented defaults", () => {
+		const ctx = ctxFor(["EMPLOYEE"]);
+		expect(authorize(ctx, "cancelTask")).toBe("PERSONAL");
+		expect(() => authorize(ctx, "approveTask")).toThrow();
+	});
+});
+
+describe("scope resolution", () => {
+	test("the broadest listed held role governs a multi-role viewer", () => {
+		const ctx = ctxFor(
+			["EMPLOYEE", "DEPT_HEAD"],
+			defaultPermissionsFor(["EMPLOYEE", "DEPT_HEAD"]),
+			new Map([
+				[
+					"EMPLOYEE",
+					{ codes: defaultPermissionsFor(["EMPLOYEE"]), dataScope: null },
+				],
+				[
+					"DEPT_HEAD",
+					{ codes: defaultPermissionsFor(["DEPT_HEAD"]), dataScope: null },
+				],
+			]),
+		);
+		// The department-scoped read is granted through DEPT_HEAD.
+		expect(resolveScope(ctx, "matrixCalendar")).toBe("DEPARTMENT_ONLY");
+	});
+
+	test("a custom role contributes its own selected scope", () => {
+		const codes = new Set(["auditlog.view"]);
+		const ctx = ctxFor(
+			["AUDITOR"],
+			codes,
+			new Map([["AUDITOR", { codes, dataScope: "COMPANY_WIDE" }]]),
+		);
+		expect(authorize(ctx, "auditLogs")).toBe("COMPANY_WIDE");
+	});
+
+	test("a custom role defaults to personal scope", () => {
+		const codes = new Set(["auditlog.view"]);
+		const ctx = ctxFor(
+			["AUDITOR"],
+			codes,
+			new Map([["AUDITOR", { codes, dataScope: null }]]),
+		);
+		expect(authorize(ctx, "auditLogs")).toBe("PERSONAL");
+	});
+
+	test("an override-held capability runs at the operation's default privileged scope", () => {
+		const employee = new Set(defaultPermissionsFor(["EMPLOYEE"]));
+		employee.add("bug-reports.review.read");
+		const ctx = ctxFor(
+			["EMPLOYEE"],
+			employee,
+			new Map([
+				[
+					"EMPLOYEE",
+					{ codes: defaultPermissionsFor(["EMPLOYEE"]), dataScope: null },
+				],
+			]),
+		);
+		expect(resolveScope(ctx, "bugReports")).toBe("ALL");
+	});
+
+	test("carve-out operations keep their role-list scope", () => {
+		const ctx = ctxFor(["DEPT_HEAD"]);
+		expect(authorize(ctx, "ticketStates")).toBe("DEPARTMENT_ONLY");
 	});
 });

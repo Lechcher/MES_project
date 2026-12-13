@@ -32,7 +32,12 @@ import {
 	user as userTable,
 	userRoles,
 } from "../db/schema";
-import { createTestDatabase, type TestDatabase } from "../db/test-db";
+import {
+	createTestDatabase,
+	insertRoleWithDefaultGrants,
+	TEST_DEPARTMENT_ID,
+	type TestDatabase,
+} from "../db/test-db";
 import type { BotContext } from "./bot-context";
 import { telegramChatHistory } from "./chat-history";
 import { setStoredLanguage } from "./language/prefs";
@@ -265,18 +270,18 @@ async function seedLinkedUser(
 		name: id === "chain-tech" ? "Chain Tech" : "Chain User",
 		email: `${id}@mes.local`,
 		emailVerified: true,
+		departmentId: TEST_DEPARTMENT_ID,
 		userCode: options.userCode ?? (id === "chain-user" ? "U-CHAIN" : `U-${id}`),
 	});
 	// The migrations define the codes but not the role rows; suites seed the
-	// ones their viewer needs, exactly like the feature and domain suites.
+	// ones their viewer needs — with their documented default grants, since
+	// authorization reads the permission matrix — exactly like the feature
+	// and domain suites.
 	for (const code of options.roleCodes ?? []) {
-		let roleId = (
+		const existing = (
 			await db.select().from(roles).where(eq(roles.code, code)).limit(1)
-		)[0]?.id;
-		if (!roleId) {
-			roleId = `role-${code}`;
-			await db.insert(roles).values({ id: roleId, code, name: code });
-		}
+		)[0];
+		const roleId = existing?.id ?? (await insertRoleWithDefaultGrants(db, code));
 		await db.insert(userRoles).values({
 			id: crypto.randomUUID(),
 			userId: id,

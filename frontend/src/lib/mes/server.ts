@@ -26,6 +26,11 @@ export const MES_EXPORTS_URL = `${MES_API_URL}/api/v1/exports`;
 /** Name of the httpOnly cookie that carries the backend session token. */
 export const MES_SESSION_COOKIE = "mes_session";
 
+/** Isolated origin for the vendored Telegram Web client iframe. */
+export const TELEGRAM_WEB_ORIGIN = (
+  process.env.NEXT_PUBLIC_TELEGRAM_WEB_ORIGIN ?? ""
+).replace(/\/+$/, "");
+
 export interface BackendGraphQLError {
   message: string;
   path?: (string | number)[];
@@ -158,6 +163,7 @@ export const MES_SERVER_VIEWER_QUERY = /* GraphQL */ `
           name
         }
       }
+      permissionCodes
       session {
         id
         expiresAt
@@ -218,10 +224,14 @@ export interface MesViewerUser {
 export interface MesLoginResult {
   login: {
     session: { id: string; token: string; expiresAt: string };
-    viewer: { user: MesViewerUser };
+    viewer: { user: MesViewerUser; permissionCodes: string[] };
   };
 }
 
 export interface MesViewerQueryResult {
-  viewer: { user: MesViewerUser } | null;
+  viewer: {
+    user: MesViewerUser;
+    /** The effective permission codes the server enforces for this viewer. */
+    permissionCodes: string[];
+  } | null;
 }

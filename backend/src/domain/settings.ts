@@ -29,7 +29,12 @@ import {
 	ne,
 	or,
 } from "drizzle-orm";
-import { MODULE_CODES, type ModuleCode, type RoleCode } from "../db/enums";
+import {
+	DATA_SCOPES,
+	MODULE_CODES,
+	type ModuleCode,
+	type RoleCode,
+} from "../db/enums";
 import type {
 	AppSettingRow,
 	DepartmentRow,
@@ -52,11 +57,18 @@ import {
 	telegramLinks,
 	telegramWebhookConfig,
 	user,
+	userPermissions,
 	userRoles,
 } from "../db/schema";
-import { requireViewer } from "../graphql/access";
+import { hasRole, requireViewer } from "../graphql/access";
 import type { ViewerContext } from "../graphql/context";
 import { DomainError } from "../graphql/errors";
+import { ConfigurationError } from "../config";
+import {
+	decryptSecret,
+	encryptSecret,
+	isCiphertext,
+} from "../telegram/encryption";
 import { maskSecret } from "../telegram/settings";
 import { recordAuditEvent } from "./audit";
 
@@ -64,6 +76,7 @@ import { recordAuditEvent } from "./audit";
 export const SETTINGS_AUDIT_ACTIONS = {
 	USER_CREATE: "user.create",
 	USER_UPDATE: "user.update",
+	USER_ROLE_ESCALATION: "user.role_escalation",
 	USER_RESET_PASSWORD: "user.reset_password",
 	USER_DEACTIVATE: "user.deactivate",
 	USER_EMAIL_CHANGE: "user.email_change",
@@ -75,7 +88,14 @@ export const SETTINGS_AUDIT_ACTIONS = {
 	TELEGRAM_WEBHOOK_UPDATE: "telegram_webhook.update",
 	TELEGRAM_BOT_SETTINGS_UPDATE: "telegram_bot_settings.update",
 	TELEGRAM_BOT_LINK_REVOKE: "telegram_bot_link.revoke",
+	ROLE_CREATE: "role.create",
+	ROLE_UPDATE: "role.update",
+	ROLE_DELETE: "role.delete",
+	USER_PERMISSIONS_UPDATE: "user.permissions.update",
 } as const;
+
+/** The permission code the RBAC management surface is gated on. */
+export const RBAC_MANAGE_PERMISSION = "settings.rbac.manage";
 
 /* ------------------------------------------------------------------ */
 /* Ports                                                               */
@@ -121,7 +141,7 @@ export interface CreateUserInput {
 	fullName: string;
 	email: string;
 	password: string;
-	departmentId?: string | null;
+	departmentId: string;
 	roleCodes: RoleCode[];
 }
 
@@ -251,7 +271,7 @@ async function requireUserRow(
 
 async function resolveRoleRows(
 	ctx: ViewerContext,
-	codes: readonly RoleCode[],
+	codes: readonly string[],
 ): Promise<RoleRow[]> {
 	const unique = [...new Set(codes)];
 	if (unique.length === 0) {
@@ -443,9 +463,16 @@ export async function createUser(
 		);
 	}
 
-	if (input.departmentId) {
-		await requireDepartmentRow(ctx, input.departmentId);
+	// Every account carries a department: the column is NOT NULL with a
+	// delete-restricted foreign key, so a missing or unknown department is a
+	// validation failure rather than a stored departmentless account.
+	if (!input.departmentId) {
+		throw new DomainError(
+			"VALIDATION_FAILED",
+			"departmentId must be given: every user has a department.",
+		);
 	}
+	await requireDepartmentRow(ctx, input.departmentId);
 
 	const roleRows = await resolveRoleRows(ctx, input.roleCodes);
 	const userId = crypto.randomUUID();
@@ -456,7 +483,7 @@ export async function createUser(
 			name: input.fullName.trim(),
 			email,
 			userCode,
-			departmentId: input.departmentId ?? null,
+			departmentId: input.departmentId,
 			isActive: true,
 			emailVerified: false,
 		});
@@ -526,10 +553,17 @@ export async function updateUser(
 		patch.email = email;
 	}
 	if (input.departmentId !== undefined) {
-		if (input.departmentId) {
-			await requireDepartmentRow(ctx, input.departmentId);
+		// An account always carries a department: an explicit null (an attempt
+		// to clear it) is refused with the same code, and an unknown department
+		// fails validation. An omitted field keeps the current department.
+		if (input.departmentId === null) {
+			throw new DomainError(
+				"VALIDATION_FAILED",
+				"departmentId cannot be cleared: every user has a department.",
+			);
 		}
-		patch.departmentId = input.departmentId ?? null;
+		await requireDepartmentRow(ctx, input.departmentId);
+		patch.departmentId = input.departmentId;
 	}
 	if (input.isActive !== undefined && input.isActive !== null) {
 		patch.isActive = input.isActive;
@@ -541,6 +575,23 @@ export async function updateUser(
 
 	let roleCodes: string[] | null = null;
 	if (input.roleCodes !== undefined && input.roleCodes !== null) {
+		// No actor may change their own roles.
+		if (ctx.viewer.id === input.id) {
+			throw new DomainError(
+				"FORBIDDEN",
+				"You cannot change your own roles.",
+			);
+		}
+		// Only SUPER_ADMIN may grant SUPER_ADMIN or TECH_LEAD.
+		const grantsHighRole = input.roleCodes.some(
+			(code) => code === "SUPER_ADMIN" || code === "TECH_LEAD",
+		);
+		if (grantsHighRole && !hasRole(ctx, "SUPER_ADMIN")) {
+			throw new DomainError(
+				"FORBIDDEN",
+				"Only a super administrator can grant SUPER_ADMIN or TECH_LEAD.",
+			);
+		}
 		const roleRows = await resolveRoleRows(ctx, input.roleCodes);
 		await ctx.db.delete(userRoles).where(eq(userRoles.userId, input.id));
 		await ctx.db.insert(userRoles).values(
@@ -556,7 +607,9 @@ export async function updateUser(
 	const after = await requireUserRow(ctx, input.id);
 	await recordAuditEvent(ctx, {
 		moduleCode: "settings",
-		action: SETTINGS_AUDIT_ACTIONS.USER_UPDATE,
+		action: input.roleCodes !== undefined && input.roleCodes !== null
+			? SETTINGS_AUDIT_ACTIONS.USER_ROLE_ESCALATION
+			: SETTINGS_AUDIT_ACTIONS.USER_UPDATE,
 		resourceType: "user",
 		resourceId: input.id,
 		oldData: {
@@ -632,6 +685,37 @@ export async function deactivateUser(
 	ctx: ViewerContext,
 	userId: string,
 ): Promise<UserRow> {
+	// No actor may deactivate themselves.
+	if (ctx.viewer.id === userId) {
+		throw new DomainError(
+			"FORBIDDEN",
+			"You cannot deactivate your own account.",
+		);
+	}
+
+	// The last SUPER_ADMIN must not be deactivated.
+	const [target] = await ctx.db
+		.select({ id: user.id, isActive: user.isActive })
+		.from(user)
+		.where(eq(user.id, userId))
+		.limit(1);
+	if (!target) {
+		throw new DomainError("NOT_FOUND", `User ${userId} was not found.`);
+	}
+	if (target.isActive && hasRole(ctx, "SUPER_ADMIN")) {
+		const superAdmins = await ctx.db
+			.select({ userId: userRoles.userId })
+			.from(userRoles)
+			.innerJoin(roles, eq(userRoles.roleId, roles.id))
+			.where(eq(roles.code, "SUPER_ADMIN"));
+		if (superAdmins.length === 1 && superAdmins[0].userId === userId) {
+			throw new DomainError(
+				"FORBIDDEN",
+				"The last super administrator cannot be deactivated.",
+			);
+		}
+	}
+
 	const before = await requireUserRow(ctx, userId);
 	const now = new Date();
 	await ctx.db
@@ -827,18 +911,7 @@ export async function updateRolePermissions(
 	}
 
 	const before = await listRolePermissionCodes(ctx, roleId);
-	await ctx.db
-		.delete(rolePermissions)
-		.where(eq(rolePermissions.roleId, roleId));
-	if (permissionRows.length > 0) {
-		await ctx.db.insert(rolePermissions).values(
-			permissionRows.map((permission) => ({
-				id: crypto.randomUUID(),
-				roleId,
-				permissionId: permission.id,
-			})),
-		);
-	}
+	await writeRolePermissions(ctx, role, permissionRows);
 
 	const after = await listRolePermissionCodes(ctx, roleId);
 	await recordAuditEvent(ctx, {
@@ -850,6 +923,484 @@ export async function updateRolePermissions(
 		newData: { permissionCodes: after },
 	});
 	return role;
+}
+
+/* ------------------------------------------------------------------ */
+/* Custom roles and per-user permission overrides                      */
+/* ------------------------------------------------------------------ */
+
+const ROLE_CODE_PATTERN = /^[A-Z][A-Z0-9_]{1,49}$/;
+
+export interface CreateRoleInput {
+	code: string;
+	name: string;
+	description?: string | null;
+	dataScope: string;
+	permissionCodes: readonly string[];
+}
+
+export interface UpdateRoleInput {
+	name?: string | null;
+	description?: string | null;
+	dataScope?: string | null;
+	permissionCodes?: readonly string[];
+}
+
+/** A role as the management surface reads it: its matrix, members, marker. */
+export interface RoleDetailRow extends RoleRow {
+	permissionCodes: string[];
+	memberCount: number;
+}
+
+async function resolvePermissionRows(
+	ctx: ViewerContext,
+	codes: readonly string[],
+): Promise<PermissionRow[]> {
+	const unique = [...new Set(codes)];
+	if (unique.length === 0) return [];
+	const rows = await ctx.db
+		.select()
+		.from(permissions)
+		.where(inArray(permissions.code, unique));
+	if (rows.length !== unique.length) {
+		const known = new Set(rows.map((row) => row.code));
+		const unknown = unique.filter((code) => !known.has(code));
+		throw new DomainError(
+			"VALIDATION_FAILED",
+			`Unknown permission code(s): ${unknown.join(", ")}.`,
+		);
+	}
+	return rows;
+}
+
+function assertDataScope(dataScope: string): void {
+	if (!(DATA_SCOPES as readonly string[]).includes(dataScope)) {
+		throw new DomainError(
+			"VALIDATION_FAILED",
+			`Unknown data scope: ${dataScope}.`,
+		);
+	}
+}
+
+/**
+ * True when writing `nextCodes` onto this role would leave the actor without
+ * the permission that guards RBAC management — through any of their other
+ * roles or their own overrides. Recomputed from the matrix, so an override
+ * that independently grants the code keeps them in.
+ */
+async function viewerWouldLoseRbac(
+	ctx: ViewerContext,
+	role: RoleRow,
+	nextCodes: ReadonlySet<string>,
+): Promise<boolean> {
+	const viewer = requireViewer(ctx);
+	const codes = new Set<string>(nextCodes);
+	for (const [code, grant] of viewer.roleGrants ?? []) {
+		if (code !== role.code) {
+			for (const held of grant.codes) codes.add(held);
+		}
+	}
+	const overrides = await ctx.db
+		.select({ code: permissions.code, effect: userPermissions.effect })
+		.from(userPermissions)
+		.innerJoin(permissions, eq(permissions.id, userPermissions.permissionId))
+		.where(eq(userPermissions.userId, viewer.id));
+	for (const override of overrides) {
+		if (override.effect === "DENY") codes.delete(override.code);
+		else codes.add(override.code);
+	}
+	return !codes.has(RBAC_MANAGE_PERMISSION);
+}
+
+/**
+ * Replace a role's permission rows, replacing whatever it held.
+ *
+ * A self-lockout guard runs first: an administrator who holds this role may
+ * not strip it of the permission that guards RBAC management, or they would
+ * lock themselves out of the surface that undoes the change.
+ */
+async function writeRolePermissions(
+	ctx: ViewerContext,
+	role: RoleRow,
+	permissionRows: readonly PermissionRow[],
+): Promise<void> {
+	const nextCodes = new Set(permissionRows.map((row) => row.code));
+	const viewer = requireViewer(ctx);
+	if (
+		!nextCodes.has(RBAC_MANAGE_PERMISSION) &&
+		viewer.roleGrants?.get(role.code) !== undefined &&
+		(await viewerWouldLoseRbac(ctx, role, nextCodes))
+	) {
+		throw new DomainError(
+			"RULE_VIOLATION",
+			"You cannot remove your own access to RBAC management.",
+		);
+	}
+
+	await ctx.db
+		.delete(rolePermissions)
+		.where(eq(rolePermissions.roleId, role.id));
+	if (permissionRows.length > 0) {
+		await ctx.db.insert(rolePermissions).values(
+			permissionRows.map((permission) => ({
+				id: crypto.randomUUID(),
+				roleId: role.id,
+				permissionId: permission.id,
+			})),
+		);
+	}
+}
+
+/** Every role with its matrix and member count, for the management surface. */
+export async function listRoleDetails(
+	ctx: ViewerContext,
+): Promise<RoleDetailRow[]> {
+	const roleRows = await ctx.db.select().from(roles).orderBy(asc(roles.code));
+	if (roleRows.length === 0) return [];
+	const roleIds = roleRows.map((row) => row.id);
+	const permissionRows = await ctx.db
+		.select({ roleId: rolePermissions.roleId, code: permissions.code })
+		.from(rolePermissions)
+		.innerJoin(permissions, eq(permissions.id, rolePermissions.permissionId))
+		.where(inArray(rolePermissions.roleId, roleIds));
+	const memberRows = await ctx.db
+		.select({ roleId: userRoles.roleId })
+		.from(userRoles)
+		.where(inArray(userRoles.roleId, roleIds));
+	const codesByRole = new Map<string, string[]>();
+	for (const row of permissionRows) {
+		const existing = codesByRole.get(row.roleId) ?? [];
+		existing.push(row.code);
+		codesByRole.set(row.roleId, existing);
+	}
+	const membersByRole = new Map<string, number>();
+	for (const row of memberRows) {
+		membersByRole.set(row.roleId, (membersByRole.get(row.roleId) ?? 0) + 1);
+	}
+	return roleRows.map((role) => ({
+		...role,
+		permissionCodes: (codesByRole.get(role.id) ?? []).sort(),
+		memberCount: membersByRole.get(role.id) ?? 0,
+	}));
+}
+
+/** Create a custom role beside the five system roles. */
+export async function createRole(
+	ctx: ViewerContext,
+	input: CreateRoleInput,
+): Promise<RoleDetailRow> {
+	const code = input.code.trim();
+	if (!ROLE_CODE_PATTERN.test(code)) {
+		throw new DomainError(
+			"VALIDATION_FAILED",
+			"A role code must start with a letter and hold only upper-case letters, digits, and underscores.",
+		);
+	}
+	assertDataScope(input.dataScope);
+	const permissionRows = await resolvePermissionRows(ctx, input.permissionCodes);
+	const [existing] = await ctx.db
+		.select({ id: roles.id })
+		.from(roles)
+		.where(eq(roles.code, code))
+		.limit(1);
+	if (existing) {
+		throw new DomainError("CONFLICT", `Role ${code} already exists.`);
+	}
+
+	const row = {
+		id: crypto.randomUUID(),
+		code,
+		name: input.name.trim(),
+		description: input.description?.trim() ?? null,
+		isSystem: false,
+		dataScope: input.dataScope,
+	};
+	await ctx.db.insert(roles).values(row);
+	await writeRolePermissions(ctx, row, permissionRows);
+	await recordAuditEvent(ctx, {
+		moduleCode: "settings",
+		action: SETTINGS_AUDIT_ACTIONS.ROLE_CREATE,
+		resourceType: "role",
+		resourceId: row.id,
+		oldData: null,
+		newData: {
+			code,
+			name: row.name,
+			dataScope: input.dataScope,
+			permissionCodes: permissionRows.map((permission) => permission.code),
+		},
+	});
+	const created = (await listRoleDetails(ctx)).find((role) => role.id === row.id);
+	if (!created) {
+		throw new DomainError("NOT_FOUND", `Role ${row.id} was not found.`);
+	}
+	return created;
+}
+
+/**
+ * Update a custom role. System roles are fixed — their names, scopes, and
+ * existence are the documented contract — so only their permission matrix
+ * moves, through `updateRolePermissions`.
+ */
+export async function updateRole(
+	ctx: ViewerContext,
+	roleId: string,
+	input: UpdateRoleInput,
+): Promise<RoleDetailRow> {
+	const [role] = await ctx.db
+		.select()
+		.from(roles)
+		.where(eq(roles.id, roleId))
+		.limit(1);
+	if (!role) {
+		throw new DomainError("NOT_FOUND", `Role ${roleId} was not found.`);
+	}
+	if (role.isSystem) {
+		throw new DomainError(
+			"RULE_VIOLATION",
+			"The system roles are fixed; only their permission matrix can change.",
+		);
+	}
+
+	const next = {
+		name: input.name?.trim() ?? role.name,
+		description:
+			input.description === undefined
+				? role.description
+				: (input.description?.trim() ?? null),
+		dataScope: input.dataScope ?? role.dataScope ?? "PERSONAL",
+	};
+	if (input.dataScope !== undefined && input.dataScope !== null) {
+		assertDataScope(input.dataScope);
+	}
+
+	const permissionRows =
+		input.permissionCodes === undefined
+			? undefined
+			: await resolvePermissionRows(ctx, input.permissionCodes);
+	if (permissionRows) await writeRolePermissions(ctx, role, permissionRows);
+
+	await ctx.db
+		.update(roles)
+		.set({ name: next.name, description: next.description, dataScope: next.dataScope })
+		.where(eq(roles.id, roleId));
+
+	const after = await listRolePermissionCodes(ctx, roleId);
+	await recordAuditEvent(ctx, {
+		moduleCode: "settings",
+		action: SETTINGS_AUDIT_ACTIONS.ROLE_UPDATE,
+		resourceType: "role",
+		resourceId: roleId,
+		oldData: {
+			name: role.name,
+			description: role.description,
+			dataScope: role.dataScope,
+			permissionCodes: after,
+		},
+		newData: {
+			name: next.name,
+			description: next.description,
+			dataScope: next.dataScope,
+			permissionCodes: after,
+		},
+	});
+	const updated = (await listRoleDetails(ctx)).find((row) => row.id === roleId);
+	if (!updated) {
+		throw new DomainError("NOT_FOUND", `Role ${roleId} was not found.`);
+	}
+	return updated;
+}
+
+/**
+ * Delete a custom role. A system role never deletes, and neither does a role
+ * that is some user's only role — the account would be left role-less.
+ */
+export async function deleteRole(
+	ctx: ViewerContext,
+	roleId: string,
+): Promise<void> {
+	const [role] = await ctx.db
+		.select()
+		.from(roles)
+		.where(eq(roles.id, roleId))
+		.limit(1);
+	if (!role) {
+		throw new DomainError("NOT_FOUND", `Role ${roleId} was not found.`);
+	}
+	if (role.isSystem) {
+		throw new DomainError(
+			"RULE_VIOLATION",
+			"The system roles cannot be deleted.",
+		);
+	}
+	const holders = await ctx.db
+		.select({ userId: userRoles.userId })
+		.from(userRoles)
+		.where(eq(userRoles.roleId, roleId));
+	if (holders.length > 0) {
+		throw new DomainError(
+			"RULE_VIOLATION",
+			"The role still has members; remove them from the role first.",
+		);
+	}
+
+	const before = await listRolePermissionCodes(ctx, roleId);
+	await ctx.db.delete(rolePermissions).where(eq(rolePermissions.roleId, roleId));
+	await ctx.db.delete(roles).where(eq(roles.id, roleId));
+	await recordAuditEvent(ctx, {
+		moduleCode: "settings",
+		action: SETTINGS_AUDIT_ACTIONS.ROLE_DELETE,
+		resourceType: "role",
+		resourceId: roleId,
+		oldData: { code: role.code, permissionCodes: before },
+		newData: null,
+	});
+}
+
+/* ------------------------------------------------------------------ */
+/* Per-user permission overrides                                       */
+/* ------------------------------------------------------------------ */
+
+export interface UserPermissionView {
+	userId: string;
+	roleCodes: string[];
+	/** Codes the roles grant. */
+	roleGrants: string[];
+	/** Codes granted to this user alone. */
+	grants: string[];
+	/** Codes denied to this user alone — a deny beats every role grant. */
+	denies: string[];
+	/** What the server enforces for this user. */
+	effective: string[];
+}
+
+/** Read one user's permissions: role grants, overrides, effective set. */
+export async function listUserPermissions(
+	ctx: ViewerContext,
+	userId: string,
+): Promise<UserPermissionView> {
+	const [userRow] = await ctx.db
+		.select({ id: user.id })
+		.from(user)
+		.where(eq(user.id, userId))
+		.limit(1);
+	if (!userRow) {
+		throw new DomainError("NOT_FOUND", `User ${userId} was not found.`);
+	}
+
+	const roleRows = await ctx.db
+		.select({ code: roles.code })
+		.from(userRoles)
+		.innerJoin(roles, eq(roles.id, userRoles.roleId))
+		.where(eq(userRoles.userId, userId));
+
+	const roleCodes = roleRows.map((row) => row.code);
+	const roleGrants = new Set<string>();
+	if (roleRows.length > 0) {
+		const heldIds = await ctx.db
+			.select({ id: roles.id })
+			.from(userRoles)
+			.innerJoin(roles, eq(roles.id, userRoles.roleId))
+			.where(eq(userRoles.userId, userId));
+		const grantRows = await ctx.db
+			.select({ code: permissions.code })
+			.from(rolePermissions)
+			.innerJoin(permissions, eq(permissions.id, rolePermissions.permissionId))
+			.where(
+				inArray(
+					rolePermissions.roleId,
+					heldIds.map((row) => row.id),
+				),
+			);
+		for (const row of grantRows) roleGrants.add(row.code);
+	}
+
+	const overrideRows = await ctx.db
+		.select({ code: permissions.code, effect: userPermissions.effect })
+		.from(userPermissions)
+		.innerJoin(permissions, eq(permissions.id, userPermissions.permissionId))
+		.where(eq(userPermissions.userId, userId));
+	const grants: string[] = [];
+	const denies: string[] = [];
+	for (const row of overrideRows) {
+		if (row.effect === "DENY") denies.push(row.code);
+		else grants.push(row.code);
+	}
+
+	const effective = new Set(roleGrants);
+	for (const code of grants) effective.add(code);
+	for (const code of denies) effective.delete(code);
+
+	return {
+		userId,
+		roleCodes,
+		roleGrants: [...roleGrants].sort(),
+		grants: grants.sort(),
+		denies: denies.sort(),
+		effective: [...effective].sort(),
+	};
+}
+
+/**
+ * Replace one user's per-user overrides with the given grants and denies.
+ *
+ * The whole set is written in one declarative pass, so the surface edits a
+ * working set and saves once. Unknown codes, and a deny that would strip the
+ * administrator's own RBAC access, are refused.
+ */
+export async function updateUserPermissions(
+	ctx: ViewerContext,
+	userId: string,
+	input: { grants: readonly string[]; denies: readonly string[] },
+): Promise<UserPermissionView> {
+	const [userRow] = await ctx.db
+		.select({ id: user.id })
+		.from(user)
+		.where(eq(user.id, userId))
+		.limit(1);
+	if (!userRow) {
+		throw new DomainError("NOT_FOUND", `User ${userId} was not found.`);
+	}
+
+	const grantRows = await resolvePermissionRows(ctx, input.grants);
+	const denyRows = await resolvePermissionRows(ctx, input.denies);
+	const viewer = requireViewer(ctx);
+	if (viewer.id === userId && input.denies.includes(RBAC_MANAGE_PERMISSION)) {
+		throw new DomainError(
+			"RULE_VIOLATION",
+			"You cannot deny your own account access to RBAC management.",
+		);
+	}
+
+	const before = await listUserPermissions(ctx, userId);
+	await ctx.db.delete(userPermissions).where(eq(userPermissions.userId, userId));
+	const rows = [
+		...grantRows.map((permission) => ({
+			id: crypto.randomUUID(),
+			userId,
+			permissionId: permission.id,
+			effect: "GRANT" as const,
+			setBy: viewer.id,
+		})),
+		...denyRows.map((permission) => ({
+			id: crypto.randomUUID(),
+			userId,
+			permissionId: permission.id,
+			effect: "DENY" as const,
+			setBy: viewer.id,
+		})),
+	];
+	if (rows.length > 0) await ctx.db.insert(userPermissions).values(rows);
+
+	await recordAuditEvent(ctx, {
+		moduleCode: "settings",
+		action: SETTINGS_AUDIT_ACTIONS.USER_PERMISSIONS_UPDATE,
+		resourceType: "user",
+		resourceId: userId,
+		oldData: { grants: before.grants, denies: before.denies },
+		newData: { grants: [...input.grants].sort(), denies: [...input.denies].sort() },
+	});
+	return listUserPermissions(ctx, userId);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1029,17 +1580,22 @@ export async function getTelegramBotSettings(
 	ctx: ViewerContext,
 ): Promise<TelegramBotSettingsView> {
 	const row = await botSettingsRow(ctx);
+	const [botToken, aiApiKey, aiBotToken] = await Promise.all([
+		decryptMaybe(ctx, row.botToken, "bot_token", row.id),
+		decryptMaybe(ctx, row.aiApiKey, "ai_api_key", row.id),
+		decryptMaybe(ctx, row.aiBotToken, "ai_bot_token", row.id),
+	]);
 	return {
 		isEnabled: row.isEnabled,
-		botToken: maskSecret(row.botToken),
-		botTokenSet: Boolean(row.botToken),
+		botToken: maskSecret(botToken),
+		botTokenSet: Boolean(botToken),
 		aiBaseUrl: row.aiBaseUrl,
-		aiApiKey: maskSecret(row.aiApiKey),
-		aiApiKeySet: Boolean(row.aiApiKey),
+		aiApiKey: maskSecret(aiApiKey),
+		aiApiKeySet: Boolean(aiApiKey),
 		aiDefaultModel: row.aiDefaultModel,
 		pushAlertsEnabled: row.pushAlertsEnabled,
-		aiBotToken: maskSecret(row.aiBotToken),
-		aiBotTokenSet: Boolean(row.aiBotToken),
+		aiBotToken: maskSecret(aiBotToken),
+		aiBotTokenSet: Boolean(aiBotToken),
 		aiBotEnabled: row.aiBotEnabled,
 	};
 }
@@ -1076,13 +1632,13 @@ export async function saveTelegramBotSettings(
 	}
 	if (input.clearBotToken) patch.botToken = null;
 	else if (input.botToken !== undefined && input.botToken !== null) {
-		patch.botToken =
-			input.botToken.trim() === "" ? null : input.botToken.trim();
+		const trimmed = input.botToken.trim();
+		patch.botToken = trimmed === "" ? null : encryptMaybe(ctx, trimmed);
 	}
 	if (input.clearAiApiKey) patch.aiApiKey = null;
 	else if (input.aiApiKey !== undefined && input.aiApiKey !== null) {
-		patch.aiApiKey =
-			input.aiApiKey.trim() === "" ? null : input.aiApiKey.trim();
+		const trimmed = input.aiApiKey.trim();
+		patch.aiApiKey = trimmed === "" ? null : encryptMaybe(ctx, trimmed);
 	}
 	if (input.aiBaseUrl !== undefined) {
 		patch.aiBaseUrl = input.aiBaseUrl?.trim() || null;
@@ -1100,8 +1656,9 @@ export async function saveTelegramBotSettings(
 	// discipline as the menu bot's token — an omitted field changes nothing.
 	if (input.clearAiBotToken) patch.aiBotToken = null;
 	else if (input.aiBotToken !== undefined && input.aiBotToken !== null) {
+		const trimmed = input.aiBotToken.trim();
 		patch.aiBotToken =
-			input.aiBotToken.trim() === "" ? null : input.aiBotToken.trim();
+			trimmed === "" ? null : encryptMaybe(ctx, trimmed);
 	}
 	if (input.aiBotEnabled !== undefined && input.aiBotEnabled !== null) {
 		patch.aiBotEnabled = input.aiBotEnabled;
@@ -1335,4 +1892,74 @@ export async function listNotifications(
 		.offset(input.offset);
 
 	return { nodes, totalCount };
+}
+
+/* ------------------------------------------------------------------ */
+/* Telegram bot settings encryption                                   */
+/* ------------------------------------------------------------------ */
+
+/** Resolve the Telegram encryption key from configuration, or null. */
+function telegramKey(ctx: ViewerContext): Uint8Array | null {
+	const raw = ctx.config.telegramEncryptionKey;
+	if (!raw) return null;
+	const { decodeTelegramEncryptionKey } = require("../telegram/encryption");
+	try {
+		return decodeTelegramEncryptionKey(raw);
+	} catch {
+		return null;
+	}
+}
+
+/** Encrypt a secret for storage, or return it unchanged when no key. */
+function encryptMaybe(
+	ctx: ViewerContext,
+	value: string | null,
+): string | null {
+	if (value === null || value === "") return null;
+	const key = telegramKey(ctx);
+	if (!key) return value;
+	const { encryptSecret } = require("../telegram/encryption");
+	return encryptSecret(value, key);
+}
+
+/** Decrypt a stored secret, migrating plaintext to ciphertext on first read. */
+async function decryptMaybe(
+	ctx: ViewerContext,
+	value: string | null,
+	field: string,
+	rowId: string,
+): Promise<string | null> {
+	if (value === null || value === "") return null;
+	const key = telegramKey(ctx);
+	if (!key) return value;
+
+	const { decryptSecret, encryptSecret, isCiphertext } = require("../telegram/encryption");
+
+	if (isCiphertext(value)) {
+		return decryptSecret(value, key);
+	}
+
+	// Plaintext found: migrate to ciphertext on first read.
+	try {
+		const ciphertext = encryptSecret(value, key);
+		await ctx.db
+			.update(telegramBotSettings)
+			.set({ [field]: ciphertext })
+			.where(eq(telegramBotSettings.id, rowId));
+		return value;
+	} catch {
+		return value;
+	}
+}
+
+/** Fail when secrets are stored but no encryption key exists. */
+export function requireTelegramEncryptionKey(
+	config: { telegramEncryptionKey: string | null },
+): void {
+	if (!config.telegramEncryptionKey) {
+		throw new ConfigurationError(
+			"Telegram bot settings contain secrets but TELEGRAM_ENCRYPTION_KEY is not configured.",
+			["TELEGRAM_ENCRYPTION_KEY"],
+		);
+	}
 }

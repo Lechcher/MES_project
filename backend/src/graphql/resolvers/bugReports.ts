@@ -11,13 +11,13 @@
 
 import type { Auth } from "../../auth";
 import {
+	type BugReportFilter,
 	bugReportById,
 	claimBugReport,
 	fileBugReport,
 	listBugReports,
 	listMyBugReports,
 	resolveBugReport,
-	type BugReportFilter,
 } from "../../domain/bugReports";
 import { authorize } from "../access";
 import type { ViewerContext } from "../context";
@@ -83,7 +83,13 @@ const queryResolvers: Record<string, Resolver> = {
 const mutationResolvers: Record<string, Resolver> = {
 	fileBugReport: async (
 		_parent,
-		args: { input: { title: string; location: string; evidenceAttachmentIds: string[] } },
+		args: {
+			input: {
+				title: string;
+				location: string;
+				evidenceAttachmentIds: string[];
+			};
+		},
 		{ ctx },
 	) => {
 		authorize(ctx, "fileBugReport");

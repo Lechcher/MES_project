@@ -14,7 +14,11 @@ import { loadConfig } from "../config";
 import type { DatabaseHandle } from "../db";
 import type { RoleCode } from "../db/enums";
 import { modules, roles, systemAuditLogs, user, userRoles } from "../db/schema";
-import { createTestDatabase, type TestDatabase } from "../db/test-db";
+import {
+	createTestDatabase,
+	TEST_DEPARTMENT_ID,
+	type TestDatabase,
+} from "../db/test-db";
 import { authorize } from "../graphql/access";
 import {
 	createContext,
@@ -113,6 +117,7 @@ async function seedBase(db: DatabaseHandle) {
 			name: `User ${id}`,
 			email: `${id}@mes.local`,
 			userCode: `U-${id}`,
+			departmentId: TEST_DEPARTMENT_ID,
 		});
 		await db.insert(userRoles).values({ id: `ur-${id}`, userId: id, roleId });
 	}

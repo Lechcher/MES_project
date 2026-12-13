@@ -12,13 +12,14 @@
  */
 
 import { useTranslations } from "next-intl";
-import { useState } from "react";
+import { Suspense, useState } from "react";
 import { AppPageHeader } from "@/components/shared/app-page-header";
-import { InlineAlert } from "@/components/shared/query-states";
+import { InlineAlert, LoadingState } from "@/components/shared/query-states";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { canReviewBugReports } from "@/lib/mes/queries/access";
+import { canReviewerSeeReviewHistory } from "@/lib/mes/queries/access";
 import type { RoleCode } from "@/lib/mes/queries/types";
 import { useRoleCode, useViewer } from "@/lib/mes/session";
+import { useTabNavigation } from "@/lib/mes/use-tab-navigation";
 import { BugReportForm } from "./bug-report-form";
 import { BugReportHistory } from "./bug-report-history";
 import { MyBugReports } from "./my-bug-reports";
@@ -26,10 +27,22 @@ import { MyBugReports } from "./my-bug-reports";
 type BugReportsTab = "report" | "mine" | "review";
 
 export function BugReportsView() {
+  return (
+    <Suspense fallback={<LoadingState rows={4} />}>
+      <BugReportsViewInner />
+    </Suspense>
+  );
+}
+
+function BugReportsViewInner() {
   const t = useTranslations("bugReports");
   const viewer = useViewer();
   const role = useRoleCode() as RoleCode | null;
-  const [tab, setTab] = useState<BugReportsTab>("report");
+  const { activeTab, selectTab } = useTabNavigation<BugReportsTab>(
+    viewer,
+    "bug-reports",
+  );
+  const tab = activeTab ?? "report";
   const [mineOffsetNonce, setMineOffsetNonce] = useState(0);
   // The filing's confirmation lives here, not on the form: filing switches to
   // the caller's own list, and the form unmounts with its tab — a
@@ -37,7 +50,9 @@ export function BugReportsView() {
   const [filed, setFiled] = useState(false);
 
   if (!viewer) return null;
-  const reviewer = canReviewBugReports(role);
+  // The review history follows the effective permission set, so a per-user
+  // grant opens it for one account without touching their role.
+  const reviewer = canReviewerSeeReviewHistory(viewer.permissionCodes, role);
 
   return (
     <section className="flex flex-col gap-4">
@@ -50,7 +65,7 @@ export function BugReportsView() {
         value={tab}
         onValueChange={(value) => {
           setFiled(false);
-          setTab(value as BugReportsTab);
+          selectTab(value as BugReportsTab);
         }}
       >
         <TabsList>
@@ -65,7 +80,7 @@ export function BugReportsView() {
             onFiled={() => {
               setFiled(true);
               setMineOffsetNonce((nonce) => nonce + 1);
-              setTab("mine");
+              selectTab("mine");
             }}
           />
         </TabsContent>

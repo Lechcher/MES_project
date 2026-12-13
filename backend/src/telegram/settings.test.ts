@@ -13,7 +13,11 @@ import { eq } from "drizzle-orm";
 import { loadConfig } from "../config";
 import type { DatabaseHandle } from "../db";
 import { telegramWebhookConfig, user } from "../db/schema";
-import { createTestDatabase, type TestDatabase } from "../db/test-db";
+import {
+	createTestDatabase,
+	TEST_DEPARTMENT_ID,
+	type TestDatabase,
+} from "../db/test-db";
 import type { Viewer } from "../graphql/context";
 import {
 	consumeLinkCode,
@@ -65,6 +69,7 @@ async function seedUser(db: DatabaseHandle, id: string): Promise<void> {
 		email: `${id}@mes.local`,
 		emailVerified: true,
 		userCode: `U-${id}`,
+		departmentId: TEST_DEPARTMENT_ID,
 	});
 }
 

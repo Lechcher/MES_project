@@ -12,8 +12,10 @@ import type { TelegramWebhookConfigRow } from "../../db/schema";
 import { account } from "../../db/schema";
 import {
 	createDepartment,
+	createRole,
 	createUser,
 	deactivateUser,
+	deleteRole,
 	getTelegramBotSettings,
 	getTelegramWebhookConfig,
 	getUser,
@@ -22,18 +24,21 @@ import {
 	listDepartments,
 	listNotifications,
 	listPermissions,
-	listRoles,
+	listRoleDetails,
 	listSystemAuditLogs,
 	listTelegramLinks,
+	listUserPermissions,
 	listUsers,
 	resetUserPassword,
 	revokeTelegramLinkById,
 	saveTelegramBotSettings,
 	updateAppSetting,
 	updateDepartment,
+	updateRole,
 	updateRolePermissions,
 	updateTelegramWebhookConfig,
 	updateUser,
+	updateUserPermissions,
 } from "../../domain/settings";
 import {
 	loadModelCatalog,
@@ -151,8 +156,16 @@ const queryResolvers: Record<string, Resolver> = {
 
 	roles: async (_parent, _args, { ctx }) => {
 		authorize(ctx, "roles");
-		const rows = await listRoles(ctx);
-		return rows.map(toRole);
+		const rows = await listRoleDetails(ctx);
+		return rows.map((row) => ({
+			...toRole(row),
+			memberCount: row.memberCount,
+		}));
+	},
+
+	userPermissions: async (_parent, args: any, { ctx }) => {
+		authorize(ctx, "roles");
+		return listUserPermissions(ctx, args.userId);
 	},
 
 	permissions: async (_parent, _args, { ctx }) => {
@@ -286,7 +299,30 @@ const mutationResolvers: Record<string, Resolver> = {
 			args.input.roleId,
 			args.input.permissionCodes,
 		);
-		return toRole(row);
+		return { ...toRole(row), memberCount: 0 };
+	},
+
+	createRole: async (_parent, args: any, { ctx }) => {
+		authorize(ctx, "updateRolePermissions");
+		const row = await createRole(ctx, args.input);
+		return { ...toRole(row), memberCount: row.memberCount };
+	},
+
+	updateRole: async (_parent, args: any, { ctx }) => {
+		authorize(ctx, "updateRolePermissions");
+		const row = await updateRole(ctx, args.input.id, args.input);
+		return { ...toRole(row), memberCount: row.memberCount };
+	},
+
+	deleteRole: async (_parent, args: any, { ctx }) => {
+		authorize(ctx, "updateRolePermissions");
+		await deleteRole(ctx, args.id);
+		return true;
+	},
+
+	updateUserPermissions: async (_parent, args: any, { ctx }) => {
+		authorize(ctx, "updateRolePermissions");
+		return updateUserPermissions(ctx, args.input.userId, args.input);
 	},
 
 	updateAppSetting: async (_parent, args: any, { ctx }) => {

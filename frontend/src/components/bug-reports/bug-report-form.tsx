@@ -71,7 +71,7 @@ export function BugReportForm({ onFiled }: { onFiled: () => void }) {
           evidenceAttachmentIds: evidenceIds,
         },
       });
-      setFeedback({ tone: "success", message: t("filed") });
+      // The parent owns the success confirmation and moves to My reports.
       setTitle("");
       setLocation("");
       setEvidenceIds([]);

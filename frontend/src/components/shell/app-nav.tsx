@@ -1,86 +1,65 @@
 "use client";
 
 import { cn } from "cn";
-import { Menu, UserRound } from "lucide-react";
+import { ChevronDown, Menu, UserRound } from "lucide-react";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useTranslations } from "next-intl";
-import { useState } from "react";
+import { Suspense } from "react";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
+  DropdownMenuLinkItem,
+  DropdownMenuPortal,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import {
-  Sheet,
-  SheetContent,
-  SheetHeader,
-  SheetTitle,
-  SheetTrigger,
-} from "@/components/ui/sheet";
 import { useDomainLabels } from "@/lib/mes/i18n/labels";
-import { isActiveNavLink, visibleApps } from "@/lib/mes/navigation";
+import {
+  activeNavDestination,
+  isActiveNavDestination,
+  isActiveNavLink,
+  MES_NAV_DESTINATIONS,
+  visibleApps,
+  visibleDestinationsFor,
+} from "@/lib/mes/navigation";
+import type { MesViewer } from "@/lib/mes/session";
 import { useMesSession } from "@/lib/mes/session";
 import { LanguageSwitcher } from "./language-switcher";
 import { LiveStatusIndicator } from "./live-status";
 import { NotificationBell } from "./notification-bell";
 import { ThemeSwitcher } from "./theme-switcher";
 
+const navLinkClass = (active: boolean) =>
+  cn(
+    "text-sm font-medium transition-colors",
+    active
+      ? "text-primary underline underline-offset-4"
+      : "text-muted-foreground",
+  );
+
 export function AppNav() {
   const { viewer, signOut } = useMesSession();
   const router = useRouter();
-  const pathname = usePathname();
   const t = useTranslations("shell");
   const labels = useDomainLabels();
-  const [navOpen, setNavOpen] = useState(false);
   if (!viewer) return null;
 
-  const apps = visibleApps(viewer);
-  // One semantic list feeds both layouts: the inline row when the header fits
-  // and the drawer below it, so the two can never offer different apps.
-  const items = [
-    { key: "home", href: "/", label: t("nav.home") },
-    ...apps.map((app) => ({
-      key: app.code,
-      href: app.href,
-      label: t(`apps.${app.code}.short`),
-    })),
-  ];
   const primaryRole = viewer.roles[0];
   // Role names follow the active locale; the code stays the data contract.
   const primaryRoleName = primaryRole
     ? labels.role(primaryRole.code)
     : t("nav.noRole");
 
-  const linkClass = (href: string) =>
-    cn(
-      "text-sm font-medium transition-colors",
-      isActiveNavLink(pathname, href)
-        ? "text-primary underline underline-offset-4"
-        : "text-muted-foreground hover:text-primary",
-    );
-
   const handleSignOut = async () => {
     await signOut();
     router.replace("/signin");
-  };
-
-  const navLink = (item: { key: string; href: string; label: string }) => {
-    const active = isActiveNavLink(pathname, item.href);
-    return (
-      <Link
-        key={item.key}
-        href={item.href}
-        aria-current={active ? "page" : undefined}
-        className={linkClass(item.href)}
-        onClick={() => setNavOpen(false)}
-      >
-        {item.label}
-      </Link>
-    );
   };
 
   return (
@@ -88,8 +67,8 @@ export function AppNav() {
       aria-label={t("nav.menuTitle")}
       className="sticky top-0 z-20 border-b border-border bg-background/95 backdrop-blur"
     >
-      <div className="flex items-center justify-between gap-4 px-4 py-2">
-        <div className="flex min-w-0 flex-1 items-center gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-2">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-2">
           {/* Brand names stay verbatim in every locale by design. */}
           <Link
             href="/"
@@ -97,52 +76,21 @@ export function AppNav() {
           >
             ERP-MES System
           </Link>
-          <div className="hidden items-center gap-2 md:flex">
-            {items.map(navLink)}
-          </div>
+          {/* Search-param-dependent active state stays behind a narrow Suspense
+              boundary so the rest of the header does not wait for it. */}
+          <Suspense fallback={<AppSwitcherFallback />}>
+            <AppSwitcher viewer={viewer} />
+          </Suspense>
         </div>
-        <div className="flex shrink-0 items-center gap-3">
+        <div className="flex max-w-full shrink-0 flex-wrap items-center justify-end gap-x-3 gap-y-2">
           <LiveStatusIndicator />
-          {/* The inbox entry stays at every width: on a phone the two
-              preference selects move into the drawer, but the unread count is
-              the one header control no viewer should lose. */}
           <NotificationBell />
-          {/* The two preference selects stay in the header from the small
-              breakpoint up; below it they live at the foot of the drawer, so
-              the row fits a phone without dropping either control. */}
-          <div className="hidden items-center gap-3 sm:flex">
+          {/* The preference controls stay reachable at every width; their own
+              triggers collapse to accessible icon-only controls below it. */}
+          <div className="flex flex-wrap items-center gap-3">
             <LanguageSwitcher />
             <ThemeSwitcher />
           </div>
-          {/* Below the medium breakpoint the inline row does not fit, so the
-              same app list moves into a drawer — one semantic list, two
-              layouts, with the drawer closing as a link is chosen. */}
-          <Sheet open={navOpen} onOpenChange={setNavOpen}>
-            <SheetTrigger
-              render={
-                <Button
-                  variant="outline"
-                  size="icon"
-                  className="md:hidden"
-                  aria-label={t("nav.menu")}
-                />
-              }
-            >
-              <Menu aria-hidden />
-            </SheetTrigger>
-            <SheetContent side="left" className="gap-0 p-0">
-              <SheetHeader className="border-b border-border">
-                <SheetTitle>{t("nav.menuTitle")}</SheetTitle>
-              </SheetHeader>
-              <div className="flex flex-col gap-1 p-2">
-                {items.map(navLink)}
-              </div>
-              <div className="mt-auto flex items-center gap-3 border-t border-border p-3 sm:hidden">
-                <LanguageSwitcher id="language-switcher-drawer" />
-                <ThemeSwitcher id="theme-switcher-drawer" />
-              </div>
-            </SheetContent>
-          </Sheet>
           <DropdownMenu>
             {/* The trigger renders its own `<button>`, so composing the styled
                 Button through `render` replaces it rather than nesting a second
@@ -171,6 +119,7 @@ export function AppNav() {
               </span>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start">
+              <DropdownMenuSeparator />
               <DropdownMenuItem className="text-sm" disabled>
                 {viewer.fullName}
               </DropdownMenuItem>
@@ -190,5 +139,134 @@ export function AppNav() {
         </div>
       </div>
     </nav>
+  );
+}
+
+function AppSwitcherFallback() {
+  const t = useTranslations("shell");
+  return (
+    <Button
+      variant="outline"
+      size="sm"
+      className="flex items-center gap-2 whitespace-nowrap"
+      aria-label={t("nav.menu")}
+      disabled
+    >
+      <Menu className="sm:hidden" aria-hidden />
+      <span className="hidden text-sm sm:inline">{t("nav.menu")}</span>
+      <ChevronDown aria-hidden />
+    </Button>
+  );
+}
+
+function AppSwitcher({ viewer }: { viewer: MesViewer }) {
+  const tNav = useTranslations("shell.nav");
+  const tApps = useTranslations("shell.apps");
+  const tDestination = useTranslations();
+  const t = useTranslations("shell");
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const search = searchParams.toString();
+  const apps = visibleApps(viewer);
+
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        render={
+          <Button
+            variant="outline"
+            size="sm"
+            className="flex items-center gap-2 whitespace-nowrap"
+            aria-label={t("nav.menu")}
+          />
+        }
+      >
+        <Menu className="sm:hidden" aria-hidden />
+        <span className="hidden text-sm sm:inline">{t("nav.menu")}</span>
+        <ChevronDown className="size-3.5 text-muted-foreground" aria-hidden />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        align="start"
+        className="max-h-[min(60vh,32rem)] w-64 max-w-[calc(100vw-2rem)] overflow-y-auto"
+      >
+        <DropdownMenuGroup>
+          <DropdownMenuLinkItem
+            render={<Link href="/" />}
+            aria-current={isActiveNavLink(pathname, "/") ? "page" : undefined}
+            className={navLinkClass(isActiveNavLink(pathname, "/"))}
+          >
+            {tNav("home")}
+          </DropdownMenuLinkItem>
+          {apps.map((app) => {
+            const destinations = visibleDestinationsFor(viewer, app.code);
+            if (destinations.length === 0) return null;
+            const label = tApps(`${app.code}.short`);
+            const active =
+              activeNavDestination(viewer, app.code, pathname, search) !== null;
+            const hasSubmenu = MES_NAV_DESTINATIONS[app.code].length > 1;
+
+            if (!hasSubmenu) {
+              const destination = destinations[0];
+              const current = isActiveNavDestination(
+                viewer,
+                app.code,
+                pathname,
+                search,
+                destination,
+              );
+              return (
+                <DropdownMenuLinkItem
+                  key={app.code}
+                  render={<Link href={destination.href} />}
+                  aria-current={current ? "page" : undefined}
+                  className={navLinkClass(current)}
+                >
+                  {tDestination(destination.labelKey)}
+                </DropdownMenuLinkItem>
+              );
+            }
+
+            return (
+              <DropdownMenuSub key={app.code}>
+                <DropdownMenuSubTrigger
+                  data-current={active ? "true" : undefined}
+                  className={cn(
+                    "text-sm font-medium",
+                    active && "text-primary underline underline-offset-4",
+                  )}
+                >
+                  {label}
+                </DropdownMenuSubTrigger>
+                <DropdownMenuPortal>
+                  <DropdownMenuSubContent className="w-60 max-w-[calc(100vw-2rem)]">
+                    <DropdownMenuGroup>
+                      {destinations.map((destination) => {
+                        const current = isActiveNavDestination(
+                          viewer,
+                          app.code,
+                          pathname,
+                          search,
+                          destination,
+                        );
+                        return (
+                          <DropdownMenuLinkItem
+                            key={destination.id}
+                            render={<Link href={destination.href} />}
+                            aria-current={current ? "page" : undefined}
+                            className={navLinkClass(current)}
+                          >
+                            {tDestination(destination.labelKey)}
+                          </DropdownMenuLinkItem>
+                        );
+                      })}
+                    </DropdownMenuGroup>
+                  </DropdownMenuSubContent>
+                </DropdownMenuPortal>
+              </DropdownMenuSub>
+            );
+          })}
+        </DropdownMenuGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }

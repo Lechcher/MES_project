@@ -17,6 +17,81 @@ const TRACES_SAMPLE_RATE = Number(
 );
 
 /**
+ * Header names that must never leave the process in an error event.
+ */
+const REDACTED_HEADERS = new Set([
+	"authorization",
+	"cookie",
+	"set-cookie",
+	"x-api-key",
+	"x-auth-token",
+	"x-session-token",
+	"proxy-authorization",
+]);
+
+/**
+ * Keys whose values are secrets, credentials, or connection material
+ * wherever they appear (headers, extras, contexts, breadcrumbs).
+ */
+const SENSITIVE_KEYS = [
+	"authorization",
+	"password",
+	"token",
+	"secret",
+	"key",
+	"credential",
+	"connection_string",
+	"database_url",
+	"refresh_token",
+	"access_token",
+	"session",
+];
+
+/**
+ * Redact a single header value: authorization-ish headers are fully filtered;
+ * everything else is kept so operators can still diagnose routing issues.
+ */
+export function redactHeader(name: string, value: string): string {
+	if (REDACTED_HEADERS.has(name.toLowerCase())) {
+		return "[Filtered]";
+	}
+	return value;
+}
+
+/**
+ * Recursively scrub sensitive values from any object, array, or primitive.
+ * Header objects are redacted by name; nested objects are scrubbed key by key.
+ */
+export function scrubValue(value: unknown): unknown {
+	if (Array.isArray(value)) return value.map(scrubValue);
+	if (value && typeof value === "object") {
+		const result: Record<string, unknown> = {};
+		for (const [key, val] of Object.entries(value)) {
+			const isSensitive = SENSITIVE_KEYS.some((k) =>
+				key.toLowerCase().includes(k),
+			);
+			if (isSensitive) {
+				result[key] = "[Filtered]";
+			} else if (key === "headers" && val && typeof val === "object") {
+				const headers = val as Record<string, unknown>;
+				const scrubbed: Record<string, unknown> = {};
+				for (const [hName, hVal] of Object.entries(headers)) {
+					scrubbed[hName] = redactHeader(
+						hName,
+						typeof hVal === "string" ? hVal : String(hVal),
+					);
+				}
+				result[key] = scrubbed;
+			} else {
+				result[key] = scrubValue(val);
+			}
+		}
+		return result;
+	}
+	return value;
+}
+
+/**
  * Initialize Sentry for the backend.
  *
  * Should be called once at application startup, before creating the Elysia
@@ -33,44 +108,39 @@ export function initSentry(): void {
 		tracesSampleRate: TRACES_SAMPLE_RATE,
 		enabled: true,
 
-		// Filter sensitive data before sending to Sentry
+		// Filter sensitive data before sending to Sentry. Scrubs every
+		// location where credentials can hide: request headers, nested
+		// contexts, breadcrumbs, extras, and tags.
 		beforeSend(event) {
 			if (event.request?.headers) {
 				const headers = event.request.headers as Record<string, string>;
-				if (headers.authorization) {
-					headers.authorization = "[Filtered]";
+				const scrubbed: Record<string, string> = {};
+				for (const [name, value] of Object.entries(headers)) {
+					scrubbed[name] = redactHeader(name, value);
 				}
-				if (headers.cookie) {
-					headers.cookie = "[Filtered]";
-				}
+				event.request.headers = scrubbed;
 			}
 
-			const sensitiveKeys = [
-				"password",
-				"token",
-				"secret",
-				"key",
-				"credential",
-				"connection_string",
-				"database_url",
-			];
-			const scrub = (obj: unknown): unknown => {
-				if (Array.isArray(obj)) return obj.map(scrub);
-				if (obj && typeof obj === "object") {
-					const result: Record<string, unknown> = {};
-					for (const [key, value] of Object.entries(obj)) {
-						const isSensitive = sensitiveKeys.some((k) =>
-							key.toLowerCase().includes(k),
-						);
-						result[key] = isSensitive ? "[Filtered]" : scrub(value);
-					}
-					return result;
-				}
-				return obj;
-			};
+			if (event.contexts) {
+				event.contexts = scrubValue(event.contexts) as Record<
+					string,
+					unknown
+				>;
+			}
+
+			if (event.breadcrumbs) {
+				event.breadcrumbs = event.breadcrumbs.map((crumb) => ({
+					...crumb,
+					data: crumb.data ? scrubValue(crumb.data) : undefined,
+				}));
+			}
 
 			if (event.extra) {
-				event.extra = scrub(event.extra) as Record<string, unknown>;
+				event.extra = scrubValue(event.extra) as Record<string, unknown>;
+			}
+
+			if (event.tags) {
+				event.tags = scrubValue(event.tags) as Record<string, string>;
 			}
 
 			return event;
@@ -109,7 +179,9 @@ export async function sentryOnRequest(context: SentryRequestContext) {
 	Sentry.setContext("request", {
 		method: request.method,
 		url: request.url,
-		headers: Object.fromEntries(request.headers.entries()),
+		// Headers are intentionally omitted: bearer tokens and cookies must
+		// never ride along in Sentry contexts, since beforeSend does not
+		// scrub nested contexts.
 	});
 }
 
@@ -124,7 +196,8 @@ export async function sentryOnError(context: SentryErrorContext) {
 			request: {
 				method: request.method,
 				url: request.url,
-				headers: Object.fromEntries(request.headers.entries()),
+				// Headers are intentionally omitted: bearer tokens and cookies
+				// must never ride along in Sentry contexts.
 				status_code: code ?? Number(set.status) ?? 500,
 			},
 		},

@@ -15,7 +15,12 @@ import { type Auth, createAuth } from "./auth";
 import { type AppConfig, loadConfig } from "./config";
 import type { DatabaseHandle } from "./db";
 import { exportArtifacts, roles, session, tasks, user } from "./db/schema";
-import { createTestDatabase, type TestDatabase } from "./db/test-db";
+import {
+	createTestDatabase,
+	insertRoleWithDefaultGrants,
+	TEST_DEPARTMENT_ID,
+	type TestDatabase,
+} from "./db/test-db";
 import { type ChangeBus, createChangeBus } from "./events/event-bus";
 import { createService } from "./index";
 import { createMemoryStore } from "./storage/s3";
@@ -53,9 +58,9 @@ beforeAll(async () => {
 		MES_WEB_ORIGIN: "http://localhost:3000",
 	});
 	db = testDb.db;
-	await db
-		.insert(roles)
-		.values([{ id: "role-EMPLOYEE", code: "EMPLOYEE", name: "Employee" }]);
+	// The role carries its documented default grants: authorization reads
+	// the permission matrix, so a grant-less role would grant nothing.
+	await insertRoleWithDefaultGrants(db, "EMPLOYEE");
 	auth = createAuth(db, config);
 	events = createChangeBus();
 	app = createService({ db, auth, config, events, attachmentStore });
@@ -169,6 +174,7 @@ describe("attachment file routes", () => {
 			name: "Attachment Uploader",
 			email: `uploader-${userId}@example.test`,
 			userCode: `UP-${userId.slice(0, 6)}`,
+			departmentId: TEST_DEPARTMENT_ID,
 			isActive: true,
 			emailVerified: true,
 		});
@@ -376,6 +382,7 @@ describe("export download route", () => {
 			name: "Export Reader",
 			email: `export-${userId}@example.test`,
 			userCode: `EX-${userId.slice(0, 6)}`,
+			departmentId: TEST_DEPARTMENT_ID,
 			isActive: true,
 			emailVerified: true,
 		});
@@ -424,6 +431,7 @@ describe("export download route", () => {
 			name: "Artifact Reader",
 			email: `artifact-${userId}@example.test`,
 			userCode: `AR-${userId.slice(0, 6)}`,
+			departmentId: TEST_DEPARTMENT_ID,
 			isActive: true,
 			emailVerified: true,
 		});
@@ -470,23 +478,14 @@ async function authenticatedToken(roleCode?: string): Promise<string> {
 		name: "Stream Reader",
 		email: `stream-${userId}@example.test`,
 		userCode: `ST-${userId.slice(0, 6)}`,
+		departmentId: TEST_DEPARTMENT_ID,
 		isActive: true,
 		emailVerified: true,
 	});
 	if (roleCode) {
-		const [existing] = await db
-			.select()
-			.from(rolesTable)
-			.where(eq(rolesTable.code, roleCode));
-		const roleId = existing?.id ?? crypto.randomUUID();
-		if (!existing) {
-			await db.insert(rolesTable).values({
-				id: roleId,
-				code: roleCode as never,
-				name: roleCode,
-				description: null,
-			});
-		}
+		// The role carries its documented default grants: authorization
+		// reads the permission matrix, so a grant-less role grants nothing.
+		const roleId = await insertRoleWithDefaultGrants(db, roleCode);
 		await db.insert(userRoles).values({
 			id: crypto.randomUUID(),
 			userId,

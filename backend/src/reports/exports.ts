@@ -597,12 +597,25 @@ export async function excelBytes(
 	return new Uint8Array(buffer as ArrayBuffer);
 }
 
+/** Characters that introduce a spreadsheet formula at the start of a cell. */
+const FORMULA_PREFIXES = new Set(["=", "+", "-", "@", "\t", "\r"]);
+
+/** Neutralize a cell that could be evaluated as a spreadsheet formula. */
+function neutralizeFormula(text: string): string {
+	const first = text.charAt(0);
+	if (FORMULA_PREFIXES.has(first)) {
+		return `'${text}`;
+	}
+	return text;
+}
+
 export function toCsv(
 	headers: string[],
 	rows: Array<Array<string | number | null | undefined>>,
 ): string {
 	const quoteCsvValue = (value: string | number | null | undefined): string => {
-		const text = value === null || value === undefined ? "" : String(value);
+		let text = value === null || value === undefined ? "" : String(value);
+		text = neutralizeFormula(text);
 		return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 	};
 	const lines = [headers, ...rows].map((row) =>

@@ -268,6 +268,15 @@ export const NOTIFICATION_TEMPLATES = {
 	VIOLATION_TICKET_SUBMITTED: "VIOLATION_TICKET_SUBMITTED",
 	VIOLATION_TICKET_CONFIRMED: "VIOLATION_TICKET_CONFIRMED",
 	VIOLATION_TICKET_REJECTED: "VIOLATION_TICKET_REJECTED",
+	SHOPTIFY_ORDER_CREATED: "SHOPTIFY_ORDER_CREATED",
+	SHOPTIFY_ORDER_PAID: "SHOPTIFY_ORDER_PAID",
+	SHOPTIFY_ORDER_FULFILLED: "SHOPTIFY_ORDER_FULFILLED",
+	SHOPTIFY_ORDER_CANCELLED: "SHOPTIFY_ORDER_CANCELLED",
+	SHOPTIFY_REFUND_CREATED: "SHOPTIFY_REFUND_CREATED",
+	SHOPTIFY_ABANDONED_CHECKOUT: "SHOPTIFY_ABANDONED_CHECKOUT",
+	SHOPTIFY_CUSTOMER_CREATED: "SHOPTIFY_CUSTOMER_CREATED",
+	SHOPTIFY_DISCOUNT_CHANGED: "SHOPTIFY_DISCOUNT_CHANGED",
+	SHOPTIFY_GIFT_CARD_ISSUED: "SHOPTIFY_GIFT_CARD_ISSUED",
 } as const;
 
 export async function loadWebhookConfig(ctx: ViewerContext) {
@@ -382,7 +391,11 @@ export async function dispatchNotification(
 			relatedId: input.relatedId ?? null,
 			payload: payloadText ? JSON.parse(payloadText) : null,
 		});
-		const outcome = await deliverTelegramPush(ctx.db, pushText);
+		const outcome = await deliverTelegramPush(
+			ctx.db,
+			pushText,
+			input.recipient ?? null,
+		);
 		if (outcome.delivered) deliveredAny = true;
 		reasons.push(...outcome.reasons);
 	}

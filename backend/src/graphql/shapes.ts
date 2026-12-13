@@ -14,7 +14,6 @@ import type {
 	SelectionNode,
 } from "graphql";
 import { GraphQLScalarType, Kind } from "graphql";
-import type { BugReportView } from "../domain/bugReports";
 import type {
 	AppSettingRow,
 	AttendanceRecordRow,
@@ -61,6 +60,7 @@ import {
 	ticketStates,
 	user,
 } from "../db/schema";
+import type { BugReportView } from "../domain/bugReports";
 import { cached, type ViewerContext } from "./context";
 
 /* ------------------------------------------------------------------ */
@@ -278,6 +278,9 @@ export function toRole(row: RoleRow) {
 		code: row.code,
 		name: row.name,
 		description: row.description ?? null,
+		isSystem: row.isSystem,
+		dataScope: row.dataScope ?? null,
+		memberCount: 0,
 		createdAt: row.createdAt,
 		updatedAt: row.updatedAt,
 	};

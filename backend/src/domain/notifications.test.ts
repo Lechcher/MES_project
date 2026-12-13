@@ -17,7 +17,11 @@ import {
 	user,
 	userNotifications,
 } from "../db/schema";
-import { createTestDatabase, type TestDatabase } from "../db/test-db";
+import {
+	createTestDatabase,
+	TEST_DEPARTMENT_ID,
+	type TestDatabase,
+} from "../db/test-db";
 import { createContext, type ViewerContext } from "../graphql/context";
 import {
 	dispatchNotification,
@@ -292,6 +296,7 @@ async function createAccount(id: string): Promise<string> {
 			name: `Account ${id}`,
 			email: `${id}@mes.local`,
 			userCode: id,
+			departmentId: TEST_DEPARTMENT_ID,
 			emailVerified: true,
 			isActive: true,
 		})

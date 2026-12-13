@@ -34,6 +34,18 @@ export const BOT_USER_AGENT = "telegram-bot";
  */
 export function authMiddleware({ db, config }: GuardDependencies) {
 	return async (ctx: BotContext, next: () => Promise<void>): Promise<void> => {
+		// Restrict every command to private chats: a group or channel must
+		// never receive MES data, menu surfaces, or login prompts from the bot.
+		if (ctx.chat?.type !== "private") {
+			if (ctx.callbackQuery) {
+				await ctx.answerCallbackQuery({
+					text: t(ctx.lang, "guard.privateChatOnly"),
+					show_alert: true,
+				});
+			}
+			return;
+		}
+
 		const telegramUserId = String(ctx.from?.id ?? "");
 		const resolved = telegramUserId
 			? await resolveLinkedViewer(db, telegramUserId)

@@ -1356,6 +1356,12 @@ export async function approveTask(
 			`Only a PEN task can be approved (current: ${task.state}).`,
 		);
 	}
+	if (task.assignedTo && actor.id === task.assignedTo) {
+		throw new DomainError(
+			"FORBIDDEN",
+			"You cannot approve your own task.",
+		);
+	}
 
 	const now = new Date();
 	const deadline = effectiveDeadline(task);
@@ -2073,6 +2079,12 @@ export async function reviewTaskCompletionRequest(
 		throw new DomainError(
 			"STATE_TRANSITION_INVALID",
 			`Completion request ${request.id} was already ${request.state}.`,
+		);
+	}
+	if (actor.id === request.requesterId) {
+		throw new DomainError(
+			"FORBIDDEN",
+			"You cannot review your own completion request.",
 		);
 	}
 

@@ -27,7 +27,16 @@ export type DocumentedTemplate =
   | "PENALTY_LEAVE_ASSIGNED"
   | "VIOLATION_TICKET_SUBMITTED"
   | "VIOLATION_TICKET_CONFIRMED"
-  | "VIOLATION_TICKET_REJECTED";
+  | "VIOLATION_TICKET_REJECTED"
+  | "SHOPTIFY_ORDER_CREATED"
+  | "SHOPTIFY_ORDER_PAID"
+  | "SHOPTIFY_ORDER_FULFILLED"
+  | "SHOPTIFY_ORDER_CANCELLED"
+  | "SHOPTIFY_REFUND_CREATED"
+  | "SHOPTIFY_ABANDONED_CHECKOUT"
+  | "SHOPTIFY_CUSTOMER_CREATED"
+  | "SHOPTIFY_DISCOUNT_CHANGED"
+  | "SHOPTIFY_GIFT_CARD_ISSUED";
 
 /**
  * The route an item's related record opens, or `null` when the record has no
@@ -49,6 +58,12 @@ export function relatedRecordHref(item: InboxItem): string | null {
       return "/performance";
     case "shoptify_variant":
       return "/shoptify/catalog";
+    case "shoptify_order":
+      return `/shoptify/orders/${id}`;
+    case "shoptify_customer":
+      return "/shoptify/customers";
+    case "shoptify_gift_card":
+      return "/shoptify/gift-cards";
     default:
       return null;
   }
@@ -77,6 +92,18 @@ export function inboxSummaryParams(item: InboxItem): Record<string, string> {
     leaveCode: text("leaveCode"),
     workDate: text("workDate"),
     violationTicketCode: text("violationTicketCode"),
+    shopDomain: text("shopDomain"),
+    orderNumber: text("orderNumber"),
+    orderId: text("orderId"),
+    total: text("total"),
+    currency: text("currency"),
+    amount: text("amount"),
+    checkoutName: text("checkoutName"),
+    customerName: text("customerName"),
+    customerEmail: text("customerEmail"),
+    discountTitle: text("discountTitle"),
+    discountAction: text("action"),
+    lastCharacters: text("lastCharacters"),
   };
 }
 

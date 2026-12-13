@@ -143,6 +143,8 @@ export const en = {
 		"🤖 Model selection lives on the AI chat bot. Open it and send /model there.",
 	"guard.callbackSignIn":
 		"Sign in first: send /start for the login instructions.",
+	"guard.privateChatOnly":
+		"This bot only works in private chats. Open a private chat with the bot to use it.",
 	"bot.errorGeneric":
 		"⚠️ Something went wrong handling that. Please try again.",
 	"bot.unknownCommand": "Unknown command. Send /help for the list.",

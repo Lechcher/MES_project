@@ -57,11 +57,7 @@ const queryResolvers: Record<string, Resolver> = {
 };
 
 const mutationResolvers: Record<string, Resolver> = {
-	markInboxItemRead: async (
-		_parent,
-		args: { id: string },
-		{ ctx },
-	) => {
+	markInboxItemRead: async (_parent, args: { id: string }, { ctx }) => {
 		authorize(ctx, "markInboxItemRead");
 		return toInboxItem(await markInboxItemRead(ctx, args.id));
 	},

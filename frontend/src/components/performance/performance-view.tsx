@@ -1,13 +1,14 @@
 "use client";
 
 import { useTranslations } from "next-intl";
-import { useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { AuditChartAndTable } from "@/components/performance/audit-chart-and-table";
 import { PersonalDashboard } from "@/components/performance/personal-dashboard";
 import { useAuditPeriod } from "@/components/performance/use-audit-period";
 import { ViolationTicketsSection } from "@/components/performance/violation-tickets";
 import { AppPageHeader } from "@/components/shared/app-page-header";
 import { ExportButton } from "@/components/shared/export-action";
+import { LoadingState } from "@/components/shared/query-states";
 import {
   Combobox,
   ComboboxChip,
@@ -53,7 +54,9 @@ import {
 } from "@/lib/mes/queries/performance";
 import type { DepartmentRef, RoleCode } from "@/lib/mes/queries/types";
 import { useApiQuery } from "@/lib/mes/queries/use-api";
+import type { MesViewer } from "@/lib/mes/session";
 import { useRoleCode, useViewer } from "@/lib/mes/session";
+import { useTabNavigation } from "@/lib/mes/use-tab-navigation";
 
 /** The audit message key that names each time frame. */
 const TIME_FRAME_LABEL_KEYS = {
@@ -77,7 +80,6 @@ interface PeriodOption {
 
 /** One selection the whole screen derives from. */
 interface PerformanceSelection {
-  tab: string;
   auditScope: AuditScopeCode;
   timeFrame: AuditTimeFrame;
   /** The selected periods of the current frame. */
@@ -86,6 +88,51 @@ interface PerformanceSelection {
   roleCodes: string[];
   /** The department the per-department employee grain narrows to. */
   selectedDepartmentId: string | null;
+}
+
+type PerformanceTab = "personal" | "audit" | "violations";
+
+/** The selection a viewer starts from, before any stored choice exists. */
+function defaultSelection(): PerformanceSelection {
+  return {
+    auditScope: "company",
+    timeFrame: "month",
+    periodKeys: defaultPeriodKeys("month"),
+    roleCodes: [],
+    selectedDepartmentId: null,
+  };
+}
+
+/** The key one viewer's Performance selection is stored under. */
+function selectionStorageKey(viewerId: string): string {
+  return `mes.performance.selection.${viewerId}`;
+}
+
+/** Read the stored selection for one viewer, or the documented default. */
+function storedSelection(viewerId: string): PerformanceSelection {
+  if (typeof window === "undefined") return defaultSelection();
+  const raw = window.sessionStorage.getItem(selectionStorageKey(viewerId));
+  if (!raw) return defaultSelection();
+  try {
+    const parsed = JSON.parse(raw) as Partial<PerformanceSelection>;
+    const fallback = defaultSelection();
+    const strings = (value: unknown): string[] =>
+      Array.isArray(value)
+        ? value.filter((entry): entry is string => typeof entry === "string")
+        : [];
+    return {
+      auditScope: parsed.auditScope ?? fallback.auditScope,
+      timeFrame: parsed.timeFrame ?? fallback.timeFrame,
+      periodKeys: strings(parsed.periodKeys),
+      roleCodes: strings(parsed.roleCodes),
+      selectedDepartmentId:
+        typeof parsed.selectedDepartmentId === "string"
+          ? parsed.selectedDepartmentId
+          : null,
+    };
+  } catch {
+    return defaultSelection();
+  }
 }
 
 /**
@@ -99,8 +146,59 @@ interface PerformanceSelection {
  * never describe two different periods.
  */
 export function PerformanceView() {
+  return (
+    <Suspense fallback={<LoadingState rows={4} />}>
+      <PerformanceViewShell />
+    </Suspense>
+  );
+}
+
+function PerformanceViewShell() {
   const viewer = useViewer();
+  const viewerId = viewer?.id ?? null;
+  const loadedViewerId = useRef<string | null>(null);
+  const [selection, setSelection] =
+    useState<PerformanceSelection>(defaultSelection);
+
+  // The URL-backed tab boundary can remount the screen, so the selection is
+  // restored from this viewer's own session store rather than reset whenever
+  // the route's search parameter changes.
+  useEffect(() => {
+    if (!viewerId) return;
+    const key = selectionStorageKey(viewerId);
+    if (loadedViewerId.current === viewerId) {
+      window.sessionStorage.setItem(key, JSON.stringify(selection));
+      return;
+    }
+    loadedViewerId.current = viewerId;
+    setSelection(storedSelection(viewerId));
+  }, [selection, viewerId]);
+
+  if (!viewer || !viewerId) return null;
+
+  return (
+    <PerformanceViewInner
+      viewer={viewer}
+      selection={selection}
+      onSelectionChange={setSelection}
+    />
+  );
+}
+
+function PerformanceViewInner({
+  viewer,
+  selection,
+  onSelectionChange,
+}: {
+  viewer: MesViewer;
+  selection: PerformanceSelection;
+  onSelectionChange: React.Dispatch<React.SetStateAction<PerformanceSelection>>;
+}) {
   const role = useRoleCode() as RoleCode | null;
+  const { activeTab, selectTab } = useTabNavigation<PerformanceTab>(
+    viewer,
+    "performance",
+  );
   const fmt = useMesFormat();
   const t = useTranslations("performance.view");
   const tAudit = useTranslations("performance.audit");
@@ -108,15 +206,7 @@ export function PerformanceView() {
 
   const periodAnchor = useComboboxAnchor();
   const roleAnchor = useComboboxAnchor();
-
-  const [selection, setSelection] = useState<PerformanceSelection>({
-    tab: "personal",
-    auditScope: "company",
-    timeFrame: "month",
-    periodKeys: defaultPeriodKeys("month"),
-    roleCodes: [],
-    selectedDepartmentId: null,
-  });
+  const setSelection = onSelectionChange;
 
   // Every role reaches the audit surface; the contract decides which rows.
   const audit = auditScopeFor(role);
@@ -140,8 +230,8 @@ export function PerformanceView() {
     { liveArea: "users" },
   );
 
-  const { tab, timeFrame, periodKeys, roleCodes, selectedDepartmentId } =
-    selection;
+  const { timeFrame, periodKeys, roleCodes, selectedDepartmentId } = selection;
+  const tab = activeTab ?? "personal";
 
   // The selection's months are what every Performance read covers.
   const months = useMemo(() => monthsForSelection(periodKeys), [periodKeys]);
@@ -319,9 +409,7 @@ export function PerformanceView() {
 
       <Tabs
         value={tab}
-        onValueChange={(value) =>
-          setSelection((current) => ({ ...current, tab: String(value) }))
-        }
+        onValueChange={(value) => selectTab(value as PerformanceTab)}
       >
         <TabsList variant="line">
           <TabsTrigger value="personal">{t("tabPersonal")}</TabsTrigger>

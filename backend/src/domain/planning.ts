@@ -896,6 +896,12 @@ export async function reviewLeave(
 		throw new DomainError("NOT_FOUND", "Leave request not found.");
 	}
 	await assertUserInScope(ctx, scope, existing.userId);
+	if (viewer.id === existing.userId) {
+		throw new DomainError(
+			"FORBIDDEN",
+			"You cannot approve your own leave request.",
+		);
+	}
 
 	if (existing.status !== "PENDING") {
 		throw new DomainError(
@@ -1268,6 +1274,12 @@ export async function reviewOvertime(
 		throw new DomainError("NOT_FOUND", "Overtime record not found.");
 	}
 	await assertUserInScope(ctx, scope, existing.userId);
+	if (viewer.id === existing.userId) {
+		throw new DomainError(
+			"FORBIDDEN",
+			"You cannot approve your own overtime record.",
+		);
+	}
 
 	if (existing.isApproved) {
 		throw new DomainError(
