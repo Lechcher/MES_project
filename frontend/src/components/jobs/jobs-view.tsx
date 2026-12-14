@@ -321,6 +321,13 @@ export function JobsView() {
                   setState(value as StateValue);
                   resetPage();
                 }}
+                items={[
+                  { value: "ALL", label: t("allStates") },
+                  ...TICKET_STATE_CODES.map((code) => ({
+                    value: code,
+                    label: labels.ticketState(code),
+                  })),
+                ]}
               >
                 <SelectTrigger id="jobs-state" className="w-full">
                   <SelectValue />
@@ -344,6 +351,12 @@ export function JobsView() {
                   setPriority(value as PriorityValue);
                   resetPage();
                 }}
+                items={[
+                  { value: "ALL", label: t("allPriorities") },
+                  ...(["LOW", "MEDIUM", "HIGH", "URGENT"] as Priority[]).map(
+                    (value) => ({ value, label: labels.priority(value) }),
+                  ),
+                ]}
               >
                 <SelectTrigger id="jobs-priority" className="w-full">
                   <SelectValue />
@@ -369,6 +382,12 @@ export function JobsView() {
                   setTaskType(value as TypeValue);
                   resetPage();
                 }}
+                items={[
+                  { value: "ALL", label: t("allTypes") },
+                  ...(["HOURLY", "DAILY", "MULTI_DAY"] as TaskType[]).map(
+                    (value) => ({ value, label: labels.taskType(value) }),
+                  ),
+                ]}
               >
                 <SelectTrigger id="jobs-type" className="w-full">
                   <SelectValue />
@@ -395,6 +414,15 @@ export function JobsView() {
                     setProjectId(value ?? "ALL");
                     resetPage();
                   }}
+                  items={[
+                    { value: "ALL", label: t("allProjects") },
+                    ...(projectsQuery.data?.projects.nodes ?? []).map(
+                      (project) => ({
+                        value: project.id,
+                        label: project.name,
+                      }),
+                    ),
+                  ]}
                 >
                   <SelectTrigger id="jobs-project" className="w-full">
                     <SelectValue />
@@ -422,6 +450,15 @@ export function JobsView() {
                     setDepartmentId(value ?? "ALL");
                     resetPage();
                   }}
+                  items={[
+                    { value: "ALL", label: t("allDepartments") },
+                    ...(departmentsQuery.data?.departments ?? []).map(
+                      (department) => ({
+                        value: department.id,
+                        label: department.name,
+                      }),
+                    ),
+                  ]}
                 >
                   <SelectTrigger id="jobs-department" className="w-full">
                     <SelectValue />

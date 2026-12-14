@@ -42,6 +42,8 @@ import { orderDisplayLabel } from "./order-view-model";
 import { useCodeLabel, useMoneyFormatter } from "./shoptify-format";
 import { useSurfaceStores } from "./surface-kit";
 
+const PAYOUT_STATUSES = ["SCHEDULED", "IN_TRANSIT", "PAID", "FAILED"] as const;
+
 interface ShoptifyPayout {
   id: string;
   storeName: string | null;
@@ -324,15 +326,20 @@ export function FinancePanel() {
                 status: value ?? "SCHEDULED",
               }))
             }
+            items={PAYOUT_STATUSES.map((status) => ({
+              value: status,
+              label: label("status", status),
+            }))}
           >
             <SelectTrigger>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="SCHEDULED">SCHEDULED</SelectItem>
-              <SelectItem value="IN_TRANSIT">IN_TRANSIT</SelectItem>
-              <SelectItem value="PAID">PAID</SelectItem>
-              <SelectItem value="FAILED">FAILED</SelectItem>
+              {PAYOUT_STATUSES.map((status) => (
+                <SelectItem key={status} value={status}>
+                  {label("status", status)}
+                </SelectItem>
+              ))}
             </SelectContent>
           </Select>
         </div>

@@ -1292,6 +1292,51 @@ export const OPERATIONS = {
 		scope: TECHNICAL_SCOPE,
 		permission: "shoptify.discount.manage",
 	},
+	shoptifyDiscountCodes: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.discount.manage",
+	},
+	shoptifyDiscountCodeBulkStatus: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.discount.manage",
+	},
+	shoptifyDiscountJobStatus: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.discount.manage",
+	},
+	shoptifyDiscountDuplicate: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.discount.manage",
+	},
+	shoptifyDiscountBulk: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.discount.manage",
+	},
+	shoptifyDiscountTags: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.discount.manage",
+	},
+	shoptifyDiscountCodeAdd: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.discount.manage",
+	},
+	shoptifyDiscountCodeDelete: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.discount.manage",
+	},
+	shoptifyExportDiscounts: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.discount.manage",
+	},
 	shoptifyCommerceAnalytics: {
 		roles: TECHNICAL,
 		scope: TECHNICAL_SCOPE,

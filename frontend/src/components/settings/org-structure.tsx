@@ -237,6 +237,15 @@ export function OrgStructure() {
               parentId: !value || value === "NONE" ? "" : value,
             }))
           }
+          items={[
+            { value: "NONE", label: t("noParent") },
+            ...departments
+              .filter((department) => department.id !== editing?.id)
+              .map((department) => ({
+                value: department.id,
+                label: department.name,
+              })),
+          ]}
         >
           <SelectTrigger id="dept-parent" className="w-full">
             <SelectValue />
@@ -263,6 +272,13 @@ export function OrgStructure() {
               managerId: !value || value === "NONE" ? "" : value,
             }))
           }
+          items={[
+            { value: "NONE", label: t("noManager") },
+            ...managers.map((manager) => ({
+              value: manager.id,
+              label: manager.fullName,
+            })),
+          ]}
         >
           <SelectTrigger id="dept-manager" className="w-full">
             <SelectValue />

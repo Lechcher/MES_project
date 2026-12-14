@@ -378,6 +378,20 @@ export function AddressDialog({
 /* Consent                                                            */
 /* ------------------------------------------------------------------ */
 
+/**
+ * Base UI's `SelectValue` only reads labels from the `items` prop, so each
+ * option list lives here and feeds both the trigger and the popup.
+ */
+const CONSENT_STATES = [
+  "SUBSCRIBED",
+  "NOT_SUBSCRIBED",
+  "PENDING",
+  "UNSUBSCRIBED",
+  "REDACTED",
+] as const;
+
+const OPT_IN_LEVELS = ["SINGLE_OPT_IN", "CONFIRMED_OPT_IN"] as const;
+
 export function ConsentDialog({
   storeId,
   customerId,
@@ -442,18 +456,16 @@ export function ConsentDialog({
             <Select
               value={state}
               onValueChange={(value) => setState(String(value))}
+              items={CONSENT_STATES.map((value) => ({
+                value,
+                label: tt(`states.${stateKey(value)}`),
+              }))}
             >
               <SelectTrigger id="consent-state">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {[
-                  "SUBSCRIBED",
-                  "NOT_SUBSCRIBED",
-                  "PENDING",
-                  "UNSUBSCRIBED",
-                  "REDACTED",
-                ].map((value) => (
+                {CONSENT_STATES.map((value) => (
                   <SelectItem key={value} value={value}>
                     {tt(`states.${stateKey(value)}`)}
                   </SelectItem>
@@ -466,12 +478,16 @@ export function ConsentDialog({
             <Select
               value={optInLevel || "SINGLE_OPT_IN"}
               onValueChange={(value) => setOptInLevel(String(value))}
+              items={OPT_IN_LEVELS.map((value) => ({
+                value,
+                label: tt(`states.${stateKey(value)}`),
+              }))}
             >
               <SelectTrigger id="consent-level">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {["SINGLE_OPT_IN", "CONFIRMED_OPT_IN"].map((value) => (
+                {OPT_IN_LEVELS.map((value) => (
                   <SelectItem key={value} value={value}>
                     {tt(`states.${stateKey(value)}`)}
                   </SelectItem>
@@ -745,6 +761,10 @@ export function CreditDialog({
                 onValueChange={(value) =>
                   setDirection(value as "CREDIT" | "DEBIT")
                 }
+                items={[
+                  { value: "CREDIT", label: t("fields.credit") },
+                  { value: "DEBIT", label: t("fields.debit") },
+                ]}
               >
                 <SelectTrigger id="credit-direction">
                   <SelectValue />
@@ -1022,6 +1042,12 @@ export function MergeDialog({
             <Select
               value={keepEmailFrom}
               onValueChange={(value) => setKeepEmailFrom(String(value))}
+              items={[
+                { value: customer.id, label: customer.displayName },
+                ...(target
+                  ? [{ value: target.id, label: target.displayName }]
+                  : []),
+              ]}
             >
               <SelectTrigger id="merge-email">
                 <SelectValue />

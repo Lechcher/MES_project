@@ -793,6 +793,13 @@ function FilterFields({
           onValueChange={(value) =>
             setDraft({ ...draft, state: value === "ALL" ? "" : String(value) })
           }
+          items={[
+            { value: "ALL", label: t("board.clear") },
+            ...["ENABLED", "DISABLED", "INVITED", "DECLINED"].map((value) => ({
+              value,
+              label: tt(stateLabelKey(value)),
+            })),
+          ]}
         >
           <SelectTrigger id="filter-state">
             <SelectValue />
@@ -817,6 +824,12 @@ function FilterFields({
               emailMarketingState: value === "ALL" ? "" : String(value),
             })
           }
+          items={[
+            { value: "ALL", label: t("board.clear") },
+            ...["SUBSCRIBED", "NOT_SUBSCRIBED", "PENDING", "UNSUBSCRIBED"].map(
+              (value) => ({ value, label: tt(stateLabelKey(value)) }),
+            ),
+          ]}
         >
           <SelectTrigger id="filter-email-state">
             <SelectValue />

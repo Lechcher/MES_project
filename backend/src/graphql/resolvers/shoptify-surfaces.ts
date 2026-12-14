@@ -60,15 +60,33 @@ import {
 	type CustomerBulkAction,
 	type StoreCustomerSortKey,
 } from "../../domain/shoptify/customers-live";
-import { exportShoptifyCustomers } from "../../domain/shoptify/exports";
+import {
+	exportShoptifyCustomers,
+	exportShoptifyDiscounts,
+} from "../../domain/shoptify/exports";
 import {
 	activateDiscount,
+	addDiscountCodes,
+	bulkDiscounts,
 	createDiscount,
 	deactivateDiscount,
 	deleteDiscount,
+	deleteDiscountCodes,
+	discountCodeBulkStatus,
+	discountJobStatus,
+	duplicateDiscount,
 	getDiscount,
+	listDiscountCodes,
 	listDiscounts,
+	tagDiscounts,
 	updateDiscount,
+	type DiscountBulkAction,
+	type DiscountKind,
+	type DiscountMethod,
+	type DiscountSortKey,
+	type DiscountTagMode,
+	type DiscountType,
+	type DiscountView,
 } from "../../domain/shoptify/discounts-surface";
 import {
 	calculateDraftOrder,
@@ -328,35 +346,90 @@ function draftLines(items: any[]): {
 	}));
 }
 
-function discountKind(value: unknown) {
-	return String(value) as
-		| "CODE_BASIC"
-		| "AUTOMATIC_BASIC"
-		| "CODE_FREE_SHIPPING"
-		| "AUTOMATIC_FREE_SHIPPING";
+function optionalNumber(value: unknown): number | null | undefined {
+	if (value === undefined) return undefined;
+	if (value === null) return null;
+	return Number(value);
 }
 
-function discountInputOf(input: any) {
+function discountItemsOf(input: any) {
+	if (!input) return null;
+	return {
+		all: input.all ?? null,
+		productIds: input.productIds ?? null,
+		variantIds: input.variantIds ?? null,
+		collectionIds: input.collectionIds ?? null,
+	};
+}
+
+function discountDraftOf(input: any) {
 	return {
 		storeId: String(input.storeId),
-		kind: discountKind(input.kind),
+		kind: (input.kind ?? null) as DiscountKind | null,
+		method: (input.method ?? null) as DiscountMethod | null,
+		type: (input.type ?? null) as DiscountType | null,
 		title: String(input.title),
 		code: input.code ?? null,
-		percentage:
-			input.percentage === undefined || input.percentage === null
-				? null
-				: Number(input.percentage),
-		amount:
-			input.amount === undefined || input.amount === null
-				? null
-				: Number(input.amount),
-		currency: input.currency ?? null,
 		startsAt: iso(input.startsAt),
 		endsAt: optionalIso(input.endsAt),
-		usageLimit:
-			input.usageLimit === undefined || input.usageLimit === null
-				? null
-				: Number(input.usageLimit),
+		percentage: optionalNumber(input.percentage),
+		amount: optionalNumber(input.amount),
+		currency: input.currency ?? null,
+		appliesOnEachItem: input.appliesOnEachItem ?? null,
+		minimum: input.minimum
+			? {
+					kind: String(input.minimum.kind) as "NONE" | "AMOUNT" | "QUANTITY",
+					amount: optionalNumber(input.minimum.amount) ?? null,
+					quantity: optionalNumber(input.minimum.quantity) ?? null,
+				}
+			: null,
+		eligibility: input.eligibility
+			? {
+					all: input.eligibility.all ?? null,
+					segmentIds: input.eligibility.segmentIds ?? null,
+					customerIds: input.eligibility.customerIds ?? null,
+					marketIds: input.eligibility.marketIds ?? null,
+				}
+			: null,
+		items: discountItemsOf(input.items),
+		usageLimit: optionalNumber(input.usageLimit),
+		appliesOncePerCustomer: input.appliesOncePerCustomer ?? undefined,
+		usesPerOrderLimit: optionalNumber(input.usesPerOrderLimit),
+		combinations: input.combinations
+			? {
+					productDiscounts: input.combinations.productDiscounts ?? null,
+					orderDiscounts: input.combinations.orderDiscounts ?? null,
+					shippingDiscounts: input.combinations.shippingDiscounts ?? null,
+				}
+			: null,
+		customerBuys: input.customerBuys
+			? {
+					quantity: optionalNumber(input.customerBuys.quantity) ?? null,
+					amount: optionalNumber(input.customerBuys.amount) ?? null,
+					items: discountItemsOf(input.customerBuys.items),
+					oneTimePurchase: input.customerBuys.oneTimePurchase ?? null,
+					subscription: input.customerBuys.subscription ?? null,
+				}
+			: null,
+		customerGets: input.customerGets
+			? {
+					quantity: optionalNumber(input.customerGets.quantity) ?? null,
+					percentage: optionalNumber(input.customerGets.percentage) ?? null,
+					amount: optionalNumber(input.customerGets.amount) ?? null,
+					free: input.customerGets.free ?? null,
+					items: discountItemsOf(input.customerGets.items),
+				}
+			: null,
+		destination: input.destination
+			? {
+					all: input.destination.all ?? null,
+					countryCodes: input.destination.countryCodes ?? null,
+					maximumRate: optionalNumber(input.destination.maximumRate) ?? null,
+					oneTimePurchase: input.destination.oneTimePurchase ?? null,
+					subscription: input.destination.subscription ?? null,
+				}
+			: null,
+		tags: input.tags ?? null,
 	};
 }
 
@@ -665,20 +738,78 @@ export const shoptifySurfaceQuery: Record<string, Resolver> = {
 	shoptifyDiscounts: async (_parent, args, contextValue) => {
 		const ctx: ViewerContext = contextValue.ctx;
 		authorize(ctx, "shoptifyDiscounts");
-		return cursorConnection(
-			await listDiscounts(readDeps(ctx), {
-				storeId: String(args.storeId),
-				first: args.first,
-				after: args.after,
-				search: args.search,
-			}),
-		);
+		const page = await listDiscounts(readDeps(ctx), {
+			storeId: String(args.storeId),
+			first: args.first,
+			after: args.after,
+			search: args.search,
+			view: (args.view ?? null) as DiscountView | null,
+			sortKey: (args.sortKey ?? null) as DiscountSortKey | null,
+			direction: args.direction ?? null,
+		});
+		return {
+			nodes: page.nodes,
+			pageInfo: {
+				hasNextPage: page.hasNextPage,
+				endCursor: page.endCursor,
+			},
+			totalCount: page.totalCount,
+			usedSortInPage: page.usedSortInPage,
+		};
 	},
 
 	shoptifyDiscount: async (_parent, args, contextValue) => {
 		const ctx: ViewerContext = contextValue.ctx;
 		authorize(ctx, "shoptifyDiscount");
 		return getDiscount(readDeps(ctx), String(args.storeId), String(args.id));
+	},
+
+	shoptifyDiscountCodes: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyDiscountCodes");
+		const page = await listDiscountCodes(readDeps(ctx), {
+			storeId: String(args.storeId),
+			discountId: String(args.discountId),
+			first: args.first,
+			after: args.after,
+			search: args.search,
+		});
+		return {
+			nodes: page.nodes,
+			pageInfo: {
+				hasNextPage: page.hasNextPage,
+				endCursor: page.endCursor,
+			},
+			totalCount: page.totalCount,
+		};
+	},
+
+	shoptifyDiscountCodeBulkStatus: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyDiscountCodeBulkStatus");
+		const status = await discountCodeBulkStatus(readDeps(ctx), {
+			storeId: String(args.storeId),
+			id: String(args.id),
+		});
+		return {
+			id: status.id,
+			done: status.done,
+			importedCount: status.importedCount,
+			failedCount: status.failedCount,
+			codes: status.codes.map((entry) => ({
+				code: entry.code,
+				message: entry.errors.join("; "),
+			})),
+		};
+	},
+
+	shoptifyDiscountJobStatus: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyDiscountJobStatus");
+		return discountJobStatus(readDeps(ctx), {
+			storeId: String(args.storeId),
+			id: String(args.id),
+		});
 	},
 
 	shoptifyCommerceAnalytics: async (_parent, args, contextValue) => {
@@ -1569,20 +1700,20 @@ export const shoptifySurfaceMutation: Record<string, Resolver> = {
 	shoptifyDiscountCreate: async (_parent, args, contextValue) => {
 		const ctx: ViewerContext = contextValue.ctx;
 		authorize(ctx, "shoptifyDiscountCreate");
-		const input = discountInputOf(args.input);
-		const id = await createDiscount(ctx, input);
-		return requireDiscount(ctx, input.storeId, id);
+		const draft = discountDraftOf(args.input);
+		const id = await createDiscount(ctx, draft);
+		return requireDiscount(ctx, draft.storeId, id);
 	},
 
 	shoptifyDiscountUpdate: async (_parent, args, contextValue) => {
 		const ctx: ViewerContext = contextValue.ctx;
 		authorize(ctx, "shoptifyDiscountUpdate");
-		const input = discountInputOf(args.input);
+		const draft = discountDraftOf(args.input);
 		const id = await updateDiscount(ctx, {
-			...input,
+			...draft,
 			id: String(args.input.id),
 		});
-		return requireDiscount(ctx, input.storeId, id);
+		return requireDiscount(ctx, draft.storeId, id);
 	},
 
 	shoptifyDiscountActivate: async (_parent, args, contextValue) => {
@@ -1591,7 +1722,8 @@ export const shoptifySurfaceMutation: Record<string, Resolver> = {
 		const input = {
 			storeId: String(args.input.storeId),
 			id: String(args.input.id),
-			kind: discountKind(args.input.kind),
+			kind: (args.input.kind ?? null) as DiscountKind | null,
+			method: (args.input.method ?? null) as DiscountMethod | null,
 		};
 		await activateDiscount(ctx, input);
 		return requireDiscount(ctx, input.storeId, input.id);
@@ -1603,7 +1735,8 @@ export const shoptifySurfaceMutation: Record<string, Resolver> = {
 		const input = {
 			storeId: String(args.input.storeId),
 			id: String(args.input.id),
-			kind: discountKind(args.input.kind),
+			kind: (args.input.kind ?? null) as DiscountKind | null,
+			method: (args.input.method ?? null) as DiscountMethod | null,
 		};
 		await deactivateDiscount(ctx, input);
 		return requireDiscount(ctx, input.storeId, input.id);
@@ -1615,7 +1748,81 @@ export const shoptifySurfaceMutation: Record<string, Resolver> = {
 		return deleteDiscount(ctx, {
 			storeId: String(args.input.storeId),
 			id: String(args.input.id),
-			kind: discountKind(args.input.kind),
+			kind: (args.input.kind ?? null) as DiscountKind | null,
+			method: (args.input.method ?? null) as DiscountMethod | null,
+		});
+	},
+
+	shoptifyDiscountDuplicate: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyDiscountDuplicate");
+		const storeId = String(args.storeId);
+		const id = await duplicateDiscount(ctx, {
+			storeId,
+			id: String(args.id),
+		});
+		return requireDiscount(ctx, storeId, id);
+	},
+
+	shoptifyDiscountBulk: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyDiscountBulk");
+		return bulkDiscounts(ctx, {
+			storeId: String(args.input.storeId),
+			ids: (args.input.ids as string[]).map(String),
+			action: String(args.input.action) as DiscountBulkAction,
+		});
+	},
+
+	shoptifyDiscountTags: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyDiscountTags");
+		const ids = (args.input.ids as string[]).map(String);
+		const jobId = await tagDiscounts(ctx, {
+			storeId: String(args.input.storeId),
+			ids,
+			tags: (args.input.tags as string[]).map(String),
+			mode: String(args.input.mode) as DiscountTagMode,
+		});
+		return {
+			results: ids.map((id) => ({ id, ok: true, message: null })),
+			jobId,
+		};
+	},
+
+	shoptifyDiscountCodeAdd: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyDiscountCodeAdd");
+		const id = await addDiscountCodes(ctx, {
+			storeId: String(args.input.storeId),
+			discountId: String(args.input.discountId),
+			codes: (args.input.codes as string[]).map(String),
+		});
+		return { id };
+	},
+
+	shoptifyDiscountCodeDelete: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyDiscountCodeDelete");
+		await deleteDiscountCodes(ctx, {
+			storeId: String(args.input.storeId),
+			discountId: String(args.input.discountId),
+			codeIds: (args.input.codeIds as string[]).map(String),
+		});
+		return true;
+	},
+
+	shoptifyExportDiscounts: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyExportDiscounts");
+		return exportShoptifyDiscounts(ctx, {
+			storeId: String(args.input.storeId),
+			view: (args.input.view ?? null) as DiscountView | null,
+			search: args.input.search ?? null,
+			sortKey: (args.input.sortKey ?? null) as DiscountSortKey | null,
+			direction: args.input.direction ?? null,
+			columns: args.input.columns ?? null,
+			format: args.input.format ?? null,
 		});
 	},
 

@@ -963,7 +963,6 @@
       "roleDescriptionLabel": "Description",
       "roleCodeLabel": "Role code",
       "roleScopeLabel": "Data scope",
-      "scopeOption": "{scope}",
       "saveRole": "Save role",
       "roleCreatedMsg": "Role {role} created.",
       "roleUpdatedMsg": "Role {role} updated.",
@@ -977,7 +976,13 @@
       "overridesSavedMsg": "Overrides saved.",
       "saveOverrides": "Save overrides",
       "grantedManyMsg": "{count} permissions granted to {role}.",
-      "revokedManyMsg": "{count} permissions revoked from {role}."
+      "revokedManyMsg": "{count} permissions revoked from {role}.",
+      "scope": {
+        "ALL": "All data",
+        "COMPANY_WIDE": "Company-wide",
+        "DEPARTMENT_ONLY": "Department only",
+        "PERSONAL": "Personal only"
+      }
     },
     "telegram": {
       "title": "Telegram Webhook",
@@ -2375,36 +2380,188 @@
     },
     "discounts": {
       "title": "Discounts",
-      "description": "Code and automatic discounts, with their usage and state.",
+      "description": "Code and automatic discounts across amount off products, amount off order, Buy X get Y, and free shipping.",
       "search": "Search discounts",
       "create": "Create discount",
       "edit": "Save",
+      "save": "Save",
+      "back": "Back",
       "delete": "Delete",
       "activate": "Activate",
       "deactivate": "Deactivate",
+      "duplicate": "Duplicate",
+      "share": "Copy share link",
+      "export": "Export",
+      "clear": "Clear",
+      "selectAll": "Select all discounts on this page",
       "empty": "No discounts",
-      "table": {
-        "title": "Title",
-        "kind": "Type",
-        "value": "Value",
-        "status": "Status",
-        "usage": "Used"
-      },
-      "kind": {
-        "CODE_BASIC": "Code · amount off",
-        "AUTOMATIC_BASIC": "Automatic · amount off",
-        "CODE_FREE_SHIPPING": "Code · free shipping",
-        "AUTOMATIC_FREE_SHIPPING": "Automatic · free shipping"
-      },
+      "deleteConfirm": "Delete this discount?",
+      "bulkDeleteConfirm": "Delete the selected discounts?",
+      "resultCount": "{count} discounts",
+      "usedSortNote": "Used order covers this page only.",
+      "valuePreview": "Value",
       "createTitle": "Create a discount",
       "editTitle": "Edit discount",
-      "createDescription": "A percentage or a fixed amount; expired discounts are read-only.",
+      "createDescription": "Pick a method and a type, then set the value, eligibility, minimum, usage, and schedule.",
       "code": "Code",
       "percentage": "Percent off",
       "amount": "Amount off",
       "currency": "Currency",
       "startsAt": "Starts",
-      "endsAt": "Ends"
+      "endsAt": "Ends",
+      "kind": {
+        "CODE_BASIC": "Code · amount off",
+        "AUTOMATIC_BASIC": "Automatic · amount off",
+        "CODE_FREE_SHIPPING": "Code · free shipping",
+        "AUTOMATIC_FREE_SHIPPING": "Automatic · free shipping",
+        "CODE_BXGY": "Code · Buy X get Y",
+        "AUTOMATIC_BXGY": "Automatic · Buy X get Y"
+      },
+      "table": {
+        "title": "Title",
+        "kind": "Type",
+        "value": "Value",
+        "status": "Status",
+        "usage": "Used",
+        "method": "Method",
+        "type": "Type",
+        "eligibility": "Eligibility",
+        "combinations": "Combinations",
+        "used": "Used"
+      },
+      "fields": {
+        "method": "Method",
+        "title": "Title",
+        "code": "Discount code",
+        "percentage": "Percentage",
+        "amount": "Fixed amount",
+        "eachItem": "Applies on each item",
+        "purchaseType": "Purchase type",
+        "appliesTo": "Applies to",
+        "orderItems": "This order discount applies to every item in the order.",
+        "usesPerOrderLimit": "Uses per order",
+        "destination": "Countries",
+        "maximumRate": "Maximum shipping rate",
+        "countries": "Country codes",
+        "eligibility": "Eligibility",
+        "minimum": "Minimum requirement",
+        "value": "Threshold",
+        "usageLimit": "Total usage limit",
+        "appliesOnce": "Limit to one use per customer",
+        "combinations": "Combine with",
+        "startsAt": "Starts",
+        "endsAt": "Ends",
+        "tags": "Tags",
+        "view": "View",
+        "sort": "Sort"
+      },
+      "method": {
+        "CODE": "Code",
+        "AUTOMATIC": "Automatic"
+      },
+      "type": {
+        "AMOUNT_OFF_PRODUCTS": "Amount off products",
+        "AMOUNT_OFF_ORDER": "Amount off order",
+        "BUY_X_GET_Y": "Buy X get Y",
+        "FREE_SHIPPING": "Free shipping"
+      },
+      "typeHint": {
+        "AMOUNT_OFF_PRODUCTS": "A percentage or amount off selected products or collections.",
+        "AMOUNT_OFF_ORDER": "A percentage or amount off the whole order.",
+        "BUY_X_GET_Y": "Buy a quantity of items and get another quantity discounted.",
+        "FREE_SHIPPING": "Waive shipping for all or selected countries, up to a rate."
+      },
+      "purchase": {
+        "oneTime": "One-time purchase",
+        "subscription": "Subscription",
+        "both": "Both"
+      },
+      "items": {
+        "products": "Specific products",
+        "collections": "Specific collections"
+      },
+      "eligibility": {
+        "all": "All customers",
+        "segments": "Customer segments",
+        "customers": "Specific customers",
+        "markets": "Markets"
+      },
+      "minimum": {
+        "none": "No minimum",
+        "amount": "Minimum purchase amount",
+        "quantity": "Minimum quantity of items"
+      },
+      "combinations": {
+        "product": "Product discounts",
+        "order": "Order discounts",
+        "shipping": "Shipping discounts"
+      },
+      "bxgy": {
+        "buys": "Customer buys",
+        "buysQuantity": "Buy quantity",
+        "buysItems": "Items the customer buys",
+        "gets": "Customer gets",
+        "getsQuantity": "Get quantity",
+        "percentage": "Percentage",
+        "amount": "Amount off each",
+        "free": "Free",
+        "getsPercentage": "Discount percentage",
+        "getsAmount": "Amount off each",
+        "getsItems": "Items the customer gets"
+      },
+      "destination": {
+        "all": "All countries",
+        "selected": "Selected countries"
+      },
+      "view": {
+        "ALL": "All",
+        "ACTIVE": "Active",
+        "SCHEDULED": "Scheduled",
+        "EXPIRED": "Expired",
+        "open": "Open"
+      },
+      "sort": {
+        "TITLE": "Title",
+        "USED": "Used",
+        "STARTS_AT": "Starts",
+        "ENDS_AT": "Ends",
+        "CREATED_AT": "Created",
+        "UPDATED_AT": "Updated"
+      },
+      "direction": {
+        "asc": "Ascending",
+        "desc": "Descending"
+      },
+      "readonly": {
+        "app": "App-owned · read-only",
+        "expired": "Expired · read-only"
+      },
+      "detail": {
+        "title": "Discount",
+        "value": "Value",
+        "minimum": "Minimum",
+        "usage": "Used",
+        "eligibility": "Eligibility",
+        "combinations": "Combinations",
+        "sales": "Total sales",
+        "activity": "MES activity",
+        "noActivity": "No MES activity for this discount yet."
+      },
+      "codes": {
+        "title": "Codes",
+        "placeholder": "Add codes, comma-separated",
+        "add": "Add codes",
+        "result": "{imported} added, {failed} rejected"
+      },
+      "picker": {
+        "search": "Search",
+        "add": "Add"
+      },
+      "bulk": {
+        "selected": "{count} selected",
+        "done": "Bulk action started.",
+        "tag": "Add tags"
+      }
     },
     "analytics": {
       "title": "Commerce analytics",

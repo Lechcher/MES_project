@@ -214,6 +214,12 @@ export const MUTATION_AREAS: Record<string, readonly ChangeArea[] | null> = {
 	shoptifyDiscountActivate: ["shoptify"],
 	shoptifyDiscountDeactivate: ["shoptify"],
 	shoptifyDiscountDelete: ["shoptify"],
+	shoptifyDiscountDuplicate: ["shoptify"],
+	shoptifyDiscountBulk: ["shoptify"],
+	shoptifyDiscountTags: ["shoptify"],
+	shoptifyDiscountCodeAdd: ["shoptify"],
+	shoptifyDiscountCodeDelete: ["shoptify"],
+	shoptifyExportDiscounts: ["shoptify"],
 	shoptifyBackfillRecentOrders: ["shoptify"],
 
 	// Print / export — reports scoped to one module's data.

@@ -826,17 +826,83 @@ const SHOPTIFY_COMPANY_FIELDS = /* GraphQL */ `
 const SHOPTIFY_DISCOUNT_FIELDS = /* GraphQL */ `
   id
   kind
+  method
+  type
+  class
+  source
+  readOnly
+  readOnlyReason
   title
   status
   startsAt
   endsAt
+  createdAt
   summary
   code
+  codeCount
+  codes {
+    id
+    code
+    usageCount
+    createdAt
+  }
+  getQuantity
   percentage
   amount
   currency
+  appliesOnEachItem
   usageLimit
   usageCount
+  appliesOncePerCustomer
+  usesPerOrderLimit
+  minimum {
+    kind
+    amount
+    currency
+    quantity
+  }
+  eligibility {
+    all
+    markets { id title }
+    customerSegments { id title }
+    customers { id title }
+  }
+  combinations {
+    productDiscounts
+    orderDiscounts
+    shippingDiscounts
+  }
+  items {
+    all
+    products { id title }
+    variants { id title }
+    collections { id title }
+  }
+  customerBuys {
+    quantity
+    amount
+    oneTimePurchase
+    subscription
+    items { all products { id title } variants { id title } collections { id title } }
+  }
+  tags
+  performance {
+    used
+    totalSales
+    currency
+  }
+  destination {
+    all
+    countries
+  }
+  maximumShippingPrice
+  appliesOnOneTimePurchase
+  appliesOnSubscription
+  shareableUrls {
+    url
+    targetType
+    title
+  }
 `;
 
 const SHOPTIFY_ANALYTICS_FIELDS = /* GraphQL */ `
@@ -1188,12 +1254,18 @@ export const SHOPTIFY_DISCOUNTS_QUERY = /* GraphQL */ `
     $first: Int
     $after: String
     $search: String
+    $view: ShoptifyDiscountView
+    $sortKey: ShoptifyDiscountSortKey
+    $direction: String
   ) {
     shoptifyDiscounts(
       storeId: $storeId
       first: $first
       after: $after
       search: $search
+      view: $view
+      sortKey: $sortKey
+      direction: $direction
     ) {
       nodes {
         ${SHOPTIFY_DISCOUNT_FIELDS}
@@ -1201,6 +1273,8 @@ export const SHOPTIFY_DISCOUNTS_QUERY = /* GraphQL */ `
       pageInfo {
         ${SHOPTIFY_CURSOR_PAGE_INFO}
       }
+      totalCount
+      usedSortInPage
     }
   }
 `;
@@ -1431,6 +1505,99 @@ export const SHOPTIFY_DISCOUNT_DEACTIVATE_MUTATION = /* GraphQL */ `
 export const SHOPTIFY_DISCOUNT_DELETE_MUTATION = /* GraphQL */ `
   mutation ShoptifyDiscountDelete($input: ShoptifyDiscountStateInput!) {
     shoptifyDiscountDelete(input: $input)
+  }
+`;
+
+export const SHOPTIFY_DISCOUNT_DUPLICATE_MUTATION = /* GraphQL */ `
+  mutation ShoptifyDiscountDuplicate($storeId: ID!, $id: ID!) {
+    shoptifyDiscountDuplicate(storeId: $storeId, id: $id) {
+      ${SHOPTIFY_DISCOUNT_FIELDS}
+    }
+  }
+`;
+
+export const SHOPTIFY_DISCOUNT_BULK_MUTATION = /* GraphQL */ `
+  mutation ShoptifyDiscountBulk($input: ShoptifyDiscountBulkInput!) {
+    shoptifyDiscountBulk(input: $input) {
+      results { id ok message }
+      jobId
+    }
+  }
+`;
+
+export const SHOPTIFY_DISCOUNT_TAGS_MUTATION = /* GraphQL */ `
+  mutation ShoptifyDiscountTags($input: ShoptifyDiscountTagsInput!) {
+    shoptifyDiscountTags(input: $input) {
+      results { id ok message }
+      jobId
+    }
+  }
+`;
+
+export const SHOPTIFY_DISCOUNT_CODES_QUERY = /* GraphQL */ `
+  query ShoptifyDiscountCodes(
+    $storeId: ID!
+    $discountId: ID!
+    $first: Int
+    $after: String
+    $search: String
+  ) {
+    shoptifyDiscountCodes(
+      storeId: $storeId
+      discountId: $discountId
+      first: $first
+      after: $after
+      search: $search
+    ) {
+      nodes { id code usageCount createdAt }
+      pageInfo { ${SHOPTIFY_CURSOR_PAGE_INFO} }
+      totalCount
+    }
+  }
+`;
+
+export const SHOPTIFY_DISCOUNT_CODE_ADD_MUTATION = /* GraphQL */ `
+  mutation ShoptifyDiscountCodeAdd($input: ShoptifyDiscountCodeAddInput!) {
+    shoptifyDiscountCodeAdd(input: $input) { id }
+  }
+`;
+
+export const SHOPTIFY_DISCOUNT_CODE_DELETE_MUTATION = /* GraphQL */ `
+  mutation ShoptifyDiscountCodeDelete($input: ShoptifyDiscountCodeDeleteInput!) {
+    shoptifyDiscountCodeDelete(input: $input)
+  }
+`;
+
+export const SHOPTIFY_DISCOUNT_CODE_BULK_STATUS_QUERY = /* GraphQL */ `
+  query ShoptifyDiscountCodeBulkStatus($storeId: ID!, $id: ID!) {
+    shoptifyDiscountCodeBulkStatus(storeId: $storeId, id: $id) {
+      id
+      done
+      importedCount
+      failedCount
+      codes { code message }
+    }
+  }
+`;
+
+export const SHOPTIFY_DISCOUNT_JOB_STATUS_QUERY = /* GraphQL */ `
+  query ShoptifyDiscountJobStatus($storeId: ID!, $id: ID!) {
+    shoptifyDiscountJobStatus(storeId: $storeId, id: $id) {
+      id
+      done
+    }
+  }
+`;
+
+export const SHOPTIFY_EXPORT_DISCOUNTS_MUTATION = /* GraphQL */ `
+  mutation ShoptifyExportDiscounts($input: ShoptifyDiscountExportInput!) {
+    shoptifyExportDiscounts(input: $input) {
+      id
+      fileName
+      mimeType
+      format
+      url
+    }
   }
 `;
 

@@ -963,7 +963,6 @@
       "roleDescriptionLabel": "Mô tả",
       "roleCodeLabel": "Mã vai trò",
       "roleScopeLabel": "Phạm vi dữ liệu",
-      "scopeOption": "{scope}",
       "saveRole": "Lưu vai trò",
       "roleCreatedMsg": "Đã tạo vai trò {role}.",
       "roleUpdatedMsg": "Đã cập nhật vai trò {role}.",
@@ -977,7 +976,13 @@
       "overridesSavedMsg": "Đã lưu ghi đè quyền.",
       "saveOverrides": "Lưu ghi đè",
       "grantedManyMsg": "Đã cấp {count} quyền cho {role}.",
-      "revokedManyMsg": "Đã thu hồi {count} quyền từ {role}."
+      "revokedManyMsg": "Đã thu hồi {count} quyền từ {role}.",
+      "scope": {
+        "ALL": "Toàn bộ dữ liệu",
+        "COMPANY_WIDE": "Toàn công ty",
+        "DEPARTMENT_ONLY": "Chỉ phòng ban",
+        "PERSONAL": "Chỉ cá nhân"
+      }
     },
     "telegram": {
       "title": "Webhook Telegram",
@@ -2375,36 +2380,188 @@
     },
     "discounts": {
       "title": "Giảm giá",
-      "description": "Giảm giá theo mã và tự động, kèm mức dùng và trạng thái.",
+      "description": "Giảm giá theo mã và tự động cho giảm theo sản phẩm, theo đơn, mua X tặng Y và miễn phí vận chuyển.",
       "search": "Tìm giảm giá",
       "create": "Tạo giảm giá",
       "edit": "Lưu",
+      "save": "Lưu",
+      "back": "Quay lại",
       "delete": "Xoá",
       "activate": "Kích hoạt",
       "deactivate": "Tạm dừng",
+      "duplicate": "Nhân bản",
+      "share": "Sao chép liên kết",
+      "export": "Xuất",
+      "clear": "Bỏ chọn",
+      "selectAll": "Chọn tất cả giảm giá trên trang",
       "empty": "Không có giảm giá",
-      "table": {
-        "title": "Tên",
-        "kind": "Loại",
-        "value": "Giá trị",
-        "status": "Trạng thái",
-        "usage": "Đã dùng"
-      },
-      "kind": {
-        "CODE_BASIC": "Mã · giảm tiền",
-        "AUTOMATIC_BASIC": "Tự động · giảm tiền",
-        "CODE_FREE_SHIPPING": "Mã · miễn phí vận chuyển",
-        "AUTOMATIC_FREE_SHIPPING": "Tự động · miễn phí vận chuyển"
-      },
+      "deleteConfirm": "Xoá giảm giá này?",
+      "bulkDeleteConfirm": "Xoá các giảm giá đã chọn?",
+      "resultCount": "{count} giảm giá",
+      "usedSortNote": "Thứ tự theo lượt dùng chỉ áp dụng cho trang này.",
+      "valuePreview": "Giá trị",
       "createTitle": "Tạo giảm giá",
       "editTitle": "Sửa giảm giá",
-      "createDescription": "Theo phần trăm hoặc số tiền cố định; giảm giá hết hạn chỉ đọc.",
+      "createDescription": "Chọn cách áp dụng và loại, sau đó đặt giá trị, đối tượng, mức tối thiểu, giới hạn dùng và thời gian.",
       "code": "Mã",
       "percentage": "Giảm theo %",
       "amount": "Giảm theo tiền",
       "currency": "Tiền tệ",
       "startsAt": "Bắt đầu",
-      "endsAt": "Kết thúc"
+      "endsAt": "Kết thúc",
+      "kind": {
+        "CODE_BASIC": "Mã · giảm tiền",
+        "AUTOMATIC_BASIC": "Tự động · giảm tiền",
+        "CODE_FREE_SHIPPING": "Mã · miễn phí vận chuyển",
+        "AUTOMATIC_FREE_SHIPPING": "Tự động · miễn phí vận chuyển",
+        "CODE_BXGY": "Mã · mua X tặng Y",
+        "AUTOMATIC_BXGY": "Tự động · mua X tặng Y"
+      },
+      "table": {
+        "title": "Tên",
+        "kind": "Loại",
+        "value": "Giá trị",
+        "status": "Trạng thái",
+        "usage": "Đã dùng",
+        "method": "Cách áp dụng",
+        "type": "Loại",
+        "eligibility": "Đối tượng",
+        "combinations": "Kết hợp",
+        "used": "Đã dùng"
+      },
+      "fields": {
+        "method": "Cách áp dụng",
+        "title": "Tên",
+        "code": "Mã giảm giá",
+        "percentage": "Phần trăm",
+        "amount": "Số tiền cố định",
+        "eachItem": "Áp dụng cho từng sản phẩm",
+        "purchaseType": "Loại mua",
+        "appliesTo": "Áp dụng cho",
+        "orderItems": "Giảm giá theo đơn áp dụng cho toàn bộ sản phẩm trong đơn.",
+        "usesPerOrderLimit": "Số lần dùng mỗi đơn",
+        "destination": "Quốc gia",
+        "maximumRate": "Phí vận chuyển tối đa",
+        "countries": "Mã quốc gia",
+        "eligibility": "Đối tượng",
+        "minimum": "Mức tối thiểu",
+        "value": "Ngưỡng",
+        "usageLimit": "Giới hạn tổng lượt dùng",
+        "appliesOnce": "Mỗi khách chỉ dùng một lần",
+        "combinations": "Kết hợp với",
+        "startsAt": "Bắt đầu",
+        "endsAt": "Kết thúc",
+        "tags": "Thẻ",
+        "view": "Chế độ xem",
+        "sort": "Sắp xếp"
+      },
+      "method": {
+        "CODE": "Mã",
+        "AUTOMATIC": "Tự động"
+      },
+      "type": {
+        "AMOUNT_OFF_PRODUCTS": "Giảm theo sản phẩm",
+        "AMOUNT_OFF_ORDER": "Giảm theo đơn",
+        "BUY_X_GET_Y": "Mua X tặng Y",
+        "FREE_SHIPPING": "Miễn phí vận chuyển"
+      },
+      "typeHint": {
+        "AMOUNT_OFF_PRODUCTS": "Giảm phần trăm hoặc số tiền cho sản phẩm/bộ sưu tập đã chọn.",
+        "AMOUNT_OFF_ORDER": "Giảm phần trăm hoặc số tiền cho toàn bộ đơn hàng.",
+        "BUY_X_GET_Y": "Mua một số lượng sản phẩm và được giảm cho số lượng khác.",
+        "FREE_SHIPPING": "Miễn phí vận chuyển cho tất cả hoặc một số quốc gia, tối đa một mức phí."
+      },
+      "purchase": {
+        "oneTime": "Mua một lần",
+        "subscription": "Đăng ký định kỳ",
+        "both": "Cả hai"
+      },
+      "items": {
+        "products": "Sản phẩm cụ thể",
+        "collections": "Bộ sưu tập cụ thể"
+      },
+      "eligibility": {
+        "all": "Tất cả khách hàng",
+        "segments": "Phân khúc khách hàng",
+        "customers": "Khách hàng cụ thể",
+        "markets": "Thị trường"
+      },
+      "minimum": {
+        "none": "Không tối thiểu",
+        "amount": "Giá trị đơn tối thiểu",
+        "quantity": "Số lượng sản phẩm tối thiểu"
+      },
+      "combinations": {
+        "product": "Giảm giá sản phẩm",
+        "order": "Giảm giá đơn hàng",
+        "shipping": "Giảm giá vận chuyển"
+      },
+      "bxgy": {
+        "buys": "Khách mua",
+        "buysQuantity": "Số lượng mua",
+        "buysItems": "Sản phẩm khách mua",
+        "gets": "Khách được",
+        "getsQuantity": "Số lượng được tặng",
+        "percentage": "Phần trăm",
+        "amount": "Giảm mỗi sản phẩm",
+        "free": "Miễn phí",
+        "getsPercentage": "Phần trăm giảm",
+        "getsAmount": "Số tiền giảm mỗi sản phẩm",
+        "getsItems": "Sản phẩm khách được nhận"
+      },
+      "destination": {
+        "all": "Tất cả quốc gia",
+        "selected": "Quốc gia đã chọn"
+      },
+      "view": {
+        "ALL": "Tất cả",
+        "ACTIVE": "Đang chạy",
+        "SCHEDULED": "Đã lên lịch",
+        "EXPIRED": "Hết hạn",
+        "open": "Mở"
+      },
+      "sort": {
+        "TITLE": "Tên",
+        "USED": "Lượt dùng",
+        "STARTS_AT": "Bắt đầu",
+        "ENDS_AT": "Kết thúc",
+        "CREATED_AT": "Ngày tạo",
+        "UPDATED_AT": "Cập nhật"
+      },
+      "direction": {
+        "asc": "Tăng dần",
+        "desc": "Giảm dần"
+      },
+      "readonly": {
+        "app": "Của ứng dụng · chỉ đọc",
+        "expired": "Đã hết hạn · chỉ đọc"
+      },
+      "detail": {
+        "title": "Giảm giá",
+        "value": "Giá trị",
+        "minimum": "Mức tối thiểu",
+        "usage": "Đã dùng",
+        "eligibility": "Đối tượng",
+        "combinations": "Kết hợp",
+        "sales": "Tổng doanh số",
+        "activity": "Hoạt động trong MES",
+        "noActivity": "Chưa có hoạt động MES cho giảm giá này."
+      },
+      "codes": {
+        "title": "Mã",
+        "placeholder": "Thêm mã, cách nhau bằng dấu phẩy",
+        "add": "Thêm mã",
+        "result": "{imported} đã thêm, {failed} bị từ chối"
+      },
+      "picker": {
+        "search": "Tìm",
+        "add": "Thêm"
+      },
+      "bulk": {
+        "selected": "Đã chọn {count}",
+        "done": "Đã bắt đầu thao tác hàng loạt.",
+        "tag": "Thêm thẻ"
+      }
     },
     "analytics": {
       "title": "Phân tích thương mại",

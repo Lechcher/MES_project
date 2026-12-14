@@ -2231,6 +2231,58 @@ enum ShoptifyDiscountKind {
   AUTOMATIC_BASIC
   CODE_FREE_SHIPPING
   AUTOMATIC_FREE_SHIPPING
+  CODE_BXGY
+  AUTOMATIC_BXGY
+}
+
+enum ShoptifyDiscountMethod {
+  CODE
+  AUTOMATIC
+}
+
+enum ShoptifyDiscountType {
+  AMOUNT_OFF_PRODUCTS
+  AMOUNT_OFF_ORDER
+  BUY_X_GET_Y
+  FREE_SHIPPING
+}
+
+enum ShoptifyDiscountClass {
+  PRODUCT
+  ORDER
+  SHIPPING
+}
+
+enum ShoptifyDiscountSource {
+  SHOPIFY
+  APP
+}
+
+enum ShoptifyDiscountView {
+  ALL
+  ACTIVE
+  SCHEDULED
+  EXPIRED
+}
+
+enum ShoptifyDiscountSortKey {
+  TITLE
+  STARTS_AT
+  ENDS_AT
+  CREATED_AT
+  UPDATED_AT
+  USED
+}
+
+enum ShoptifyDiscountBulkAction {
+  ACTIVATE
+  DEACTIVATE
+  DELETE
+}
+
+enum ShoptifyDiscountTagMode {
+  ADD
+  REMOVE
 }
 
 enum ShoptifyGiftCardAdjustMode {
@@ -2502,24 +2554,160 @@ type ShoptifyCompanyConnection {
 type ShoptifyDiscount {
   id: String!
   kind: ShoptifyDiscountKind!
+  method: ShoptifyDiscountMethod!
+  type: ShoptifyDiscountType!
+  class: ShoptifyDiscountClass
+  source: ShoptifyDiscountSource!
+  readOnly: Boolean!
+  # APP_OWNED or EXPIRED when readOnly is true.
+  readOnlyReason: String
   title: String!
   status: String!
   startsAt: DateTime
   endsAt: DateTime
+  createdAt: DateTime
   summary: String
   code: String
+  codeCount: Int
+  codes: [ShoptifyDiscountCode!]!
+  getQuantity: Int
   # Whole percent (10 = 10%).
   percentage: Int
   # Minor units in "currency".
   amount: Int
   currency: String
+  appliesOnEachItem: Boolean!
   usageLimit: Int
   usageCount: Int
+  appliesOncePerCustomer: Boolean!
+  usesPerOrderLimit: Int
+  minimum: ShoptifyDiscountMinimum!
+  eligibility: ShoptifyDiscountEligibility!
+  combinations: ShoptifyDiscountCombinations!
+  items: ShoptifyDiscountItemSelection
+  customerBuys: ShoptifyDiscountCustomerBuys
+  tags: [String!]!
+  performance: ShoptifyDiscountPerformance!
+  destination: ShoptifyDiscountDestination
+  # Minor units in "currency".
+  maximumShippingPrice: Int
+  appliesOnOneTimePurchase: Boolean!
+  appliesOnSubscription: Boolean!
+  shareableUrls: [ShoptifyDiscountShareableUrl!]!
+}
+
+type ShoptifyDiscountRef {
+  id: String!
+  title: String!
+}
+
+type ShoptifyDiscountEligibility {
+  all: Boolean!
+  markets: [ShoptifyDiscountRef!]!
+  customerSegments: [ShoptifyDiscountRef!]!
+  customers: [ShoptifyDiscountRef!]!
+}
+
+type ShoptifyDiscountCombinations {
+  productDiscounts: Boolean!
+  orderDiscounts: Boolean!
+  shippingDiscounts: Boolean!
+}
+
+type ShoptifyDiscountMinimum {
+  kind: String!
+  # Minor units in "currency".
+  amount: Int
+  currency: String
+  quantity: Int
+}
+
+type ShoptifyDiscountItemSelection {
+  all: Boolean!
+  products: [ShoptifyDiscountRef!]!
+  variants: [ShoptifyDiscountRef!]!
+  collections: [ShoptifyDiscountRef!]!
+}
+
+type ShoptifyDiscountCode {
+  id: ID!
+  code: String!
+  usageCount: Int!
+  createdAt: DateTime
+}
+
+type ShoptifyDiscountShareableUrl {
+  url: String!
+  targetType: String!
+  title: String
+}
+
+type ShoptifyDiscountPerformance {
+  used: Int!
+  # Minor units in "currency".
+  totalSales: Int!
+  currency: String
+}
+
+type ShoptifyDiscountDestination {
+  all: Boolean!
+  countries: [String!]!
+}
+
+type ShoptifyDiscountCustomerBuys {
+  quantity: Int
+  # Minor units in "currency".
+  amount: Int
+  oneTimePurchase: Boolean!
+  subscription: Boolean!
+  items: ShoptifyDiscountItemSelection
 }
 
 type ShoptifyDiscountConnection {
   nodes: [ShoptifyDiscount!]!
   pageInfo: ShoptifyPageInfo!
+  totalCount: Int
+  # True when the requested sort orders the fetched page only.
+  usedSortInPage: Boolean!
+}
+
+type ShoptifyDiscountCodeConnection {
+  nodes: [ShoptifyDiscountCode!]!
+  pageInfo: ShoptifyPageInfo!
+  totalCount: Int
+}
+
+type ShoptifyDiscountBulkResult {
+  id: ID!
+  ok: Boolean!
+  message: String
+}
+
+type ShoptifyDiscountBulkPayload {
+  results: [ShoptifyDiscountBulkResult!]!
+  jobId: ID
+}
+
+type ShoptifyDiscountJobStatus {
+  id: ID!
+  done: Boolean!
+}
+
+type ShoptifyDiscountCodeBulkProblem {
+  code: String!
+  message: String!
+}
+
+type ShoptifyDiscountCodeBulkCreation {
+  id: ID!
+  done: Boolean!
+  importedCount: Int!
+  failedCount: Int!
+  codes: [ShoptifyDiscountCodeBulkProblem!]!
+}
+
+type ShoptifyDiscountCodeBulkStart {
+  id: ID!
 }
 
 type ShoptifyAnalyticsStatusRow {
@@ -2775,39 +2963,156 @@ input ShoptifyCompanyUpdateInput {
   note: String
 }
 
+input ShoptifyDiscountEligibilityInput {
+  all: Boolean
+  segmentIds: [ID!]
+  customerIds: [ID!]
+  marketIds: [ID!]
+}
+
+input ShoptifyDiscountItemsInput {
+  all: Boolean
+  productIds: [ID!]
+  variantIds: [ID!]
+  collectionIds: [ID!]
+}
+
+input ShoptifyDiscountMinimumInput {
+  # NONE, AMOUNT, or QUANTITY.
+  kind: String!
+  # Minor units in "currency".
+  amount: Int
+  quantity: Int
+}
+
+input ShoptifyDiscountCombinationsInput {
+  productDiscounts: Boolean
+  orderDiscounts: Boolean
+  shippingDiscounts: Boolean
+}
+
+input ShoptifyDiscountCustomerBuysInput {
+  quantity: Int
+  # Minor units in "currency".
+  amount: Int
+  items: ShoptifyDiscountItemsInput
+  oneTimePurchase: Boolean
+  subscription: Boolean
+}
+
+input ShoptifyDiscountCustomerGetsInput {
+  quantity: Int
+  percentage: Int
+  # Minor units in "currency".
+  amount: Int
+  free: Boolean
+  items: ShoptifyDiscountItemsInput
+}
+
+input ShoptifyDiscountDestinationInput {
+  all: Boolean
+  countryCodes: [String!]
+  # Minor units in "currency".
+  maximumRate: Int
+  oneTimePurchase: Boolean
+  subscription: Boolean
+}
+
 input ShoptifyDiscountInput {
   storeId: ID!
-  kind: ShoptifyDiscountKind!
+  kind: ShoptifyDiscountKind
+  method: ShoptifyDiscountMethod
+  type: ShoptifyDiscountType
   title: String!
   code: String
+  startsAt: DateTime!
+  endsAt: DateTime
   # Whole percent (10 = 10%).
   percentage: Int
   # Minor units in "currency".
   amount: Int
   currency: String
-  startsAt: DateTime!
-  endsAt: DateTime
+  appliesOnEachItem: Boolean
+  minimum: ShoptifyDiscountMinimumInput
+  eligibility: ShoptifyDiscountEligibilityInput
+  items: ShoptifyDiscountItemsInput
   usageLimit: Int
+  appliesOncePerCustomer: Boolean
+  usesPerOrderLimit: Int
+  combinations: ShoptifyDiscountCombinationsInput
+  customerBuys: ShoptifyDiscountCustomerBuysInput
+  customerGets: ShoptifyDiscountCustomerGetsInput
+  destination: ShoptifyDiscountDestinationInput
+  tags: [String!]
 }
 
 input ShoptifyDiscountUpdateInput {
   storeId: ID!
   id: ID!
-  kind: ShoptifyDiscountKind!
+  kind: ShoptifyDiscountKind
+  method: ShoptifyDiscountMethod
+  type: ShoptifyDiscountType
   title: String!
   code: String
+  startsAt: DateTime!
+  endsAt: DateTime
   percentage: Int
   amount: Int
   currency: String
-  startsAt: DateTime!
-  endsAt: DateTime
+  appliesOnEachItem: Boolean
+  minimum: ShoptifyDiscountMinimumInput
+  eligibility: ShoptifyDiscountEligibilityInput
+  items: ShoptifyDiscountItemsInput
   usageLimit: Int
+  appliesOncePerCustomer: Boolean
+  usesPerOrderLimit: Int
+  combinations: ShoptifyDiscountCombinationsInput
+  customerBuys: ShoptifyDiscountCustomerBuysInput
+  customerGets: ShoptifyDiscountCustomerGetsInput
+  destination: ShoptifyDiscountDestinationInput
+  tags: [String!]
 }
 
 input ShoptifyDiscountStateInput {
   storeId: ID!
   id: ID!
-  kind: ShoptifyDiscountKind!
+  kind: ShoptifyDiscountKind
+  method: ShoptifyDiscountMethod
+}
+
+input ShoptifyDiscountBulkInput {
+  storeId: ID!
+  ids: [ID!]!
+  action: ShoptifyDiscountBulkAction!
+}
+
+input ShoptifyDiscountTagsInput {
+  storeId: ID!
+  ids: [ID!]!
+  tags: [String!]!
+  mode: ShoptifyDiscountTagMode!
+}
+
+input ShoptifyDiscountCodeAddInput {
+  storeId: ID!
+  discountId: ID!
+  codes: [String!]!
+}
+
+input ShoptifyDiscountCodeDeleteInput {
+  storeId: ID!
+  discountId: ID!
+  codeIds: [ID!]!
+}
+
+input ShoptifyDiscountExportInput {
+  storeId: ID!
+  view: ShoptifyDiscountView
+  search: String
+  sortKey: ShoptifyDiscountSortKey
+  direction: String
+  format: ExportFormat = XLSX
+  columns: [String!]
 }
 
 input ShoptifyAnalyticsFilter {
@@ -3857,8 +4162,11 @@ input ShoptifyDraftPaymentTermsInput {
 | `shoptifySegments` | query | `(storeId: ID!, first: Int = 25, after: String): ShoptifySegmentConnection!` | SA, TL | `ALL` |
 | `shoptifySegmentMembers` | query | `(storeId: ID!, segmentId: ID!, first: Int = 25, after: String): ShoptifySegmentMemberConnection!` | SA, TL | `ALL` |
 | `shoptifyCompanies` | query | `(storeId: ID!, first: Int = 25, after: String, search: String): ShoptifyCompanyConnection!` | SA, TL | `ALL` |
-| `shoptifyDiscounts` | query | `(storeId: ID!, first: Int = 25, after: String, search: String): ShoptifyDiscountConnection!` | SA, TL | `ALL` |
+| `shoptifyDiscounts` | query | `(storeId: ID!, first: Int = 25, after: String, search: String, view: ShoptifyDiscountView, sortKey: ShoptifyDiscountSortKey, direction: String): ShoptifyDiscountConnection!` | SA, TL | `ALL` |
 | `shoptifyDiscount` | query | `(storeId: ID!, id: ID!): ShoptifyDiscount` | SA, TL | `ALL` |
+| `shoptifyDiscountCodes` | query | `(storeId: ID!, discountId: ID!, first: Int = 50, after: String, search: String): ShoptifyDiscountCodeConnection!` | SA, TL | `ALL` |
+| `shoptifyDiscountCodeBulkStatus` | query | `(storeId: ID!, id: ID!): ShoptifyDiscountCodeBulkCreation!` | SA, TL | `ALL` |
+| `shoptifyDiscountJobStatus` | query | `(storeId: ID!, id: ID!): ShoptifyDiscountJobStatus!` | SA, TL | `ALL` |
 | `shoptifyCommerceAnalytics` | query | `(filter: ShoptifyAnalyticsFilter!): ShoptifyCommerceAnalytics!` | SA, TL | `ALL` |
 | `shoptifyStoreProducts` | query | `(storeId: ID! filter: ShoptifyProductViewFilter first: Int = 25 after: String sortKey: String reverse: Boolean): ShoptifyProductSummaryConnection!` | SA, TL | `ALL` |
 | `shoptifyProduct` | query | `(storeId: ID!, id: ID!): ShoptifyProductDetail` | SA, TL | `ALL` |
@@ -3906,6 +4214,12 @@ input ShoptifyDraftPaymentTermsInput {
 | `shoptifyDiscountActivate` | mutation | `(input: ShoptifyDiscountStateInput!): ShoptifyDiscount!` | SA, TL | `ALL` |
 | `shoptifyDiscountDeactivate` | mutation | `(input: ShoptifyDiscountStateInput!): ShoptifyDiscount!` | SA, TL | `ALL` |
 | `shoptifyDiscountDelete` | mutation | `(input: ShoptifyDiscountStateInput!): Boolean!` | SA, TL | `ALL` |
+| `shoptifyDiscountDuplicate` | mutation | `(storeId: ID!, id: ID!): ShoptifyDiscount!` | SA, TL | `ALL` |
+| `shoptifyDiscountBulk` | mutation | `(input: ShoptifyDiscountBulkInput!): ShoptifyDiscountBulkPayload!` | SA, TL | `ALL` |
+| `shoptifyDiscountTags` | mutation | `(input: ShoptifyDiscountTagsInput!): ShoptifyDiscountBulkPayload!` | SA, TL | `ALL` |
+| `shoptifyDiscountCodeAdd` | mutation | `(input: ShoptifyDiscountCodeAddInput!): ShoptifyDiscountCodeBulkStart!` | SA, TL | `ALL` |
+| `shoptifyDiscountCodeDelete` | mutation | `(input: ShoptifyDiscountCodeDeleteInput!): Boolean!` | SA, TL | `ALL` |
+| `shoptifyExportDiscounts` | mutation | `(input: ShoptifyDiscountExportInput!): ExportResult!` | SA, TL | `ALL` |
 | `shoptifyBackfillRecentOrders` | mutation | `(input: ShoptifyBackfillInput!): ShoptifyBackfillResult!` | SA, TL | `ALL` |
 | `shoptifyProductDuplicate` | mutation | `(input: ShoptifyProductDuplicateInput!): ShoptifyProductSummary!` | SA, TL | `ALL` |
 | `shoptifyProductImport` | mutation | `(input: ShoptifyProductImportInput!): ShoptifyProductImportStart!` | SA, TL | `ALL` |
@@ -4335,8 +4649,11 @@ extend type Query {
   shoptifySegments(storeId: ID!, first: Int = 25, after: String): ShoptifySegmentConnection!
   shoptifySegmentMembers(storeId: ID!, segmentId: ID!, first: Int = 25, after: String): ShoptifySegmentMemberConnection!
   shoptifyCompanies(storeId: ID!, first: Int = 25, after: String, search: String): ShoptifyCompanyConnection!
-  shoptifyDiscounts(storeId: ID!, first: Int = 25, after: String, search: String): ShoptifyDiscountConnection!
+  shoptifyDiscounts(storeId: ID!, first: Int = 25, after: String, search: String, view: ShoptifyDiscountView, sortKey: ShoptifyDiscountSortKey, direction: String): ShoptifyDiscountConnection!
   shoptifyDiscount(storeId: ID!, id: ID!): ShoptifyDiscount
+  shoptifyDiscountCodes(storeId: ID!, discountId: ID!, first: Int = 50, after: String, search: String): ShoptifyDiscountCodeConnection!
+  shoptifyDiscountCodeBulkStatus(storeId: ID!, id: ID!): ShoptifyDiscountCodeBulkCreation!
+  shoptifyDiscountJobStatus(storeId: ID!, id: ID!): ShoptifyDiscountJobStatus!
   shoptifyCommerceAnalytics(filter: ShoptifyAnalyticsFilter!): ShoptifyCommerceAnalytics!
   shoptifyStoreProducts(storeId: ID! filter: ShoptifyProductViewFilter first: Int = 25 after: String sortKey: String reverse: Boolean): ShoptifyProductSummaryConnection!
   shoptifyProduct(storeId: ID!, id: ID!): ShoptifyProductDetail
@@ -4407,6 +4724,12 @@ extend type Mutation {
   shoptifyDiscountActivate(input: ShoptifyDiscountStateInput!): ShoptifyDiscount!
   shoptifyDiscountDeactivate(input: ShoptifyDiscountStateInput!): ShoptifyDiscount!
   shoptifyDiscountDelete(input: ShoptifyDiscountStateInput!): Boolean!
+  shoptifyDiscountDuplicate(storeId: ID!, id: ID!): ShoptifyDiscount!
+  shoptifyDiscountBulk(input: ShoptifyDiscountBulkInput!): ShoptifyDiscountBulkPayload!
+  shoptifyDiscountTags(input: ShoptifyDiscountTagsInput!): ShoptifyDiscountBulkPayload!
+  shoptifyDiscountCodeAdd(input: ShoptifyDiscountCodeAddInput!): ShoptifyDiscountCodeBulkStart!
+  shoptifyDiscountCodeDelete(input: ShoptifyDiscountCodeDeleteInput!): Boolean!
+  shoptifyExportDiscounts(input: ShoptifyDiscountExportInput!): ExportResult!
   shoptifyBackfillRecentOrders(input: ShoptifyBackfillInput!): ShoptifyBackfillResult!
   shoptifyProductDuplicate(input: ShoptifyProductDuplicateInput!): ShoptifyProductSummary!
   shoptifyProductImport(input: ShoptifyProductImportInput!): ShoptifyProductImportStart!

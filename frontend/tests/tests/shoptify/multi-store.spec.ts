@@ -217,8 +217,10 @@ test.describe("shoptify app", () => {
     ).toBeVisible();
     await page.getByRole("button", { name: /create discount/i }).click();
     await expect(page.getByRole("dialog")).toBeVisible();
+    // The dialog asks for a type first, then shows the type-specific fields.
+    await page.getByRole("button", { name: /amount off order/i }).click();
     await expect(page.getByLabel(/^title$/i)).toBeVisible();
-    await expect(page.getByLabel(/^code$/i)).toBeVisible();
+    await expect(page.getByLabel(/^discount code$/i)).toBeVisible();
   });
 
   test("the analytics workspace renders the dashboard or explains a missing store", async ({

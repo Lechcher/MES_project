@@ -18,8 +18,11 @@ import {
 	type TestDatabase,
 } from "../../db/test-db";
 import { createContext } from "../../graphql/context";
+import { resetAdminCache } from "./admin";
 import { ingestProductWebhook } from "./catalog";
+import { decodeTokenEncryptionKey, encryptToken } from "./core";
 import {
+	exportShoptifyDiscounts,
 	exportShoptifyOrders,
 	exportShoptifyProducts,
 	normalizeShoptifyExportFormat,
@@ -63,7 +66,11 @@ async function setup() {
 		exportDir,
 		ctx: createContext({
 			db,
-			config: loadConfig({ NODE_ENV: "test", MES_EXPORT_DIR: exportDir }),
+			config: loadConfig({
+				NODE_ENV: "test",
+				MES_EXPORT_DIR: exportDir,
+				SHOPIFY_TOKEN_ENCRYPTION_KEY: "f".repeat(64),
+			}),
 			request: { ipAddress: null, userAgent: "test" },
 			viewer: {
 				id: adminId,
@@ -134,6 +141,76 @@ describe("shoptify exports", () => {
 		expect(row.format).toBe("CSV");
 		expect(row.byteSize).toBeGreaterThan(0);
 		expect(existsSync(row.storagePath)).toBe(true);
+	});
+
+	test("exports a filtered discount view to CSV", async () => {
+		resetAdminCache();
+		const { db, ctx } = await setup();
+		const storeId = crypto.randomUUID();
+		await db.insert(shoptifyStores).values({
+			id: storeId,
+			name: "Discount Store",
+			shopDomain: "discount-export.myshopify.com",
+			accessToken: encryptToken(
+				"shpat_export",
+				decodeTokenEncryptionKey("f".repeat(64)),
+			),
+			managedGroups: ["DISCOUNTS"],
+		});
+		const fetchImpl = (async (_input: string | URL | Request, init?: RequestInit) => {
+			const body = JSON.parse(String(init?.body ?? "{}")) as {
+				query?: string;
+			};
+			const payload = String(body.query).includes("discountNodesCount")
+				? { data: { discountNodesCount: { count: 1 } } }
+				: {
+						data: {
+							discountNodes: {
+								nodes: [
+									{
+										id: "gid://shopify/DiscountCodeNode/1",
+										discount: {
+											__typename: "DiscountCodeBasic",
+											title: "Winter sale",
+											status: "ACTIVE",
+											startsAt: "2026-12-01T00:00:00Z",
+											endsAt: null,
+											createdAt: "2026-11-01T00:00:00Z",
+											discountClasses: ["ORDER"],
+											asyncUsageCount: 2,
+											combinesWith: {},
+											context: { __typename: "DiscountBuyerSelectionAll", all: "ALL" },
+											customerGets: {
+												value: { __typename: "DiscountPercentage", percentage: 0.1 },
+											},
+											codes: { nodes: [{ code: "WINTER", id: "c1" }] },
+											codesCount: { count: 1 },
+											totalSales: { amount: "10.00", currencyCode: "USD" },
+										},
+									},
+								],
+								pageInfo: { hasNextPage: false, endCursor: null },
+							},
+						},
+					};
+			return new Response(JSON.stringify(payload), {
+				status: 200,
+				headers: { "content-type": "application/json" },
+			});
+		}) as unknown as typeof fetch;
+		const result = await exportShoptifyDiscounts(
+			ctx,
+			{ storeId, view: "ACTIVE", format: "CSV" },
+			{ fetchImpl },
+		);
+		const [row] = await db
+			.select()
+			.from(exportArtifacts)
+			.where(eq(exportArtifacts.id, result.id));
+		const content = await Bun.file(row.storagePath).text();
+		expect(content).toContain("Winter sale");
+		expect(content).toContain("CODE");
+		expect(content).toContain("10%");
 	});
 
 	test("writes an XLSX artifact for the catalog listing", async () => {

@@ -20,6 +20,11 @@ import {
 	type StoreCustomerFilter,
 	listStoreCustomers,
 } from "./customers-live";
+import {
+	type DiscountSortKey,
+	type DiscountView,
+	listDiscounts,
+} from "./discounts-surface";
 import { listOrders, type OrderFilter } from "./orders";
 import { toMinorUnits } from "./shapes";
 
@@ -221,6 +226,144 @@ export async function exportShoptifyCustomers(
 		format,
 		columns,
 		records: rows,
+	});
+}
+
+const DISCOUNT_COLUMNS: { header: string; key: string }[] = [
+	{ header: "Title", key: "title" },
+	{ header: "Method", key: "method" },
+	{ header: "Type", key: "type" },
+	{ header: "Class", key: "class" },
+	{ header: "Status", key: "status" },
+	{ header: "Code", key: "code" },
+	{ header: "Value", key: "value" },
+	{ header: "Currency", key: "currency" },
+	{ header: "Minimum", key: "minimum" },
+	{ header: "Eligibility", key: "eligibility" },
+	{ header: "Combinations", key: "combinations" },
+	{ header: "Used", key: "used" },
+	{ header: "Starts", key: "startsAt" },
+	{ header: "Ends", key: "endsAt" },
+	{ header: "Tags", key: "tags" },
+];
+
+const DISCOUNT_EXPORT_MAX_ROWS = 10_000;
+
+function discountMinimumLabel(minimum: {
+	kind: string;
+	amount: number | null;
+	quantity: number | null;
+}): string {
+	if (minimum.kind === "AMOUNT") return `Amount ${(minimum.amount ?? 0) / 100}`;
+	if (minimum.kind === "QUANTITY") return `Quantity ${minimum.quantity ?? 0}`;
+	return "";
+}
+
+function discountEligibilityLabel(eligibility: {
+	all: boolean;
+	markets: unknown[];
+	customerSegments: unknown[];
+	customers: unknown[];
+}): string {
+	if (eligibility.all) return "All customers";
+	return [
+		eligibility.markets.length > 0 ? `${eligibility.markets.length} market(s)` : "",
+		eligibility.customerSegments.length > 0
+			? `${eligibility.customerSegments.length} segment(s)`
+			: "",
+		eligibility.customers.length > 0
+			? `${eligibility.customers.length} customer(s)`
+			: "",
+	]
+		.filter(Boolean)
+		.join("; ");
+}
+
+/** Export the live discount board, paging the store until the cap. */
+export async function exportShoptifyDiscounts(
+	ctx: ViewerContext,
+	args: {
+		storeId: string;
+		view?: DiscountView | null;
+		search?: string | null;
+		sortKey?: DiscountSortKey | null;
+		direction?: string | null;
+		columns?: string[] | null;
+		format?: string | null;
+	},
+	deps: { fetchImpl?: typeof fetch } = {},
+): Promise<{
+	id: string;
+	fileName: string;
+	mimeType: string;
+	format: string;
+	url: string;
+}> {
+	const format = normalizeShoptifyExportFormat(args.format);
+	const columns =
+		args.columns && args.columns.length > 0
+			? DISCOUNT_COLUMNS.filter((column) => args.columns?.includes(column.key))
+			: DISCOUNT_COLUMNS;
+	const records: Record<string, string | number>[] = [];
+	let after: string | null = null;
+	let hasNextPage = true;
+	while (hasNextPage && records.length < DISCOUNT_EXPORT_MAX_ROWS) {
+		const page = await listDiscounts(
+			{ db: ctx.db, config: ctx.config, fetchImpl: deps.fetchImpl },
+			{
+				storeId: args.storeId,
+				view: args.view ?? null,
+				search: args.search ?? null,
+				sortKey: args.sortKey ?? null,
+				direction: args.direction ?? null,
+				first: 50,
+				after,
+			},
+		);
+		records.push(
+			...page.nodes.map((row) => ({
+				title: row.title,
+				method: row.method,
+				type: row.type,
+				class: row.class ?? "",
+				status: row.status,
+				code: row.code ?? "",
+				value:
+					row.percentage !== null
+						? `${row.percentage}%`
+						: row.amount !== null
+							? (row.amount / 100).toFixed(2)
+							: "",
+				currency: row.currency ?? "",
+				minimum: discountMinimumLabel(row.minimum),
+				eligibility: discountEligibilityLabel(row.eligibility),
+				combinations: [
+					row.combinations.productDiscounts ? "Product" : "",
+					row.combinations.orderDiscounts ? "Order" : "",
+					row.combinations.shippingDiscounts ? "Shipping" : "",
+				]
+					.filter(Boolean)
+					.join("; "),
+				used: row.usageCount,
+				startsAt: row.startsAt ?? "",
+				endsAt: row.endsAt ?? "",
+				tags: row.tags.join("; "),
+			})),
+		);
+		hasNextPage = page.hasNextPage;
+		after = page.endCursor;
+	}
+	if (hasNextPage) {
+		throw new DomainError(
+			"VALIDATION_FAILED",
+			`The export is capped at ${DISCOUNT_EXPORT_MAX_ROWS} discounts. Narrow the view and retry.`,
+		);
+	}
+	return persistListing(ctx, {
+		baseName: "shoptify-discounts",
+		format,
+		columns,
+		records,
 	});
 }
 

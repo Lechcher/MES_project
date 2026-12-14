@@ -58,6 +58,15 @@ const DATA_SCOPES = [
   "PERSONAL",
 ] as const;
 
+type DataScope = (typeof DATA_SCOPES)[number];
+
+/** Map a stored scope back to a known option so it can carry a label. */
+function scopeKey(scope: string | null | undefined): DataScope {
+  return DATA_SCOPES.includes(scope as DataScope)
+    ? (scope as DataScope)
+    : "PERSONAL";
+}
+
 /**
  * RBAC — the permission matrix as a table: roles down the side, permission
  * codes grouped by module, granted counts per role, search and filter,
@@ -267,7 +276,9 @@ export function RbacPanel() {
                     </span>
                     {role.dataScope ? (
                       <span className="text-muted-foreground">
-                        {t("scopeLabel", { scope: role.dataScope })}
+                        {t("scopeLabel", {
+                          scope: t(`scope.${scopeKey(role.dataScope)}`),
+                        })}
                       </span>
                     ) : null}
                     <span className="text-muted-foreground">
@@ -529,7 +540,9 @@ function CustomRolesSection({
                 </span>
                 <Badge variant="secondary">{t("customBadge")}</Badge>
                 {role.dataScope ? (
-                  <Badge variant="outline">{role.dataScope}</Badge>
+                  <Badge variant="outline">
+                    {t(`scope.${scopeKey(role.dataScope)}`)}
+                  </Badge>
                 ) : null}
               </div>
               <p className="text-xs text-muted-foreground">
@@ -664,6 +677,10 @@ function RoleDialog({
             <Select
               value={dataScope}
               onValueChange={(value) => setDataScope(value ?? "PERSONAL")}
+              items={DATA_SCOPES.map((scope) => ({
+                value: scope,
+                label: t(`scope.${scope}`),
+              }))}
             >
               <SelectTrigger id="role-scope">
                 <SelectValue />
@@ -671,7 +688,7 @@ function RoleDialog({
               <SelectContent>
                 {DATA_SCOPES.map((scope) => (
                   <SelectItem key={scope} value={scope}>
-                    {t("scopeOption", { scope })}
+                    {t(`scope.${scope}`)}
                   </SelectItem>
                 ))}
               </SelectContent>
