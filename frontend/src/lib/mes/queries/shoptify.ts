@@ -658,11 +658,21 @@ const SHOPTIFY_COLLECTION_FIELDS = /* GraphQL */ `
   title
   handle
   descriptionHtml
+  sortOrder
   productCount
+  sourceType
   updatedAt
   products {
     id
     title
+  }
+  sources {
+    id
+    targetType
+    description
+    matchType
+    conditionCount
+    productIds
   }
 `;
 
@@ -689,6 +699,11 @@ const SHOPTIFY_PURCHASE_ORDER_FIELDS = /* GraphQL */ `
     title
     totalQuantity
   }
+  transfers {
+    id
+    name
+    status
+  }
 `;
 
 const SHOPTIFY_TRANSFER_FIELDS = /* GraphQL */ `
@@ -700,11 +715,31 @@ const SHOPTIFY_TRANSFER_FIELDS = /* GraphQL */ `
   createdAt
   originName
   destinationName
+  note
+  tags
+  referenceName
   lineItems {
     id
     title
     inventoryItemId
     totalQuantity
+    shippableQuantity
+    shippedQuantity
+  }
+  shipments {
+    id
+    status
+    dateReceived
+    totalQuantity
+    receivedQuantity
+    rejectedQuantity
+    lineItems {
+      id
+      quantity
+      acceptedQuantity
+      rejectedQuantity
+      unreceivedQuantity
+    }
   }
 `;
 
@@ -718,7 +753,13 @@ const SHOPTIFY_GIFT_CARD_FIELDS = /* GraphQL */ `
   initialValue
   currency
   expiresOn
+  note
   createdAt
+  customer {
+    id
+    displayName
+    email
+  }
   transactions {
     id
     amount
@@ -1374,18 +1415,61 @@ export const SHOPTIFY_BACKFILL_RECENT_ORDERS_MUTATION = /* GraphQL */ `
   }
 `;
 
+const SHOPTIFY_PRODUCT_SUMMARY_FIELDS = /* GraphQL */ `
+  id
+  title
+  handle
+  status
+  vendor
+  productType
+  tags
+  totalInventory
+  createdAt
+  updatedAt
+`;
+
+const SHOPTIFY_PRODUCT_DETAIL_FIELDS = /* GraphQL */ `
+  ${SHOPTIFY_PRODUCT_SUMMARY_FIELDS}
+  descriptionHtml
+  options {
+    id
+    name
+    position
+    values
+  }
+  variants {
+    id
+    title
+    sku
+    barcode
+    price
+    compareAtPrice
+    unitCost
+    tracked
+    inventoryPolicy
+    inventoryQuantity
+    inventoryItemId
+    optionValues {
+      name
+      value
+    }
+  }
+  media {
+    id
+    alt
+    mediaContentType
+    url
+  }
+  collections {
+    id
+    title
+  }
+`;
+
 export const SHOPTIFY_PRODUCT_CREATE_MUTATION = /* GraphQL */ `
   mutation ShoptifyProductCreate($input: ShoptifyProductCreateInput!) {
     shoptifyProductCreate(input: $input) {
-      id
-      storeId
-      shopifyProductId
-      title
-      status
-      updatedAt
-      variants {
-        ${SHOPTIFY_VARIANT_FIELDS}
-      }
+      ${SHOPTIFY_PRODUCT_DETAIL_FIELDS}
     }
   }
 `;
@@ -1393,15 +1477,194 @@ export const SHOPTIFY_PRODUCT_CREATE_MUTATION = /* GraphQL */ `
 export const SHOPTIFY_PRODUCT_UPDATE_MUTATION = /* GraphQL */ `
   mutation ShoptifyProductUpdate($input: ShoptifyProductUpdateInput!) {
     shoptifyProductUpdate(input: $input) {
-      id
-      storeId
-      shopifyProductId
-      title
-      status
-      updatedAt
-      variants {
-        ${SHOPTIFY_VARIANT_FIELDS}
+      ${SHOPTIFY_PRODUCT_DETAIL_FIELDS}
+    }
+  }
+`;
+
+/* ------------------------------------------------------------------ */
+/* Live product board, inventory grid, import, and catalog sync        */
+/* ------------------------------------------------------------------ */
+
+export const SHOPTIFY_STORE_PRODUCTS_QUERY = /* GraphQL */ `
+  query ShoptifyStoreProducts(
+    $storeId: ID!
+    $filter: ShoptifyProductViewFilter
+    $first: Int
+    $after: String
+    $sortKey: String
+    $reverse: Boolean
+  ) {
+    shoptifyStoreProducts(
+      storeId: $storeId
+      filter: $filter
+      first: $first
+      after: $after
+      sortKey: $sortKey
+      reverse: $reverse
+    ) {
+      nodes {
+        ${SHOPTIFY_PRODUCT_SUMMARY_FIELDS}
       }
+      pageInfo {
+        ${SHOPTIFY_CURSOR_PAGE_INFO}
+      }
+    }
+  }
+`;
+
+export const SHOPTIFY_PRODUCT_DETAIL_QUERY = /* GraphQL */ `
+  query ShoptifyProductDetail($storeId: ID!, $id: ID!) {
+    shoptifyProduct(storeId: $storeId, id: $id) {
+      ${SHOPTIFY_PRODUCT_DETAIL_FIELDS}
+    }
+  }
+`;
+
+export const SHOPTIFY_PRODUCT_DUPLICATE_MUTATION = /* GraphQL */ `
+  mutation ShoptifyProductDuplicate($input: ShoptifyProductDuplicateInput!) {
+    shoptifyProductDuplicate(input: $input) {
+      ${SHOPTIFY_PRODUCT_SUMMARY_FIELDS}
+    }
+  }
+`;
+
+export const SHOPTIFY_PRODUCT_IMPORT_MUTATION = /* GraphQL */ `
+  mutation ShoptifyProductImport($input: ShoptifyProductImportInput!) {
+    shoptifyProductImport(input: $input) {
+      operationId
+      rows
+    }
+  }
+`;
+
+export const SHOPTIFY_PRODUCT_IMPORT_STATUS_QUERY = /* GraphQL */ `
+  query ShoptifyProductImportStatus($storeId: ID!, $operationId: ID!) {
+    shoptifyProductImportStatus(storeId: $storeId, operationId: $operationId) {
+      id
+      status
+      errorCode
+      objectCount
+      succeeded
+      failed {
+        line
+        message
+      }
+    }
+  }
+`;
+
+export const SHOPTIFY_CATALOG_SYNC_MUTATION = /* GraphQL */ `
+  mutation ShoptifyCatalogSync($storeId: ID!) {
+    shoptifyCatalogSync(storeId: $storeId) {
+      products
+      variants
+    }
+  }
+`;
+
+export const SHOPTIFY_COLLECTION_DUPLICATE_MUTATION = /* GraphQL */ `
+  mutation ShoptifyCollectionDuplicate(
+    $storeId: ID!
+    $id: ID!
+    $newTitle: String
+  ) {
+    shoptifyCollectionDuplicate(storeId: $storeId, id: $id, newTitle: $newTitle) {
+      ${SHOPTIFY_COLLECTION_FIELDS}
+    }
+  }
+`;
+
+export const SHOPTIFY_COLLECTION_REORDER_MUTATION = /* GraphQL */ `
+  mutation ShoptifyCollectionReorder($input: ShoptifyCollectionReorderInput!) {
+    shoptifyCollectionReorder(input: $input)
+  }
+`;
+
+export const SHOPTIFY_INVENTORY_GRID_QUERY = /* GraphQL */ `
+  query ShoptifyInventoryGrid(
+    $storeId: ID!
+    $locationId: ID!
+    $search: String
+    $lowStock: Boolean
+    $first: Int
+    $after: String
+  ) {
+    shoptifyInventoryGrid(
+      storeId: $storeId
+      locationId: $locationId
+      search: $search
+      lowStock: $lowStock
+      first: $first
+      after: $after
+    ) {
+      nodes {
+        variantId
+        productId
+        productTitle
+        sku
+        inventoryItemId
+        tracked
+        unitCost
+        available
+        committed
+        onHand
+        incoming
+        unavailable
+      }
+      pageInfo {
+        ${SHOPTIFY_CURSOR_PAGE_INFO}
+      }
+    }
+  }
+`;
+
+export const SHOPTIFY_INVENTORY_SET_MUTATION = /* GraphQL */ `
+  mutation ShoptifyInventorySet($input: ShoptifyInventorySetInput!) {
+    shoptifyInventorySet(input: $input)
+  }
+`;
+
+export const SHOPTIFY_INVENTORY_ITEM_UPDATE_MUTATION = /* GraphQL */ `
+  mutation ShoptifyInventoryItemUpdate($input: ShoptifyInventoryItemInput!) {
+    shoptifyInventoryItemUpdate(input: $input)
+  }
+`;
+
+export const SHOPTIFY_TRANSFER_DUPLICATE_MUTATION = /* GraphQL */ `
+  mutation ShoptifyTransferDuplicate($storeId: ID!, $id: ID!) {
+    shoptifyTransferDuplicate(storeId: $storeId, id: $id) {
+      ${SHOPTIFY_TRANSFER_FIELDS}
+    }
+  }
+`;
+
+export const SHOPTIFY_TRANSFER_DELETE_MUTATION = /* GraphQL */ `
+  mutation ShoptifyTransferDelete($storeId: ID!, $id: ID!) {
+    shoptifyTransferDelete(storeId: $storeId, id: $id)
+  }
+`;
+
+export const SHOPTIFY_TRANSFER_SHIP_MUTATION = /* GraphQL */ `
+  mutation ShoptifyTransferShip($storeId: ID!, $id: ID!) {
+    shoptifyTransferShip(storeId: $storeId, id: $id) {
+      ${SHOPTIFY_TRANSFER_FIELDS}
+    }
+  }
+`;
+
+export const SHOPTIFY_TRANSFER_RECEIVE_MUTATION = /* GraphQL */ `
+  mutation ShoptifyTransferReceive($input: ShoptifyTransferReceiveInput!) {
+    shoptifyTransferReceive(input: $input) {
+      ${SHOPTIFY_TRANSFER_FIELDS}
+    }
+  }
+`;
+
+export const SHOPTIFY_GIFT_CARD_UPDATE_MUTATION = /* GraphQL */ `
+  mutation ShoptifyGiftCardUpdate($input: ShoptifyGiftCardUpdateInput!) {
+    shoptifyGiftCardUpdate(input: $input) {
+      ${SHOPTIFY_GIFT_CARD_FIELDS}
     }
   }
 `;

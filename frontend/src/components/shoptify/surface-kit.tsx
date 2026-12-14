@@ -51,39 +51,58 @@ export function useSurfaceStore() {
   return { stores, storeId, setStoreId: setSelected, loading, error };
 }
 
+/** The sentinel a picker uses for the cross-store mirror view. */
+export const ALL_STORES_ID = "all";
+
 export function SurfaceStorePicker({
   stores,
   value,
   onChange,
+  allowAll = false,
+  id = "surface-store",
 }: {
   stores: SurfaceStore[];
   value: string;
   onChange: (storeId: string) => void;
+  allowAll?: boolean;
+  id?: string;
 }) {
   const t = useTranslations("shoptify.management");
+  const options = stores.map((store) => ({
+    value: store.id,
+    label: `${store.name} · ${store.shopDomain}`,
+  }));
+  if (allowAll) {
+    options.unshift({ value: ALL_STORES_ID, label: t("allStores") });
+  }
   return (
     <div className="flex w-full max-w-sm flex-col gap-1">
-      <Label htmlFor="surface-store">{t("store")}</Label>
+      <Label htmlFor={id}>{t("store")}</Label>
       <Select
         value={value}
         onValueChange={(next) => onChange(String(next))}
-        items={stores.map((store) => ({
-          value: store.id,
-          label: `${store.name} · ${store.shopDomain}`,
-        }))}
+        items={options}
       >
-        <SelectTrigger id="surface-store">
+        <SelectTrigger id={id}>
           <SelectValue placeholder={t("chooseStore")} />
         </SelectTrigger>
         <SelectContent>
-          {stores.map((store) => (
-            <SelectItem key={store.id} value={store.id}>
-              {store.name} · {store.shopDomain}
+          {options.map((option) => (
+            <SelectItem key={option.value} value={option.value}>
+              {option.label}
             </SelectItem>
           ))}
         </SelectContent>
       </Select>
     </div>
+  );
+}
+
+/** The explanation a live surface shows while all stores is selected. */
+export function AllStoresNotice() {
+  const t = useTranslations("shoptify.management");
+  return (
+    <EmptyState title={t("allStoresTitle")} description={t("liveNeedsStore")} />
   );
 }
 

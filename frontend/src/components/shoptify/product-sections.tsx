@@ -1,22 +1,15 @@
 "use client";
 
 import { useTranslations } from "next-intl";
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import {
   EmptyState,
   ErrorState,
   LoadingState,
 } from "@/components/shared/query-states";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -36,31 +29,50 @@ import {
 } from "@/components/ui/table";
 import { graphqlRequest } from "@/lib/mes/client";
 import {
-  SHOPTIFY_ADJUST_INVENTORY_MUTATION,
-  SHOPTIFY_COLLECTION_CREATE_MUTATION,
-  SHOPTIFY_COLLECTION_DELETE_MUTATION,
+  SHOPTIFY_COLLECTION_DUPLICATE_MUTATION,
   SHOPTIFY_COLLECTIONS_QUERY,
-  SHOPTIFY_GIFT_CARD_DEACTIVATE_MUTATION,
-  SHOPTIFY_GIFT_CARD_ISSUE_MUTATION,
   SHOPTIFY_GIFT_CARDS_QUERY,
+  SHOPTIFY_INVENTORY_GRID_QUERY,
   SHOPTIFY_LOCATIONS_QUERY,
-  SHOPTIFY_PRODUCTS_QUERY,
   SHOPTIFY_PURCHASE_ORDERS_QUERY,
   SHOPTIFY_TRANSFER_CANCEL_MUTATION,
-  SHOPTIFY_TRANSFER_CREATE_MUTATION,
+  SHOPTIFY_TRANSFER_DUPLICATE_MUTATION,
   SHOPTIFY_TRANSFER_READY_MUTATION,
+  SHOPTIFY_TRANSFER_SHIP_MUTATION,
   SHOPTIFY_TRANSFERS_QUERY,
-  SHOPTIFY_VARIANT_INVENTORY_QUERY,
 } from "@/lib/mes/queries/shoptify";
 import { useApiQuery } from "@/lib/mes/queries/use-api";
-import { useCodeLabel, useMoneyFormatter } from "./shoptify-format";
 import {
-  InlineError,
-  SurfaceGate,
-  SurfaceHeader,
-  SurfacePager,
-  useSurfaceStore,
-} from "./surface-kit";
+  type CollectionDetail,
+  CollectionEditorDialog,
+  DeleteCollectionDialog,
+} from "./collection-dialogs";
+import {
+  GiftCardDialog,
+  type GiftCardRow,
+  IssueGiftCardDialog,
+} from "./gift-card-dialogs";
+import {
+  InventoryAdjustDialog,
+  InventoryItemDialog,
+  type InventoryRow,
+} from "./inventory-dialogs";
+import {
+  collectionSourceView,
+  isTransferScopeError,
+  receivableShipments,
+  transferCanShip,
+  transferIsDraft,
+} from "./products-view-model";
+import { PurchaseOrderDialog } from "./purchase-order-dialog";
+import { useCodeLabel, useMoneyFormatter } from "./shoptify-format";
+import { InlineError, SurfaceHeader, SurfacePager } from "./surface-kit";
+import {
+  DeleteTransferDialog,
+  ReceiveTransferDialog,
+  type TransferDetail,
+  TransferEditorDialog,
+} from "./transfer-dialogs";
 
 const PAGE_SIZE = 25;
 
@@ -88,30 +100,34 @@ function usePaging() {
   };
 }
 
-interface Collection {
-  id: string;
-  title: string;
-  handle: string;
-  productCount: number;
+/* ------------------------------------------------------------------ */
+/* Collections                                                         */
+/* ------------------------------------------------------------------ */
+
+interface CollectionRow extends CollectionDetail {
   updatedAt: string | null;
 }
 
-export function CollectionsPanel() {
+export function CollectionsPanel({
+  storeId,
+  canWrite,
+}: {
+  storeId: string;
+  canWrite: boolean;
+}) {
   const t = useTranslations("shoptify.collections");
-  const { stores, storeId, setStoreId, loading, error } = useSurfaceStore();
   const paging = usePaging();
   const [search, setSearch] = useState("");
-  const [creating, setCreating] = useState(false);
+  const [editing, setEditing] = useState<CollectionDetail | "new" | null>(null);
+  const [deleting, setDeleting] = useState<{
+    id: string;
+    title: string;
+  } | null>(null);
   const [actionError, setActionError] = useState<unknown>(null);
 
-  const {
-    data,
-    loading: listLoading,
-    error: listError,
-    refetch,
-  } = useApiQuery<{
+  const { data, loading, error, refetch } = useApiQuery<{
     shoptifyCollections: {
-      nodes: Collection[];
+      nodes: CollectionRow[];
       pageInfo: { hasNextPage: boolean; endCursor: string | null };
     };
   }>(
@@ -128,11 +144,15 @@ export function CollectionsPanel() {
   const connection = data?.shoptifyCollections;
   const collections = connection?.nodes ?? [];
 
-  async function remove(id: string) {
+  async function duplicate(collection: CollectionRow) {
     setActionError(null);
     try {
-      await graphqlRequest(SHOPTIFY_COLLECTION_DELETE_MUTATION, {
-        variables: { storeId, id },
+      await graphqlRequest(SHOPTIFY_COLLECTION_DUPLICATE_MUTATION, {
+        variables: {
+          storeId,
+          id: collection.id,
+          newTitle: `${collection.title} (copy)`,
+        },
       });
       refetch();
     } catch (cause) {
@@ -143,82 +163,137 @@ export function CollectionsPanel() {
   return (
     <div className="flex flex-col gap-4">
       <SurfaceHeader title={t("title")} description={t("description")} />
-      <SurfaceGate
-        stores={stores}
-        loading={loading}
-        error={error}
-        storeId={storeId}
-        setStoreId={(id) => {
-          setStoreId(id);
-          paging.reset();
-        }}
-      >
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div className="flex flex-col gap-1">
-            <Label htmlFor="collection-search">{t("search")}</Label>
-            <Input
-              id="collection-search"
-              value={search}
-              onChange={(event) => {
-                setSearch(event.target.value);
-                paging.reset();
-              }}
-            />
-          </div>
-          <Button onClick={() => setCreating(true)}>{t("create")}</Button>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div className="flex flex-col gap-1">
+          <Label htmlFor="collection-search">{t("search")}</Label>
+          <Input
+            id="collection-search"
+            value={search}
+            onChange={(event) => {
+              setSearch(event.target.value);
+              paging.reset();
+            }}
+          />
         </div>
-        <InlineError error={actionError} />
-        {listLoading && collections.length === 0 ? <LoadingState /> : null}
-        {listError ? <ErrorState error={listError} /> : null}
-        {!listLoading && !listError && collections.length === 0 ? (
-          <EmptyState title={t("empty")} />
+        {canWrite ? (
+          <Button onClick={() => setEditing("new")}>{t("create")}</Button>
         ) : null}
-        {collections.length > 0 ? (
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>{t("table.title")}</TableHead>
-                <TableHead>{t("table.handle")}</TableHead>
-                <TableHead>{t("table.products")}</TableHead>
-                <TableHead />
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {collections.map((collection) => (
+      </div>
+      <InlineError error={actionError} />
+      {loading && collections.length === 0 ? <LoadingState /> : null}
+      {error ? <ErrorState error={error} /> : null}
+      {!loading && !error && collections.length === 0 ? (
+        <EmptyState title={t("empty")} description={t("emptyHint")} />
+      ) : null}
+
+      {collections.length > 0 ? (
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>{t("table.title")}</TableHead>
+              <TableHead>{t("table.handle")}</TableHead>
+              <TableHead>{t("table.source")}</TableHead>
+              <TableHead className="text-right">
+                {t("table.products")}
+              </TableHead>
+              {canWrite ? <TableHead /> : null}
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {collections.map((collection) => {
+              const source = collectionSourceView(collection);
+              const unsupported = Math.max(
+                source.conditionCount -
+                  (collection.sources?.[0]?.conditions.length ?? 0),
+                0,
+              );
+              return (
                 <TableRow key={collection.id}>
-                  <TableCell>{collection.title}</TableCell>
+                  <TableCell className="font-medium">
+                    {collection.title}
+                  </TableCell>
                   <TableCell className="font-mono text-xs">
                     {collection.handle}
                   </TableCell>
-                  <TableCell>{collection.productCount}</TableCell>
-                  <TableCell className="text-right">
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => remove(collection.id)}
-                    >
-                      {t("delete")}
-                    </Button>
+                  <TableCell className="text-sm">
+                    {source.kind === "AUTOMATED"
+                      ? t("source.automated", {
+                          count: source.conditionCount,
+                          match: t(`match.${source.matchType}` as never),
+                        })
+                      : t("source.manual", { count: source.productCount })}
+                    {unsupported > 0
+                      ? ` · ${t("source.partial", { count: unsupported })}`
+                      : ""}
                   </TableCell>
+                  <TableCell className="text-right">
+                    {collection.productCount}
+                  </TableCell>
+                  {canWrite ? (
+                    <TableCell className="text-right">
+                      <div className="flex justify-end gap-1">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setEditing(collection)}
+                        >
+                          {t("edit")}
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => duplicate(collection)}
+                        >
+                          {t("duplicate")}
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() =>
+                            setDeleting({
+                              id: collection.id,
+                              title: collection.title,
+                            })
+                          }
+                        >
+                          {t("delete")}
+                        </Button>
+                      </div>
+                    </TableCell>
+                  ) : null}
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        ) : null}
-        <SurfacePager
-          hasNextPage={connection?.pageInfo.hasNextPage ?? false}
-          canPrevious={paging.stack.length > 0}
-          loading={listLoading}
-          onNext={() => paging.next(connection?.pageInfo.endCursor ?? null)}
-          onPrevious={paging.previous}
-        />
-      </SurfaceGate>
-      {creating ? (
-        <CreateCollectionDialog
+              );
+            })}
+          </TableBody>
+        </Table>
+      ) : null}
+
+      <SurfacePager
+        hasNextPage={connection?.pageInfo.hasNextPage ?? false}
+        canPrevious={paging.stack.length > 0}
+        loading={loading}
+        onNext={() => paging.next(connection?.pageInfo.endCursor ?? null)}
+        onPrevious={paging.previous}
+      />
+
+      {editing ? (
+        <CollectionEditorDialog
           storeId={storeId}
-          onOpenChange={() => setCreating(false)}
-          onCreated={() => {
-            setCreating(false);
+          collection={editing === "new" ? null : editing}
+          onOpenChange={() => setEditing(null)}
+          onSaved={() => {
+            setEditing(null);
+            refetch();
+          }}
+        />
+      ) : null}
+      {deleting ? (
+        <DeleteCollectionDialog
+          storeId={storeId}
+          collection={deleting}
+          onOpenChange={() => setDeleting(null)}
+          onDeleted={() => {
+            setDeleting(null);
             refetch();
           }}
         />
@@ -227,133 +302,26 @@ export function CollectionsPanel() {
   );
 }
 
-function CreateCollectionDialog({
+/* ------------------------------------------------------------------ */
+/* Inventory                                                           */
+/* ------------------------------------------------------------------ */
+
+export function InventoryPanel({
   storeId,
-  onOpenChange,
-  onCreated,
+  canWrite,
 }: {
   storeId: string;
-  onOpenChange: (open: boolean) => void;
-  onCreated: () => void;
+  canWrite: boolean;
 }) {
-  const t = useTranslations("shoptify.collections");
-  const [title, setTitle] = useState("");
-  const [handle, setHandle] = useState("");
-  const [description, setDescription] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<unknown>(null);
-
-  async function submit(event: React.FormEvent) {
-    event.preventDefault();
-    setBusy(true);
-    setError(null);
-    try {
-      await graphqlRequest(SHOPTIFY_COLLECTION_CREATE_MUTATION, {
-        variables: {
-          input: {
-            storeId,
-            title: title.trim(),
-            handle: handle.trim() || null,
-            descriptionHtml: description.trim() || null,
-          },
-        },
-      });
-      onCreated();
-    } catch (cause) {
-      setError(cause);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <Dialog open onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-lg">
-        <DialogHeader>
-          <DialogTitle>{t("createTitle")}</DialogTitle>
-          <DialogDescription>{t("createDescription")}</DialogDescription>
-        </DialogHeader>
-        <form onSubmit={submit} className="flex flex-col gap-3">
-          <div className="flex flex-col gap-1">
-            <Label htmlFor="collection-title">{t("table.title")}</Label>
-            <Input
-              id="collection-title"
-              value={title}
-              onChange={(event) => setTitle(event.target.value)}
-            />
-          </div>
-          <div className="flex flex-col gap-1">
-            <Label htmlFor="collection-handle">{t("table.handle")}</Label>
-            <Input
-              id="collection-handle"
-              value={handle}
-              onChange={(event) => setHandle(event.target.value)}
-            />
-          </div>
-          <div className="flex flex-col gap-1">
-            <Label htmlFor="collection-description">
-              {t("descriptionLabel")}
-            </Label>
-            <Input
-              id="collection-description"
-              value={description}
-              onChange={(event) => setDescription(event.target.value)}
-            />
-          </div>
-          <InlineError error={error} />
-          <DialogFooter>
-            <Button type="submit" disabled={busy || title.trim() === ""}>
-              {t("create")}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-interface InventoryLevel {
-  id: string;
-  locationId: string;
-  locationName: string;
-  available: number;
-  incoming: number;
-  committed: number;
-}
-
-interface ProductOption {
-  id: string;
-  title: string;
-  variants: { id: string; sku: string | null }[];
-}
-
-export function InventoryPanel() {
   const t = useTranslations("shoptify.inventory");
-  const { stores, storeId, setStoreId, loading, error } = useSurfaceStore();
-  const [variantId, setVariantId] = useState("");
+  const money = useMoneyFormatter();
+  const paging = usePaging();
   const [locationId, setLocationId] = useState("");
-  const [delta, setDelta] = useState("1");
-  const [busy, setBusy] = useState(false);
+  const [search, setSearch] = useState("");
+  const [lowStock, setLowStock] = useState(false);
+  const [adjusting, setAdjusting] = useState<InventoryRow | null>(null);
+  const [editingItem, setEditingItem] = useState<InventoryRow | null>(null);
   const [actionError, setActionError] = useState<unknown>(null);
-
-  const { data: productData } = useApiQuery<{
-    shoptifyProducts: { nodes: ProductOption[] };
-  }>(
-    SHOPTIFY_PRODUCTS_QUERY,
-    { offset: 0, limit: 50 },
-    { enabled: storeId !== "", liveArea: "shoptify" },
-  );
-  const variants = useMemo(
-    () =>
-      (productData?.shoptifyProducts.nodes ?? []).flatMap((product) =>
-        product.variants.map((variant) => ({
-          ...variant,
-          title: product.title,
-        })),
-      ),
-    [productData],
-  );
-  const effectiveVariant = variantId || variants[0]?.id || "";
 
   const { data: locationData } = useApiQuery<{
     shoptifyLocations: { id: string; name: string; isActive: boolean }[];
@@ -363,181 +331,235 @@ export function InventoryPanel() {
   );
   const effectiveLocation = locationId || locations[0]?.id || "";
 
-  const {
-    data: levelData,
-    loading: levelLoading,
-    error: levelError,
-    refetch,
-  } = useApiQuery<{
-    shoptifyVariantInventory: {
-      inventoryItemId: string | null;
-      levels: InventoryLevel[];
+  const { data, loading, error, refetch } = useApiQuery<{
+    shoptifyInventoryGrid: {
+      nodes: InventoryRow[];
+      pageInfo: { hasNextPage: boolean; endCursor: string | null };
     };
   }>(
-    SHOPTIFY_VARIANT_INVENTORY_QUERY,
-    { storeId, variantId: effectiveVariant },
-    { enabled: storeId !== "" && effectiveVariant !== "" },
+    SHOPTIFY_INVENTORY_GRID_QUERY,
+    {
+      storeId,
+      locationId: effectiveLocation,
+      search: search.trim() === "" ? undefined : search.trim(),
+      lowStock: lowStock ? true : undefined,
+      first: PAGE_SIZE,
+      after: paging.cursor,
+    },
+    {
+      enabled: storeId !== "" && effectiveLocation !== "",
+      liveArea: "shoptify",
+    },
   );
 
-  async function adjust(event: React.FormEvent) {
-    event.preventDefault();
-    setBusy(true);
-    setActionError(null);
-    try {
-      await graphqlRequest(SHOPTIFY_ADJUST_INVENTORY_MUTATION, {
-        variables: {
-          input: {
-            storeId,
-            variantId: effectiveVariant,
-            locationId: effectiveLocation,
-            delta: Number(delta) || 0,
-          },
-        },
-      });
-      refetch();
-    } catch (cause) {
-      setActionError(cause);
-    } finally {
-      setBusy(false);
-    }
-  }
+  const connection = data?.shoptifyInventoryGrid;
+  const rows = connection?.nodes ?? [];
 
   return (
     <div className="flex flex-col gap-4">
       <SurfaceHeader title={t("title")} description={t("description")} />
-      <SurfaceGate
-        stores={stores}
-        loading={loading}
-        error={error}
-        storeId={storeId}
-        setStoreId={setStoreId}
-      >
-        <div className="grid gap-3 sm:grid-cols-2">
-          <div className="flex flex-col gap-1">
-            <Label htmlFor="inventory-variant">{t("variant")}</Label>
-            <Select
-              value={effectiveVariant}
-              onValueChange={(next) => setVariantId(String(next))}
-              items={variants.map((variant) => ({
-                value: variant.id,
-                label: `${variant.title} · ${variant.sku ?? "—"}`,
-              }))}
-            >
-              <SelectTrigger id="inventory-variant">
-                <SelectValue placeholder={t("chooseVariant")} />
-              </SelectTrigger>
-              <SelectContent>
-                {variants.map((variant) => (
-                  <SelectItem key={variant.id} value={variant.id}>
-                    {variant.title} · {variant.sku ?? "—"}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="flex flex-col gap-1">
-            <Label htmlFor="inventory-location">{t("location")}</Label>
-            <Select
-              value={effectiveLocation}
-              onValueChange={(next) => setLocationId(String(next))}
-              items={locations.map((location) => ({
-                value: location.id,
-                label: location.name,
-              }))}
-            >
-              <SelectTrigger id="inventory-location">
-                <SelectValue placeholder={t("chooseLocation")} />
-              </SelectTrigger>
-              <SelectContent>
-                {locations.map((location) => (
-                  <SelectItem key={location.id} value={location.id}>
-                    {location.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
+      <div className="flex flex-wrap items-end gap-3">
+        <div className="flex flex-col gap-1">
+          <Label htmlFor="inventory-location">{t("location")}</Label>
+          <Select
+            value={effectiveLocation}
+            onValueChange={(next) => {
+              setLocationId(String(next));
+              paging.reset();
+            }}
+            items={locations.map((location) => ({
+              value: location.id,
+              label: location.name,
+            }))}
+          >
+            <SelectTrigger id="inventory-location" className="w-56">
+              <SelectValue placeholder={t("chooseLocation")} />
+            </SelectTrigger>
+            <SelectContent>
+              {locations.map((location) => (
+                <SelectItem key={location.id} value={location.id}>
+                  {location.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </div>
+        <div className="flex flex-col gap-1">
+          <Label htmlFor="inventory-search">{t("search")}</Label>
+          <Input
+            id="inventory-search"
+            value={search}
+            onChange={(event) => {
+              setSearch(event.target.value);
+              paging.reset();
+            }}
+          />
+        </div>
+        <label className="flex h-9 items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            checked={lowStock}
+            onChange={(event) => {
+              setLowStock(event.target.checked);
+              paging.reset();
+            }}
+          />
+          {t("lowStock")}
+        </label>
+      </div>
 
-        {levelLoading ? <LoadingState /> : null}
-        {levelError ? <ErrorState error={levelError} /> : null}
-        {levelData && levelData.shoptifyVariantInventory.levels.length === 0 ? (
-          <EmptyState title={t("empty")} />
-        ) : null}
-        {levelData && levelData.shoptifyVariantInventory.levels.length > 0 ? (
+      <InlineError error={actionError} />
+      {loading && rows.length === 0 ? <LoadingState /> : null}
+      {error ? <ErrorState error={error} /> : null}
+      {!loading && !error && rows.length === 0 ? (
+        <EmptyState title={t("empty")} description={t("emptyHint")} />
+      ) : null}
+
+      {rows.length > 0 ? (
+        <div className="rounded-md border">
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>{t("table.location")}</TableHead>
-                <TableHead>{t("table.available")}</TableHead>
-                <TableHead>{t("table.incoming")}</TableHead>
-                <TableHead>{t("table.committed")}</TableHead>
+                <TableHead>{t("table.variant")}</TableHead>
+                <TableHead className="text-right">
+                  {t("table.unavailable")}
+                </TableHead>
+                <TableHead className="text-right">
+                  {t("table.committed")}
+                </TableHead>
+                <TableHead className="text-right">
+                  {t("table.available")}
+                </TableHead>
+                <TableHead className="text-right">
+                  {t("table.onHand")}
+                </TableHead>
+                <TableHead className="text-right">
+                  {t("table.incoming")}
+                </TableHead>
+                <TableHead className="text-right">{t("cost")}</TableHead>
+                <TableHead>{t("tracked")}</TableHead>
+                {canWrite ? <TableHead /> : null}
               </TableRow>
             </TableHeader>
             <TableBody>
-              {levelData.shoptifyVariantInventory.levels.map((level) => (
-                <TableRow key={level.id}>
-                  <TableCell>{level.locationName}</TableCell>
-                  <TableCell>{level.available}</TableCell>
-                  <TableCell>{level.incoming}</TableCell>
-                  <TableCell>{level.committed}</TableCell>
+              {rows.map((row) => (
+                <TableRow key={row.variantId}>
+                  <TableCell>
+                    <p className="font-medium">{row.productTitle}</p>
+                    <p className="font-mono text-xs text-muted-foreground">
+                      {row.sku ?? "—"}
+                    </p>
+                  </TableCell>
+                  <TableCell className="text-right">
+                    {row.unavailable}
+                  </TableCell>
+                  <TableCell className="text-right">{row.committed}</TableCell>
+                  <TableCell className="text-right">{row.available}</TableCell>
+                  <TableCell className="text-right">{row.onHand}</TableCell>
+                  <TableCell className="text-right">{row.incoming}</TableCell>
+                  <TableCell className="text-right">
+                    {row.unitCost === null ? "—" : money(row.unitCost)}
+                  </TableCell>
+                  <TableCell>
+                    <Badge variant={row.tracked ? "outline" : "secondary"}>
+                      {row.tracked ? t("trackedYes") : t("trackedNo")}
+                    </Badge>
+                  </TableCell>
+                  {canWrite ? (
+                    <TableCell className="text-right">
+                      <div className="flex justify-end gap-1">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            setActionError(null);
+                            setAdjusting(row);
+                          }}
+                        >
+                          {t("adjust")}
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => {
+                            setActionError(null);
+                            setEditingItem(row);
+                          }}
+                        >
+                          {t("editItem")}
+                        </Button>
+                      </div>
+                    </TableCell>
+                  ) : null}
                 </TableRow>
               ))}
             </TableBody>
           </Table>
-        ) : null}
+        </div>
+      ) : null}
 
-        <form onSubmit={adjust} className="flex flex-wrap items-end gap-3">
-          <div className="flex flex-col gap-1">
-            <Label htmlFor="inventory-delta">{t("delta")}</Label>
-            <Input
-              id="inventory-delta"
-              inputMode="numeric"
-              value={delta}
-              onChange={(event) => setDelta(event.target.value)}
-              className="w-32"
-            />
-          </div>
-          <Button
-            type="submit"
-            disabled={
-              busy || effectiveVariant === "" || effectiveLocation === ""
-            }
-          >
-            {t("adjust")}
-          </Button>
-        </form>
-        <InlineError error={actionError} />
-      </SurfaceGate>
+      <SurfacePager
+        hasNextPage={connection?.pageInfo.hasNextPage ?? false}
+        canPrevious={paging.stack.length > 0}
+        loading={loading}
+        onNext={() => paging.next(connection?.pageInfo.endCursor ?? null)}
+        onPrevious={paging.previous}
+      />
+
+      {adjusting ? (
+        <InventoryAdjustDialog
+          storeId={storeId}
+          locationId={effectiveLocation}
+          row={adjusting}
+          onOpenChange={() => setAdjusting(null)}
+          onAdjusted={() => {
+            setAdjusting(null);
+            refetch();
+          }}
+        />
+      ) : null}
+      {editingItem ? (
+        <InventoryItemDialog
+          storeId={storeId}
+          row={editingItem}
+          onOpenChange={() => setEditingItem(null)}
+          onSaved={() => {
+            setEditingItem(null);
+            refetch();
+          }}
+        />
+      ) : null}
     </div>
   );
 }
 
-interface PurchaseOrder {
+/* ------------------------------------------------------------------ */
+/* Purchase orders                                                     */
+/* ------------------------------------------------------------------ */
+
+interface PurchaseOrderRow {
   id: string;
   name: string;
   status: string;
   currency: string;
   orderedAt: string | null;
+  createdAt: string | null;
   originName: string | null;
   destinationName: string | null;
   lineItems: { id: string; title: string; totalQuantity: number }[];
+  transfers: { id: string; name: string; status: string }[];
 }
 
-export function PurchaseOrdersPanel() {
+export function PurchaseOrdersPanel({ storeId }: { storeId: string }) {
   const t = useTranslations("shoptify.purchaseOrders");
   const label = useCodeLabel();
-  const { stores, storeId, setStoreId, loading, error } = useSurfaceStore();
   const paging = usePaging();
   const [search, setSearch] = useState("");
+  const [selected, setSelected] = useState<PurchaseOrderRow | null>(null);
 
-  const {
-    data,
-    loading: listLoading,
-    error: listError,
-  } = useApiQuery<{
+  const { data, loading, error } = useApiQuery<{
     shoptifyPurchaseOrders: {
-      nodes: PurchaseOrder[];
+      nodes: PurchaseOrderRow[];
       pageInfo: { hasNextPage: boolean; endCursor: string | null };
     };
   }>(
@@ -557,99 +579,110 @@ export function PurchaseOrdersPanel() {
   return (
     <div className="flex flex-col gap-4">
       <SurfaceHeader title={t("title")} description={t("description")} />
-      <SurfaceGate
-        stores={stores}
-        loading={loading}
-        error={error}
-        storeId={storeId}
-        setStoreId={(id) => {
-          setStoreId(id);
-          paging.reset();
-        }}
-      >
-        <div className="flex flex-col gap-1">
-          <Label htmlFor="po-search">{t("search")}</Label>
-          <Input
-            id="po-search"
-            value={search}
-            onChange={(event) => {
-              setSearch(event.target.value);
-              paging.reset();
-            }}
-          />
-        </div>
-        {listLoading && orders.length === 0 ? <LoadingState /> : null}
-        {listError ? <ErrorState error={listError} /> : null}
-        {!listLoading && !listError && orders.length === 0 ? (
-          <EmptyState title={t("empty")} description={t("readOnly")} />
-        ) : null}
-        {orders.length > 0 ? (
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>{t("table.name")}</TableHead>
-                <TableHead>{t("table.status")}</TableHead>
-                <TableHead>{t("table.origin")}</TableHead>
-                <TableHead>{t("table.destination")}</TableHead>
-                <TableHead>{t("table.items")}</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {orders.map((order) => (
-                <TableRow key={order.id}>
-                  <TableCell>{order.name}</TableCell>
-                  <TableCell>
-                    <Badge variant="outline">
-                      {label("status", order.status)}
-                    </Badge>
-                  </TableCell>
-                  <TableCell>{order.originName ?? "—"}</TableCell>
-                  <TableCell>{order.destinationName ?? "—"}</TableCell>
-                  <TableCell>{order.lineItems.length}</TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        ) : null}
-        <SurfacePager
-          hasNextPage={connection?.pageInfo.hasNextPage ?? false}
-          canPrevious={paging.stack.length > 0}
-          loading={listLoading}
-          onNext={() => paging.next(connection?.pageInfo.endCursor ?? null)}
-          onPrevious={paging.previous}
+      <Alert>
+        <AlertTitle>{t("readOnlyTitle")}</AlertTitle>
+        <AlertDescription>{t("readOnly")}</AlertDescription>
+      </Alert>
+      <div className="flex flex-col gap-1">
+        <Label htmlFor="po-search">{t("search")}</Label>
+        <Input
+          id="po-search"
+          value={search}
+          onChange={(event) => {
+            setSearch(event.target.value);
+            paging.reset();
+          }}
         />
-      </SurfaceGate>
+      </div>
+      {loading && orders.length === 0 ? <LoadingState /> : null}
+      {error ? <ErrorState error={error} /> : null}
+      {!loading && !error && orders.length === 0 ? (
+        <EmptyState title={t("empty")} description={t("emptyHint")} />
+      ) : null}
+      {orders.length > 0 ? (
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>{t("table.name")}</TableHead>
+              <TableHead>{t("table.status")}</TableHead>
+              <TableHead>{t("table.origin")}</TableHead>
+              <TableHead>{t("table.destination")}</TableHead>
+              <TableHead>{t("orderedAt")}</TableHead>
+              <TableHead className="text-right">{t("table.items")}</TableHead>
+              <TableHead />
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {orders.map((order) => (
+              <TableRow key={order.id}>
+                <TableCell className="font-medium">{order.name}</TableCell>
+                <TableCell>
+                  <Badge variant="outline">
+                    {label("status", order.status)}
+                  </Badge>
+                </TableCell>
+                <TableCell>{order.originName ?? "—"}</TableCell>
+                <TableCell>{order.destinationName ?? "—"}</TableCell>
+                <TableCell>{order.orderedAt ?? "—"}</TableCell>
+                <TableCell className="text-right">
+                  {order.lineItems.length}
+                </TableCell>
+                <TableCell className="text-right">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setSelected(order)}
+                  >
+                    {t("open")}
+                  </Button>
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      ) : null}
+      <SurfacePager
+        hasNextPage={connection?.pageInfo.hasNextPage ?? false}
+        canPrevious={paging.stack.length > 0}
+        loading={loading}
+        onNext={() => paging.next(connection?.pageInfo.endCursor ?? null)}
+        onPrevious={paging.previous}
+      />
+      {selected ? (
+        <PurchaseOrderDialog
+          order={selected}
+          onOpenChange={() => setSelected(null)}
+        />
+      ) : null}
     </div>
   );
 }
 
-interface Transfer {
-  id: string;
-  name: string;
-  status: string;
-  totalQuantity: number;
-  receivedQuantity: number;
-  originName: string | null;
-  destinationName: string | null;
-  lineItems: { id: string; title: string; totalQuantity: number }[];
-}
+/* ------------------------------------------------------------------ */
+/* Transfers                                                           */
+/* ------------------------------------------------------------------ */
 
-export function TransfersPanel() {
+interface TransferRow extends TransferDetail {}
+
+export function TransfersPanel({
+  storeId,
+  canWrite,
+}: {
+  storeId: string;
+  canWrite: boolean;
+}) {
   const t = useTranslations("shoptify.transfers");
   const label = useCodeLabel();
-  const { stores, storeId, setStoreId, loading, error } = useSurfaceStore();
   const paging = usePaging();
-  const [creating, setCreating] = useState(false);
+  const [editing, setEditing] = useState<TransferDetail | "new" | null>(null);
+  const [receiving, setReceiving] = useState<TransferDetail | null>(null);
+  const [deleting, setDeleting] = useState<TransferDetail | null>(null);
   const [actionError, setActionError] = useState<unknown>(null);
+  const [scopeMissing, setScopeMissing] = useState(false);
 
-  const {
-    data,
-    loading: listLoading,
-    error: listError,
-    refetch,
-  } = useApiQuery<{
+  const { data, loading, error, refetch } = useApiQuery<{
     shoptifyTransfers: {
-      nodes: Transfer[];
+      nodes: TransferRow[];
       pageInfo: { hasNextPage: boolean; endCursor: string | null };
     };
   }>(
@@ -660,18 +693,23 @@ export function TransfersPanel() {
 
   const connection = data?.shoptifyTransfers;
   const transfers = connection?.nodes ?? [];
+  const denied =
+    scopeMissing ||
+    isTransferScopeError((error as Error | null)?.message) ||
+    isTransferScopeError((actionError as Error | null)?.message);
 
-  async function setState(id: string, ready: boolean) {
+  async function run(
+    document: string,
+    variables: Record<string, unknown>,
+  ): Promise<void> {
     setActionError(null);
     try {
-      await graphqlRequest(
-        ready
-          ? SHOPTIFY_TRANSFER_READY_MUTATION
-          : SHOPTIFY_TRANSFER_CANCEL_MUTATION,
-        { variables: { storeId, id } },
-      );
+      await graphqlRequest(document, { variables });
       refetch();
     } catch (cause) {
+      if (isTransferScopeError((cause as Error).message)) {
+        setScopeMissing(true);
+      }
       setActionError(cause);
     }
   }
@@ -679,41 +717,53 @@ export function TransfersPanel() {
   return (
     <div className="flex flex-col gap-4">
       <SurfaceHeader title={t("title")} description={t("description")} />
-      <SurfaceGate
-        stores={stores}
-        loading={loading}
-        error={error}
-        storeId={storeId}
-        setStoreId={(id) => {
-          setStoreId(id);
-          paging.reset();
-        }}
-      >
+      {denied ? (
+        <Alert variant="destructive">
+          <AlertTitle>{t("scope.title")}</AlertTitle>
+          <AlertDescription>{t("scope.description")}</AlertDescription>
+        </Alert>
+      ) : null}
+      {canWrite && !denied ? (
         <div className="flex justify-end">
-          <Button onClick={() => setCreating(true)}>{t("create")}</Button>
+          <Button onClick={() => setEditing("new")}>{t("create")}</Button>
         </div>
-        <InlineError error={actionError} />
-        {listLoading && transfers.length === 0 ? <LoadingState /> : null}
-        {listError ? <ErrorState error={listError} /> : null}
-        {!listLoading && !listError && transfers.length === 0 ? (
-          <EmptyState title={t("empty")} />
-        ) : null}
-        {transfers.length > 0 ? (
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>{t("table.name")}</TableHead>
-                <TableHead>{t("table.status")}</TableHead>
-                <TableHead>{t("table.origin")}</TableHead>
-                <TableHead>{t("table.destination")}</TableHead>
-                <TableHead>{t("table.quantity")}</TableHead>
-                <TableHead />
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {transfers.map((transfer) => (
+      ) : null}
+      <InlineError error={actionError} />
+      {loading && transfers.length === 0 ? <LoadingState /> : null}
+      {error && !denied ? <ErrorState error={error} /> : null}
+      {!loading && !error && transfers.length === 0 ? (
+        <EmptyState title={t("empty")} description={t("emptyHint")} />
+      ) : null}
+
+      {transfers.length > 0 ? (
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>{t("table.name")}</TableHead>
+              <TableHead>{t("table.status")}</TableHead>
+              <TableHead>{t("table.origin")}</TableHead>
+              <TableHead>{t("table.destination")}</TableHead>
+              <TableHead className="text-right">{t("table.items")}</TableHead>
+              <TableHead className="text-right">
+                {t("table.quantity")}
+              </TableHead>
+              {canWrite && !denied ? <TableHead /> : null}
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {transfers.map((transfer) => {
+              const draft = transferIsDraft(transfer.status);
+              const receivable = receivableShipments(transfer);
+              return (
                 <TableRow key={transfer.id}>
-                  <TableCell>{transfer.name}</TableCell>
+                  <TableCell>
+                    <p className="font-medium">{transfer.name}</p>
+                    {transfer.referenceName ? (
+                      <p className="text-xs text-muted-foreground">
+                        {transfer.referenceName}
+                      </p>
+                    ) : null}
+                  </TableCell>
                   <TableCell>
                     <Badge variant="outline">
                       {label("status", transfer.status)}
@@ -721,44 +771,138 @@ export function TransfersPanel() {
                   </TableCell>
                   <TableCell>{transfer.originName ?? "—"}</TableCell>
                   <TableCell>{transfer.destinationName ?? "—"}</TableCell>
-                  <TableCell>
+                  <TableCell className="text-right">
+                    {transfer.lineItems.length}
+                  </TableCell>
+                  <TableCell className="text-right">
                     {transfer.receivedQuantity}/{transfer.totalQuantity}
                   </TableCell>
-                  <TableCell className="flex justify-end gap-2">
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => setState(transfer.id, true)}
-                    >
-                      {t("ready")}
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => setState(transfer.id, false)}
-                    >
-                      {t("cancel")}
-                    </Button>
-                  </TableCell>
+                  {canWrite && !denied ? (
+                    <TableCell className="text-right">
+                      <div className="flex flex-wrap justify-end gap-1">
+                        {draft ? (
+                          <>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => setEditing(transfer)}
+                            >
+                              {t("edit")}
+                            </Button>
+                            <Button
+                              size="sm"
+                              onClick={() =>
+                                run(SHOPTIFY_TRANSFER_READY_MUTATION, {
+                                  storeId,
+                                  id: transfer.id,
+                                })
+                              }
+                            >
+                              {t("ready")}
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() =>
+                                run(SHOPTIFY_TRANSFER_CANCEL_MUTATION, {
+                                  storeId,
+                                  id: transfer.id,
+                                })
+                              }
+                            >
+                              {t("cancel")}
+                            </Button>
+                          </>
+                        ) : null}
+                        {transferCanShip(transfer) ? (
+                          <Button
+                            size="sm"
+                            onClick={() =>
+                              run(SHOPTIFY_TRANSFER_SHIP_MUTATION, {
+                                storeId,
+                                id: transfer.id,
+                              })
+                            }
+                          >
+                            {t("ship")}
+                          </Button>
+                        ) : null}
+                        {receivable.length > 0 ? (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => setReceiving(transfer)}
+                          >
+                            {t("receive.action")}
+                          </Button>
+                        ) : null}
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() =>
+                            run(SHOPTIFY_TRANSFER_DUPLICATE_MUTATION, {
+                              storeId,
+                              id: transfer.id,
+                            })
+                          }
+                        >
+                          {t("duplicate")}
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={!draft}
+                          onClick={() => setDeleting(transfer)}
+                        >
+                          {t("delete")}
+                        </Button>
+                      </div>
+                    </TableCell>
+                  ) : null}
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        ) : null}
-        <SurfacePager
-          hasNextPage={connection?.pageInfo.hasNextPage ?? false}
-          canPrevious={paging.stack.length > 0}
-          loading={listLoading}
-          onNext={() => paging.next(connection?.pageInfo.endCursor ?? null)}
-          onPrevious={paging.previous}
-        />
-      </SurfaceGate>
-      {creating ? (
-        <CreateTransferDialog
+              );
+            })}
+          </TableBody>
+        </Table>
+      ) : null}
+
+      <SurfacePager
+        hasNextPage={connection?.pageInfo.hasNextPage ?? false}
+        canPrevious={paging.stack.length > 0}
+        loading={loading}
+        onNext={() => paging.next(connection?.pageInfo.endCursor ?? null)}
+        onPrevious={paging.previous}
+      />
+
+      {editing ? (
+        <TransferEditorDialog
           storeId={storeId}
-          onOpenChange={() => setCreating(false)}
-          onCreated={() => {
-            setCreating(false);
+          transfer={editing === "new" ? null : editing}
+          onOpenChange={() => setEditing(null)}
+          onSaved={() => {
+            setEditing(null);
+            refetch();
+          }}
+        />
+      ) : null}
+      {receiving ? (
+        <ReceiveTransferDialog
+          storeId={storeId}
+          transfer={receiving}
+          onOpenChange={() => setReceiving(null)}
+          onReceived={() => {
+            setReceiving(null);
+            refetch();
+          }}
+        />
+      ) : null}
+      {deleting ? (
+        <DeleteTransferDialog
+          storeId={storeId}
+          transfer={deleting}
+          onOpenChange={() => setDeleting(null)}
+          onDeleted={() => {
+            setDeleting(null);
             refetch();
           }}
         />
@@ -767,390 +911,150 @@ export function TransfersPanel() {
   );
 }
 
-function CreateTransferDialog({
+/* ------------------------------------------------------------------ */
+/* Gift cards                                                          */
+/* ------------------------------------------------------------------ */
+
+export function GiftCardsPanel({
   storeId,
-  onOpenChange,
-  onCreated,
+  canWrite,
 }: {
   storeId: string;
-  onOpenChange: (open: boolean) => void;
-  onCreated: () => void;
+  canWrite: boolean;
 }) {
-  const t = useTranslations("shoptify.transfers");
-  const { data } = useApiQuery<{
-    shoptifyLocations: { id: string; name: string; isActive: boolean }[];
-  }>(SHOPTIFY_LOCATIONS_QUERY, { storeId }, { enabled: storeId !== "" });
-  const locations = (data?.shoptifyLocations ?? []).filter(
-    (location) => location.isActive,
-  );
-  const [origin, setOrigin] = useState("");
-  const [destination, setDestination] = useState("");
-  const [inventoryItemId, setInventoryItemId] = useState("");
-  const [quantity, setQuantity] = useState("1");
-  const [note, setNote] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<unknown>(null);
-
-  const effectiveOrigin = origin || locations[0]?.id || "";
-  const effectiveDestination = destination || locations[1]?.id || "";
-
-  async function submit(event: React.FormEvent) {
-    event.preventDefault();
-    setBusy(true);
-    setError(null);
-    try {
-      await graphqlRequest(SHOPTIFY_TRANSFER_CREATE_MUTATION, {
-        variables: {
-          input: {
-            storeId,
-            originLocationId: effectiveOrigin,
-            destinationLocationId: effectiveDestination,
-            note: note.trim() || null,
-            lineItems: [
-              {
-                inventoryItemId: inventoryItemId.trim(),
-                quantity: Number(quantity) || 1,
-              },
-            ],
-          },
-        },
-      });
-      onCreated();
-    } catch (cause) {
-      setError(cause);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <Dialog open onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-lg">
-        <DialogHeader>
-          <DialogTitle>{t("createTitle")}</DialogTitle>
-          <DialogDescription>{t("createDescription")}</DialogDescription>
-        </DialogHeader>
-        <form onSubmit={submit} className="flex flex-col gap-3">
-          <div className="flex flex-col gap-1">
-            <Label htmlFor="transfer-origin">{t("table.origin")}</Label>
-            <Select
-              value={effectiveOrigin}
-              onValueChange={(next) => setOrigin(String(next))}
-              items={locations.map((location) => ({
-                value: location.id,
-                label: location.name,
-              }))}
-            >
-              <SelectTrigger id="transfer-origin">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {locations.map((location) => (
-                  <SelectItem key={location.id} value={location.id}>
-                    {location.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="flex flex-col gap-1">
-            <Label htmlFor="transfer-destination">
-              {t("table.destination")}
-            </Label>
-            <Select
-              value={effectiveDestination}
-              onValueChange={(next) => setDestination(String(next))}
-              items={locations.map((location) => ({
-                value: location.id,
-                label: location.name,
-              }))}
-            >
-              <SelectTrigger id="transfer-destination">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {locations.map((location) => (
-                  <SelectItem key={location.id} value={location.id}>
-                    {location.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div className="flex flex-col gap-1">
-              <Label htmlFor="transfer-item">{t("inventoryItem")}</Label>
-              <Input
-                id="transfer-item"
-                value={inventoryItemId}
-                onChange={(event) => setInventoryItemId(event.target.value)}
-              />
-            </div>
-            <div className="flex flex-col gap-1">
-              <Label htmlFor="transfer-quantity">{t("quantity")}</Label>
-              <Input
-                id="transfer-quantity"
-                inputMode="numeric"
-                value={quantity}
-                onChange={(event) => setQuantity(event.target.value)}
-              />
-            </div>
-          </div>
-          <div className="flex flex-col gap-1">
-            <Label htmlFor="transfer-note">{t("note")}</Label>
-            <Input
-              id="transfer-note"
-              value={note}
-              onChange={(event) => setNote(event.target.value)}
-            />
-          </div>
-          <InlineError error={error} />
-          <DialogFooter>
-            <Button
-              type="submit"
-              disabled={
-                busy ||
-                effectiveOrigin === "" ||
-                effectiveDestination === "" ||
-                inventoryItemId.trim() === ""
-              }
-            >
-              {t("create")}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-interface GiftCard {
-  id: string;
-  maskedCode: string;
-  lastCharacters: string;
-  enabled: boolean;
-  isRedeemable: boolean;
-  balance: number;
-  initialValue: number;
-  currency: string;
-  expiresOn: string | null;
-}
-
-export function GiftCardsPanel() {
   const t = useTranslations("shoptify.giftCards");
   const money = useMoneyFormatter();
-  const { stores, storeId, setStoreId, loading, error } = useSurfaceStore();
   const paging = usePaging();
+  const [search, setSearch] = useState("");
   const [issuing, setIssuing] = useState(false);
-  const [actionError, setActionError] = useState<unknown>(null);
+  const [openCard, setOpenCard] = useState<string | null>(null);
 
-  const {
-    data,
-    loading: listLoading,
-    error: listError,
-    refetch,
-  } = useApiQuery<{
+  const { data, loading, error, refetch } = useApiQuery<{
     shoptifyGiftCards: {
-      nodes: GiftCard[];
+      nodes: GiftCardRow[];
       pageInfo: { hasNextPage: boolean; endCursor: string | null };
     };
   }>(
     SHOPTIFY_GIFT_CARDS_QUERY,
-    { storeId, first: PAGE_SIZE, after: paging.cursor },
+    {
+      storeId,
+      first: PAGE_SIZE,
+      after: paging.cursor,
+      search: search.trim() === "" ? undefined : search.trim(),
+    },
     { enabled: storeId !== "", liveArea: "shoptify" },
   );
 
   const connection = data?.shoptifyGiftCards;
   const cards = connection?.nodes ?? [];
 
-  async function deactivate(id: string) {
-    setActionError(null);
-    try {
-      await graphqlRequest(SHOPTIFY_GIFT_CARD_DEACTIVATE_MUTATION, {
-        variables: { storeId, id },
-      });
-      refetch();
-    } catch (cause) {
-      setActionError(cause);
-    }
-  }
-
   return (
     <div className="flex flex-col gap-4">
       <SurfaceHeader title={t("title")} description={t("description")} />
-      <SurfaceGate
-        stores={stores}
-        loading={loading}
-        error={error}
-        storeId={storeId}
-        setStoreId={(id) => {
-          setStoreId(id);
-          paging.reset();
-        }}
-      >
-        <div className="flex justify-end">
-          <Button onClick={() => setIssuing(true)}>{t("issue")}</Button>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div className="flex flex-col gap-1">
+          <Label htmlFor="gift-search">{t("search")}</Label>
+          <Input
+            id="gift-search"
+            value={search}
+            onChange={(event) => {
+              setSearch(event.target.value);
+              paging.reset();
+            }}
+            placeholder={t("searchHint")}
+          />
         </div>
-        <InlineError error={actionError} />
-        {listLoading && cards.length === 0 ? <LoadingState /> : null}
-        {listError ? <ErrorState error={listError} /> : null}
-        {!listLoading && !listError && cards.length === 0 ? (
-          <EmptyState title={t("empty")} />
+        {canWrite ? (
+          <Button onClick={() => setIssuing(true)}>{t("issue")}</Button>
         ) : null}
-        {cards.length > 0 ? (
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>{t("table.code")}</TableHead>
-                <TableHead>{t("table.balance")}</TableHead>
-                <TableHead>{t("table.initial")}</TableHead>
-                <TableHead>{t("table.status")}</TableHead>
-                <TableHead />
+      </div>
+      {loading && cards.length === 0 ? <LoadingState /> : null}
+      {error ? <ErrorState error={error} /> : null}
+      {!loading && !error && cards.length === 0 ? (
+        <EmptyState title={t("empty")} description={t("emptyHint")} />
+      ) : null}
+
+      {cards.length > 0 ? (
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>{t("table.code")}</TableHead>
+              <TableHead>{t("table.customer")}</TableHead>
+              <TableHead>{t("note")}</TableHead>
+              <TableHead>{t("table.status")}</TableHead>
+              <TableHead className="text-right">{t("table.balance")}</TableHead>
+              <TableHead className="text-right">{t("table.initial")}</TableHead>
+              <TableHead>{t("expiresOn")}</TableHead>
+              <TableHead>{t("createdAt")}</TableHead>
+              <TableHead />
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {cards.map((card) => (
+              <TableRow key={card.id}>
+                <TableCell className="font-mono">{card.maskedCode}</TableCell>
+                <TableCell>
+                  {card.customer?.displayName ?? card.customer?.email ?? "—"}
+                </TableCell>
+                <TableCell className="max-w-40 truncate">
+                  {card.note ?? "—"}
+                </TableCell>
+                <TableCell>
+                  <Badge variant={card.enabled ? "outline" : "secondary"}>
+                    {card.enabled
+                      ? card.isRedeemable
+                        ? t("redeemable")
+                        : t("enabled")
+                      : t("disabled")}
+                  </Badge>
+                </TableCell>
+                <TableCell className="text-right">
+                  {money(card.balance, card.currency)}
+                </TableCell>
+                <TableCell className="text-right">
+                  {money(card.initialValue, card.currency)}
+                </TableCell>
+                <TableCell>{card.expiresOn ?? "—"}</TableCell>
+                <TableCell>{card.createdAt ?? "—"}</TableCell>
+                <TableCell className="text-right">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setOpenCard(card.id)}
+                  >
+                    {t("open")}
+                  </Button>
+                </TableCell>
               </TableRow>
-            </TableHeader>
-            <TableBody>
-              {cards.map((card) => (
-                <TableRow key={card.id}>
-                  <TableCell>{card.maskedCode}</TableCell>
-                  <TableCell>{money(card.balance, card.currency)}</TableCell>
-                  <TableCell>
-                    {money(card.initialValue, card.currency)}
-                  </TableCell>
-                  <TableCell>
-                    <Badge variant={card.enabled ? "outline" : "secondary"}>
-                      {card.enabled ? t("enabled") : t("disabled")}
-                    </Badge>
-                  </TableCell>
-                  <TableCell className="text-right">
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      disabled={!card.enabled}
-                      onClick={() => deactivate(card.id)}
-                    >
-                      {t("deactivate")}
-                    </Button>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        ) : null}
-        <SurfacePager
-          hasNextPage={connection?.pageInfo.hasNextPage ?? false}
-          canPrevious={paging.stack.length > 0}
-          loading={listLoading}
-          onNext={() => paging.next(connection?.pageInfo.endCursor ?? null)}
-          onPrevious={paging.previous}
-        />
-      </SurfaceGate>
+            ))}
+          </TableBody>
+        </Table>
+      ) : null}
+
+      <SurfacePager
+        hasNextPage={connection?.pageInfo.hasNextPage ?? false}
+        canPrevious={paging.stack.length > 0}
+        loading={loading}
+        onNext={() => paging.next(connection?.pageInfo.endCursor ?? null)}
+        onPrevious={paging.previous}
+      />
+
       {issuing ? (
         <IssueGiftCardDialog
           storeId={storeId}
           onOpenChange={() => setIssuing(false)}
-          onIssued={() => {
-            setIssuing(false);
-            refetch();
-          }}
+          onIssued={refetch}
+        />
+      ) : null}
+      {openCard ? (
+        <GiftCardDialog
+          storeId={storeId}
+          cardId={openCard}
+          canWrite={canWrite}
+          onOpenChange={() => setOpenCard(null)}
+          onChanged={refetch}
         />
       ) : null}
     </div>
-  );
-}
-
-function IssueGiftCardDialog({
-  storeId,
-  onOpenChange,
-  onIssued,
-}: {
-  storeId: string;
-  onOpenChange: (open: boolean) => void;
-  onIssued: () => void;
-}) {
-  const t = useTranslations("shoptify.giftCards");
-  const [amount, setAmount] = useState("25");
-  const [currency, setCurrency] = useState("USD");
-  const [note, setNote] = useState("");
-  const [expiresOn, setExpiresOn] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<unknown>(null);
-
-  async function submit(event: React.FormEvent) {
-    event.preventDefault();
-    setBusy(true);
-    setError(null);
-    try {
-      await graphqlRequest(SHOPTIFY_GIFT_CARD_ISSUE_MUTATION, {
-        variables: {
-          input: {
-            storeId,
-            amount: Math.round(Number(amount) * 100) || 0,
-            currency: currency.trim().toUpperCase(),
-            note: note.trim() || null,
-            expiresOn: expiresOn.trim() || null,
-          },
-        },
-      });
-      onIssued();
-    } catch (cause) {
-      setError(cause);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <Dialog open onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-lg">
-        <DialogHeader>
-          <DialogTitle>{t("issueTitle")}</DialogTitle>
-          <DialogDescription>{t("issueDescription")}</DialogDescription>
-        </DialogHeader>
-        <form onSubmit={submit} className="flex flex-col gap-3">
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div className="flex flex-col gap-1">
-              <Label htmlFor="gift-amount">{t("amount")}</Label>
-              <Input
-                id="gift-amount"
-                inputMode="decimal"
-                value={amount}
-                onChange={(event) => setAmount(event.target.value)}
-              />
-            </div>
-            <div className="flex flex-col gap-1">
-              <Label htmlFor="gift-currency">{t("currency")}</Label>
-              <Input
-                id="gift-currency"
-                value={currency}
-                onChange={(event) => setCurrency(event.target.value)}
-              />
-            </div>
-          </div>
-          <div className="flex flex-col gap-1">
-            <Label htmlFor="gift-expires">{t("expiresOn")}</Label>
-            <Input
-              id="gift-expires"
-              type="date"
-              value={expiresOn}
-              onChange={(event) => setExpiresOn(event.target.value)}
-            />
-          </div>
-          <div className="flex flex-col gap-1">
-            <Label htmlFor="gift-note">{t("note")}</Label>
-            <Input
-              id="gift-note"
-              value={note}
-              onChange={(event) => setNote(event.target.value)}
-            />
-          </div>
-          <InlineError error={error} />
-          <DialogFooter>
-            <Button type="submit" disabled={busy || Number(amount) <= 0}>
-              {t("issue")}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
   );
 }

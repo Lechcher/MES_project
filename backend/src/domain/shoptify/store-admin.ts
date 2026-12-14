@@ -208,6 +208,8 @@ export const REQUIRED_SCOPES: readonly string[] = [
 	"write_price_rules",
 	"read_inventory",
 	"write_inventory",
+	"read_inventory_transfers",
+	"write_inventory_transfers",
 	"read_locations",
 	"read_inventory_shipments",
 	"write_inventory_shipments",

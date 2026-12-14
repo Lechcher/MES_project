@@ -55,6 +55,7 @@ import {
 	beginOAuth,
 	connectManualToken,
 } from "../../domain/shoptify/store-connect";
+import { backfillProducts } from "../../domain/shoptify/catalog";
 import {
 	deleteStore,
 	restoreStore,
@@ -69,6 +70,28 @@ type Resolver = (
 	contextValue: any,
 	info: unknown,
 ) => unknown;
+
+
+/**
+ * Warm the mirror after a connection or a profile refresh.
+ *
+ * A store that cannot answer the product page still connects: the sync is
+ * best-effort, and the explicit "Sync mirror" action can retry it.
+ */
+async function backfillQuietly(
+	ctx: ViewerContext,
+	storeId: string,
+	shopDomain: string,
+): Promise<void> {
+	try {
+		await backfillProducts({ db: ctx.db, config: ctx.config }, storeId);
+	} catch (cause) {
+		console.warn(
+			`shopify catalog backfill failed for ${shopDomain}:`,
+			(cause as Error).message,
+		);
+	}
+}
 
 export const shoptifyQuery: Record<string, Resolver> = {
 	shoptifyStores: async (_parent, _args, contextValue) => {
@@ -213,6 +236,7 @@ export const shoptifyMutation: Record<string, Resolver> = {
 			.select()
 			.from(shoptifyStores)
 			.where(eq(shoptifyStores.shopDomain, String(args.input.shopDomain)));
+		await backfillQuietly(ctx, storeId, String(args.input.shopDomain));
 		return toStore(store);
 	},
 
@@ -220,6 +244,7 @@ export const shoptifyMutation: Record<string, Resolver> = {
 		const ctx: ViewerContext = contextValue.ctx;
 		authorize(ctx, "shoptifyRefreshStore");
 		const store = await refreshStoreProfile(ctx, String(args.storeId));
+		await backfillQuietly(ctx, store.id, store.shopDomain);
 		return toStore(store);
 	},
 

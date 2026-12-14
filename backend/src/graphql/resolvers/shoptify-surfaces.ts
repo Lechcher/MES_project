@@ -66,8 +66,14 @@ import {
 import {
 	createProduct,
 	deleteProduct,
+	duplicateProduct,
+	getLiveProduct,
+	listLiveProducts,
+	productImportStatus,
+	startProductImport,
 	updateProduct,
-} from "../../domain/shoptify/products-crud";
+} from "../../domain/shoptify/products-live";
+import { backfillProducts } from "../../domain/shoptify/catalog";
 import {
 	adjustGiftCard,
 	adjustInventory,
@@ -88,10 +94,21 @@ import {
 	listLocations,
 	listPurchaseOrders,
 	listTransfers,
+	listInventoryGrid,
 	listVariantInventoryLevels,
 	markTransferReady,
+	duplicateCollection,
+	duplicateTransfer,
+	deleteTransfer,
+	receiveTransfer,
+	shipTransfer,
+	reorderCollectionProducts,
+	setInventoryQuantity,
 	setTransferItems,
+	transferScopeMessage,
 	updateCollection,
+	updateGiftCard,
+	updateInventoryItem,
 } from "../../domain/shoptify/products-surface";
 import { authorize } from "../access";
 import type { ViewerContext } from "../context";
@@ -124,6 +141,85 @@ function cursorConnection<T>(page: {
 			hasNextPage: page.hasNextPage,
 			endCursor: page.endCursor ?? null,
 		},
+	};
+}
+
+/** Map the product write input onto the domain's productSet input. */
+function productWriteInput(input: any) {
+	return {
+		storeId: String(input.storeId),
+		title: String(input.title),
+		handle: input.handle ?? null,
+		descriptionHtml: input.descriptionHtml ?? null,
+		status: input.status ?? null,
+		vendor: input.vendor ?? null,
+		productType: input.productType ?? null,
+		tags: input.tags ? input.tags.map(String) : null,
+		options: input.options
+			? input.options.map((option: any) => ({
+					name: String(option.name),
+					values: (option.values ?? []).map(String),
+				}))
+			: null,
+		variants: input.variants
+			? input.variants.map((variant: any) => ({
+					id: variant.id ? String(variant.id) : null,
+					optionValues: (variant.optionValues ?? []).map((value: any) => ({
+						name: String(value.name),
+						value: String(value.value),
+					})),
+					price: Number(variant.price),
+					compareAtPrice: variant.compareAtPrice ?? null,
+					sku: variant.sku ?? null,
+					barcode: variant.barcode ?? null,
+					unitCost: variant.unitCost ?? null,
+					tracked: variant.tracked ?? null,
+					inventoryPolicy: variant.inventoryPolicy ?? null,
+					quantity: variant.quantity ?? null,
+				}))
+			: null,
+		media: input.media
+			? input.media.map((image: any) => ({
+					url: String(image.url),
+					alt: image.alt ?? null,
+				}))
+			: null,
+		removeMediaIds: input.removeMediaIds
+			? input.removeMediaIds.map(String)
+			: null,
+		locationId: input.locationId ? String(input.locationId) : null,
+	};
+}
+
+/** Re-throw a denied transfer call with the scope instructions. */
+async function withTransfer<T>(run: () => Promise<T>): Promise<T> {
+	try {
+		return await run();
+	} catch (error) {
+		const message = transferScopeMessage(error);
+		if (message) throw new DomainError("VALIDATION_FAILED", message);
+		throw error;
+	}
+}
+
+function collectionWriteInput(input: any) {
+	return {
+		storeId: String(input.storeId),
+		title: String(input.title),
+		handle: input.handle ?? null,
+		descriptionHtml: input.descriptionHtml ?? null,
+		sortOrder: input.sortOrder ?? null,
+		manualProductIds: input.productIds
+			? input.productIds.map(String)
+			: null,
+		conditions: input.conditions
+			? input.conditions.map((condition: any) => ({
+					field: String(condition.field),
+					values: (condition.values ?? []).map(String),
+					relation: condition.relation ?? null,
+				}))
+			: null,
+		matchType: input.matchType ?? null,
 	};
 }
 
@@ -277,6 +373,54 @@ export const shoptifySurfaceQuery: Record<string, Resolver> = {
 		return getCollection(readDeps(ctx), String(args.storeId), String(args.id));
 	},
 
+	shoptifyStoreProducts: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyStoreProducts");
+		return cursorConnection(
+			await listLiveProducts(readDeps(ctx), String(args.storeId), {
+				first: args.first,
+				after: args.after,
+				sortKey: args.sortKey ?? null,
+				reverse: args.reverse ?? null,
+				filter: args.filter ?? null,
+			}),
+		);
+	},
+
+	shoptifyProduct: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyProduct");
+		return getLiveProduct(
+			readDeps(ctx),
+			String(args.storeId),
+			String(args.id),
+		);
+	},
+
+	shoptifyInventoryGrid: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyInventoryGrid");
+		return cursorConnection(
+			await listInventoryGrid(readDeps(ctx), {
+				storeId: String(args.storeId),
+				locationId: String(args.locationId),
+				search: args.search ?? null,
+				lowStock: args.lowStock ?? null,
+				first: args.first,
+				after: args.after,
+			}),
+		);
+	},
+
+	shoptifyProductImportStatus: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyProductImportStatus");
+		return productImportStatus(ctx, {
+			storeId: String(args.storeId),
+			operationId: String(args.operationId),
+		});
+	},
+
 	shoptifyLocations: async (_parent, args, contextValue) => {
 		const ctx: ViewerContext = contextValue.ctx;
 		authorize(ctx, "shoptifyLocations");
@@ -326,19 +470,23 @@ export const shoptifySurfaceQuery: Record<string, Resolver> = {
 	shoptifyTransfers: async (_parent, args, contextValue) => {
 		const ctx: ViewerContext = contextValue.ctx;
 		authorize(ctx, "shoptifyTransfers");
-		return cursorConnection(
-			await listTransfers(readDeps(ctx), {
-				storeId: String(args.storeId),
-				first: args.first,
-				after: args.after,
-			}),
+		return withTransfer(async () =>
+			cursorConnection(
+				await listTransfers(readDeps(ctx), {
+					storeId: String(args.storeId),
+					first: args.first,
+					after: args.after,
+				}),
+			),
 		);
 	},
 
 	shoptifyTransfer: async (_parent, args, contextValue) => {
 		const ctx: ViewerContext = contextValue.ctx;
 		authorize(ctx, "shoptifyTransfer");
-		return getTransfer(readDeps(ctx), String(args.storeId), String(args.id));
+		return withTransfer(() =>
+			getTransfer(readDeps(ctx), String(args.storeId), String(args.id)),
+		);
 	},
 
 	shoptifyGiftCards: async (_parent, args, contextValue) => {
@@ -629,25 +777,15 @@ export const shoptifySurfaceMutation: Record<string, Resolver> = {
 	shoptifyProductCreate: async (_parent, args, contextValue) => {
 		const ctx: ViewerContext = contextValue.ctx;
 		authorize(ctx, "shoptifyProductCreate");
-		return createProduct(ctx, {
-			storeId: String(args.input.storeId),
-			title: String(args.input.title),
-			handle: args.input.handle ?? null,
-			descriptionHtml: args.input.descriptionHtml ?? null,
-			status: args.input.status ?? null,
-		});
+		return createProduct(ctx, productWriteInput(args.input));
 	},
 
 	shoptifyProductUpdate: async (_parent, args, contextValue) => {
 		const ctx: ViewerContext = contextValue.ctx;
 		authorize(ctx, "shoptifyProductUpdate");
 		return updateProduct(ctx, {
-			storeId: String(args.input.storeId),
+			...productWriteInput(args.input),
 			id: String(args.input.id),
-			title: args.input.title ?? null,
-			handle: args.input.handle ?? null,
-			descriptionHtml: args.input.descriptionHtml ?? null,
-			status: args.input.status ?? null,
 		});
 	},
 
@@ -660,26 +798,43 @@ export const shoptifySurfaceMutation: Record<string, Resolver> = {
 		});
 	},
 
+	shoptifyProductDuplicate: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyProductDuplicate");
+		return duplicateProduct(ctx, {
+			storeId: String(args.input.storeId),
+			id: String(args.input.id),
+			newTitle: args.input.newTitle ?? null,
+		});
+	},
+
+	shoptifyProductImport: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyProductImport");
+		return startProductImport(ctx, {
+			storeId: String(args.input.storeId),
+			csv: String(args.input.csv),
+		});
+	},
+
+	shoptifyCatalogSync: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyCatalogSync");
+		return backfillProducts(readDeps(ctx), String(args.storeId));
+	},
+
 	shoptifyCollectionCreate: async (_parent, args, contextValue) => {
 		const ctx: ViewerContext = contextValue.ctx;
 		authorize(ctx, "shoptifyCollectionCreate");
-		return createCollection(ctx, {
-			storeId: String(args.input.storeId),
-			title: String(args.input.title),
-			handle: args.input.handle ?? null,
-			descriptionHtml: args.input.descriptionHtml ?? null,
-		});
+		return createCollection(ctx, collectionWriteInput(args.input));
 	},
 
 	shoptifyCollectionUpdate: async (_parent, args, contextValue) => {
 		const ctx: ViewerContext = contextValue.ctx;
 		authorize(ctx, "shoptifyCollectionUpdate");
 		return updateCollection(ctx, {
+			...collectionWriteInput(args.input),
 			id: String(args.input.id),
-			storeId: String(args.input.storeId),
-			title: String(args.input.title),
-			handle: args.input.handle ?? null,
-			descriptionHtml: args.input.descriptionHtml ?? null,
 		});
 	},
 
@@ -702,6 +857,55 @@ export const shoptifySurfaceMutation: Record<string, Resolver> = {
 			mode:
 				String(args.input.mode).toLowerCase() === "remove" ? "remove" : "add",
 		});
+	},
+
+	shoptifyCollectionDuplicate: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyCollectionDuplicate");
+		return duplicateCollection(ctx, {
+			storeId: String(args.storeId),
+			id: String(args.id),
+			newTitle: args.newTitle ?? null,
+		});
+	},
+
+	shoptifyCollectionReorder: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyCollectionReorder");
+		return reorderCollectionProducts(ctx, {
+			storeId: String(args.input.storeId),
+			id: String(args.input.id),
+			moves: (args.input.moves ?? []).map((move: any) => ({
+				id: String(move.id),
+				newPosition: Number(move.newPosition),
+			})),
+		});
+	},
+
+	shoptifyInventorySet: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyInventorySet");
+		await setInventoryQuantity(ctx, {
+			storeId: String(args.input.storeId),
+			inventoryItemId: String(args.input.inventoryItemId),
+			locationId: String(args.input.locationId),
+			quantity: Number(args.input.quantity),
+			changeFromQuantity: args.input.changeFromQuantity ?? null,
+			reason: args.input.reason ?? null,
+		});
+		return true;
+	},
+
+	shoptifyInventoryItemUpdate: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyInventoryItemUpdate");
+		await updateInventoryItem(ctx, {
+			storeId: String(args.input.storeId),
+			inventoryItemId: String(args.input.inventoryItemId),
+			unitCost: args.input.unitCost ?? null,
+			tracked: args.input.tracked ?? null,
+		});
+		return true;
 	},
 
 	shoptifyAdjustInventory: async (_parent, args, contextValue) => {
@@ -772,6 +976,62 @@ export const shoptifySurfaceMutation: Record<string, Resolver> = {
 		});
 	},
 
+	shoptifyTransferDuplicate: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyTransferDuplicate");
+		return withTransfer(() =>
+			duplicateTransfer(ctx, {
+				storeId: String(args.storeId),
+				id: String(args.id),
+			}),
+		);
+	},
+
+	shoptifyTransferDelete: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyTransferDelete");
+		return withTransfer(() =>
+			deleteTransfer(ctx, {
+				storeId: String(args.storeId),
+				id: String(args.id),
+			}),
+		);
+	},
+
+	shoptifyTransferShip: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyTransferShip");
+		return withTransfer(() =>
+			shipTransfer(ctx, {
+				storeId: String(args.storeId),
+				id: String(args.id),
+			}),
+		);
+	},
+
+	shoptifyTransferReceive: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyTransferReceive");
+		return withTransfer(() =>
+			receiveTransfer(ctx, {
+				storeId: String(args.input.storeId),
+				transferId: String(args.input.transferId),
+				shipmentId: String(args.input.shipmentId),
+				lines: (args.input.lines ?? []).map((line: any) => ({
+					shipmentLineItemId: String(line.shipmentLineItemId),
+					quantity: Number(line.quantity),
+					reason:
+						String(line.reason).toUpperCase() === "REJECTED"
+							? "REJECTED"
+							: String(line.reason).toUpperCase() === "CANCELED"
+								? "CANCELED"
+								: "ACCEPTED",
+				})),
+				dateReceived: args.input.dateReceived ?? null,
+			}),
+		);
+	},
+
 	shoptifyGiftCardIssue: async (_parent, args, contextValue) => {
 		const ctx: ViewerContext = contextValue.ctx;
 		authorize(ctx, "shoptifyGiftCardIssue");
@@ -782,6 +1042,7 @@ export const shoptifySurfaceMutation: Record<string, Resolver> = {
 			code: args.input.code ?? null,
 			note: args.input.note ?? null,
 			expiresOn: args.input.expiresOn ?? null,
+			customerEmail: args.input.customerEmail ?? null,
 		});
 	},
 
@@ -804,6 +1065,19 @@ export const shoptifySurfaceMutation: Record<string, Resolver> = {
 			currency: String(args.input.currency),
 			mode:
 				String(args.input.mode).toLowerCase() === "debit" ? "debit" : "credit",
+			note: args.input.note ?? null,
+		});
+	},
+
+	shoptifyGiftCardUpdate: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyGiftCardUpdate");
+		return updateGiftCard(ctx, {
+			storeId: String(args.input.storeId),
+			id: String(args.input.id),
+			note: args.input.note ?? null,
+			expiresOn: args.input.expiresOn ?? null,
+			customerEmail: args.input.customerEmail ?? null,
 		});
 	},
 

@@ -1646,7 +1646,10 @@
       "noStores": "No active Shopify store",
       "noStoresHint": "Connect and activate a store on the Stores screen first.",
       "previous": "Previous",
-      "next": "Next"
+      "next": "Next",
+      "allStores": "All stores (mirror)",
+      "allStoresTitle": "Choose one store",
+      "liveNeedsStore": "This surface reads one store live. Pick it above, or choose all stores for the cross-store mirror on the catalog tab."
     },
     "products": {
       "title": "Products",
@@ -1657,6 +1660,137 @@
         "purchaseOrders": "Purchase orders",
         "transfers": "Transfers",
         "giftCards": "Gift cards"
+      },
+      "description": "Live catalog for one store, or the cross-store mirror grouped by master SKU.",
+      "create": "Add product",
+      "edit": "Edit",
+      "duplicate": "Duplicate",
+      "delete": "Delete",
+      "save": "Save",
+      "cancel": "Cancel",
+      "confirmDelete": "Delete product",
+      "empty": "No products",
+      "emptyHint": "Create a product, import a CSV, or adjust the filters.",
+      "emptyMirrorHint": "Connect a store and sync its catalog to fill the mirror.",
+      "allStoresNotice": "All stores reads the mirror. Create, edit, duplicate, delete, and import need one store; the bulk quantity and price sync below still applies to every store variant that shares the master SKU.",
+      "syncMirror": "Sync mirror",
+      "synced": "Synced {products} products and {variants} variants.",
+      "loadingDetail": "Loading the product…",
+      "detailMissing": "The store returned no product for that row.",
+      "filters": {
+        "search": "Search",
+        "type": "Type",
+        "vendor": "Vendor",
+        "tag": "Tag",
+        "lowStock": "Low stock",
+        "reset": "Reset filters"
+      },
+      "views": {
+        "ALL": "All",
+        "ACTIVE": "Active",
+        "DRAFT": "Draft",
+        "ARCHIVED": "Archived",
+        "UNLISTED": "Unlisted"
+      },
+      "status": {
+        "ACTIVE": "Active",
+        "DRAFT": "Draft",
+        "ARCHIVED": "Archived",
+        "UNLISTED": "Unlisted"
+      },
+      "table": {
+        "product": "Product",
+        "status": "Status",
+        "inventory": "Inventory",
+        "type": "Type",
+        "vendor": "Vendor",
+        "updated": "Updated"
+      },
+      "bulk": {
+        "group": "Master SKU group",
+        "apply": "Apply to {count} variants · {sku}"
+      },
+      "field": {
+        "title": "Title",
+        "handle": "Handle",
+        "status": "Status",
+        "vendor": "Vendor",
+        "type": "Type",
+        "tags": "Tags",
+        "tagsHint": "Separate tags with commas.",
+        "description": "Description (HTML)"
+      },
+      "editor": {
+        "createTitle": "Add a product",
+        "createDescription": "The product is created in Shopify and mirrored in the catalog board.",
+        "editTitle": "Edit product",
+        "editDescription": "Saving sends the whole product — details, options, variants, and media — in one write.",
+        "details": "Details",
+        "options": "Options",
+        "variants": "Variants",
+        "media": "Media",
+        "optionsHint": "Each option carries its values as a comma-separated list.",
+        "optionName": "Option name",
+        "optionValues": "Values (comma separated)",
+        "option": "Option {number}",
+        "addOption": "Add option",
+        "removeOption": "Remove option",
+        "variantsHint": "Each variant names one value per option and carries its own price, SKU, and cost.",
+        "chooseValue": "Choose a value",
+        "price": "Price",
+        "compareAt": "Compare at",
+        "sku": "SKU",
+        "barcode": "Barcode",
+        "cost": "Unit cost",
+        "tracked": "Tracked",
+        "policy": "Policy",
+        "policies": {
+          "DENY": "Stop selling at zero",
+          "CONTINUE": "Keep selling at zero"
+        },
+        "quantity": "Quantity",
+        "addVariant": "Add variant",
+        "removeVariant": "Remove variant",
+        "mediaHint": "Paste an HTTPS image URL; Shopify fetches the image itself.",
+        "noMedia": "No images yet.",
+        "removeMedia": "Remove",
+        "mediaUrl": "Image URL",
+        "mediaAlt": "Alt text",
+        "addMedia": "Add image",
+        "mediaRemovedPending": "Removed when saved"
+      },
+      "problem": {
+        "title": "A product needs a title.",
+        "variantOption": "Variant {row} needs a value for every option."
+      },
+      "duplicateTitle": "Duplicate {title}?",
+      "duplicateDescription": "The store copies the product, its variants, and its media into a new draft.",
+      "duplicateNewTitle": "New title",
+      "deleteTitle": "Delete {title}?",
+      "deleteDescription": "The product is deleted in Shopify and removed from the mirror. This cannot be undone.",
+      "import": {
+        "button": "Import CSV",
+        "title": "Import products",
+        "description": "A CSV with a title column, up to {rows} rows and {bytes} bytes.",
+        "file": "CSV file",
+        "noFile": "No file chosen",
+        "summary": "{rows} data rows · {bytes} bytes",
+        "line": "Line",
+        "untitled": "(untitled)",
+        "running": "The store is processing {objects} rows…",
+        "runningShort": "Running…",
+        "result": "{succeeded} rows imported, {failed} failed.",
+        "errorCode": "Store error: {code}.",
+        "failure": "Line {line}: {message}",
+        "start": "Start import",
+        "cancel": "Cancel",
+        "close": "Close",
+        "refused": {
+          "empty": "The file is empty.",
+          "missingTitle": "The file is missing the required column: title.",
+          "tooManyRows": "The file has more than {rows} rows.",
+          "tooLarge": "The file is larger than {bytes} bytes."
+        }
       }
     },
     "drafts": {
@@ -1735,11 +1869,59 @@
       "table": {
         "title": "Title",
         "handle": "Handle",
-        "products": "Products"
+        "products": "Products",
+        "source": "Source"
       },
       "createTitle": "Create a collection",
       "createDescription": "Shopify generates the handle when it is left blank.",
-      "descriptionLabel": "Description (HTML)"
+      "descriptionLabel": "Description (HTML)",
+      "edit": "Edit",
+      "duplicate": "Duplicate",
+      "emptyHint": "Create a collection, or add products and conditions to an existing one.",
+      "source": {
+        "label": "Collection type",
+        "manualLabel": "Manual",
+        "automatedLabel": "Automated",
+        "manual": "Manual · {count} products",
+        "automated": "{match} of {count} conditions",
+        "partial": "{count} conditions only in Shopify admin"
+      },
+      "matchType": "Match",
+      "match": {
+        "ANY": "Any",
+        "ALL": "All"
+      },
+      "editor": {
+        "editTitle": "Edit collection"
+      },
+      "problem": {
+        "title": "A collection needs a title.",
+        "condition": "An automated collection needs at least one condition."
+      },
+      "unsupported": "This collection has {count} condition(s) MES cannot represent (variant price, inventory, and similar). Saving here changes only the title, handle, and description; edit the conditions in Shopify admin.",
+      "members": {
+        "add": "Add products",
+        "searchPlaceholder": "Search products",
+        "empty": "No products yet.",
+        "moveUp": "Move up",
+        "moveDown": "Move down"
+      },
+      "conditionsHint": "Values are comma separated. The match type decides whether any or all conditions must hold.",
+      "conditionFieldLabel": "Condition field",
+      "conditionValues": "Condition values",
+      "conditionValuesHint": "Shoes, Boots",
+      "addCondition": "Add condition",
+      "conditionField": {
+        "productType": "Product type",
+        "productTag": "Tag",
+        "productVendor": "Vendor",
+        "productTitle": "Title",
+        "productStatus": "Status"
+      },
+      "deleteTitle": "Delete {title}?",
+      "deleteDescription": "The collection is deleted in Shopify. Its products are not deleted.",
+      "save": "Save",
+      "cancel": "Cancel"
     },
     "inventory": {
       "title": "Inventory",
@@ -1753,10 +1935,47 @@
         "location": "Location",
         "available": "Available",
         "incoming": "Incoming",
-        "committed": "Committed"
+        "committed": "Committed",
+        "variant": "Variant",
+        "unavailable": "Unavailable",
+        "onHand": "On hand"
       },
       "delta": "Adjustment",
-      "adjust": "Apply adjustment"
+      "adjust": "Apply adjustment",
+      "search": "Search variants",
+      "lowStock": "Low stock only",
+      "emptyHint": "Choose a location, or clear the filters.",
+      "cost": "Unit cost",
+      "tracked": "Tracked",
+      "trackedYes": "Tracked",
+      "trackedNo": "Not tracked",
+      "editItem": "Item",
+      "adjustTitle": "Adjust {title}",
+      "adjustDescription": "An absolute quantity, or a delta against the current available quantity.",
+      "current": "Available now: {quantity}",
+      "mode": {
+        "label": "Adjustment",
+        "delta": "Add or remove",
+        "absolute": "Set absolute"
+      },
+      "absolute": "Absolute quantity",
+      "reasonLabel": "Reason",
+      "reason": {
+        "correction": "Correction",
+        "cycle_count_available": "Cycle count",
+        "damaged": "Damaged",
+        "movement_created": "Movement created",
+        "movement_updated": "Movement updated",
+        "received": "Received",
+        "quality_control": "Quality control",
+        "shrinkage": "Shrinkage"
+      },
+      "result": "New available quantity: {quantity}",
+      "apply": "Apply",
+      "itemTitle": "Inventory item for {title}",
+      "itemDescription": "The cost is per unit, and the tracked flag decides whether Shopify counts stock.",
+      "save": "Save",
+      "cancel": "Cancel"
     },
     "purchaseOrders": {
       "title": "Purchase orders",
@@ -1770,7 +1989,21 @@
         "origin": "Origin",
         "destination": "Destination",
         "items": "Lines"
-      }
+      },
+      "readOnlyTitle": "Managed in Shopify admin",
+      "emptyHint": "Purchase orders are created in Shopify admin; this view lists the ones the store returns.",
+      "orderedAt": "Ordered",
+      "open": "Open",
+      "detailTitle": "Purchase order {name}",
+      "close": "Close",
+      "lines": "Line items",
+      "linesEmpty": "This order has no line items.",
+      "line": {
+        "title": "Item",
+        "quantity": "Quantity"
+      },
+      "transfers": "Linked transfers",
+      "transfersEmpty": "No transfer is linked to this order yet."
     },
     "transfers": {
       "title": "Inventory transfers",
@@ -1782,7 +2015,8 @@
         "status": "Status",
         "origin": "Origin",
         "destination": "Destination",
-        "quantity": "Received"
+        "quantity": "Received",
+        "items": "Items"
       },
       "ready": "Mark ready",
       "cancel": "Cancel",
@@ -1790,7 +2024,45 @@
       "createDescription": "A transfer needs its inventory item, origin, and destination.",
       "inventoryItem": "Inventory item ID",
       "quantity": "Quantity",
-      "note": "Note"
+      "note": "Note",
+      "emptyHint": "Create a draft transfer to move stock between locations.",
+      "edit": "Edit",
+      "duplicate": "Duplicate",
+      "delete": "Delete",
+      "deleteTitle": "Delete {name}?",
+      "deleteDescription": "The draft transfer is deleted. No inventory moves.",
+      "save": "Save",
+      "editTitle": "Edit transfer",
+      "reference": "Reference",
+      "items": {
+        "label": "Items",
+        "empty": "No items yet.",
+        "add": "Add item",
+        "choose": "Choose a variant"
+      },
+      "problem": {
+        "items": "A transfer needs at least one item with a quantity.",
+        "locations": "Origin and destination must be different locations."
+      },
+      "scope": {
+        "title": "The store has not granted the transfer scopes",
+        "description": "Add read_inventory_transfers and write_inventory_transfers to the app's scopes, then reconnect the store in Shopify Stores."
+      },
+      "receive": {
+        "action": "Receive",
+        "title": "Receive {name}",
+        "description": "Split each line into accepted and rejected quantities.",
+        "shipment": "Shipment",
+        "line": "Line {number} · shipped {quantity}",
+        "accepted": "Accepted",
+        "rejected": "Rejected",
+        "overQuantity": "Accepted plus rejected cannot exceed the shipped quantity.",
+        "nothingReceived": "Receive or reject at least one unit.",
+        "noShipment": "This transfer has no shipment to receive yet. Ship it in Shopify admin first.",
+        "submit": "Receive",
+        "cancel": "Cancel"
+      },
+      "ship": "Ship"
     },
     "giftCards": {
       "title": "Gift cards",
@@ -1804,14 +2076,47 @@
         "code": "Code",
         "balance": "Balance",
         "initial": "Initial value",
-        "status": "Status"
+        "status": "Status",
+        "customer": "Customer"
       },
       "issueTitle": "Issue a gift card",
       "issueDescription": "The card is created in Shopify and its balance is read back.",
       "amount": "Amount",
       "currency": "Currency",
       "expiresOn": "Expires on",
-      "note": "Note"
+      "note": "Note",
+      "search": "Search gift cards",
+      "searchHint": "Code ending or customer",
+      "emptyHint": "Issue a gift card to see its balance and ledger here.",
+      "open": "Open",
+      "createdAt": "Created",
+      "redeemable": "Redeemable",
+      "customer": "Customer",
+      "customerEmail": "Customer email",
+      "detailTitle": "Gift card {code}",
+      "detailDescription": "The ledger lists every credit and debit the store recorded.",
+      "loading": "Loading the gift card…",
+      "ledger": {
+        "date": "Date",
+        "amount": "Amount",
+        "note": "Note",
+        "empty": "No transactions yet."
+      },
+      "edit": "Edit",
+      "credit": "Credit",
+      "debit": "Debit",
+      "creditTitle": "Credit the balance",
+      "debitTitle": "Debit the balance",
+      "deactivateConfirm": "The card stops being redeemable. Its remaining balance is not refunded.",
+      "save": "Save",
+      "cancel": "Cancel",
+      "close": "Close",
+      "code": "Code",
+      "codeHint": "Leave blank and Shopify generates the code; only its ending is readable afterwards.",
+      "codeOnceTitle": "Copy the code now",
+      "codeOnce": "The gift card code is {code}.",
+      "codeGenerated": "Shopify generated this card. Its code ending is {masked}; copy the full code from Shopify admin.",
+      "codeWarning": "This is the only time the code is shown here."
     },
     "segments": {
       "title": "Customer segments",
@@ -1969,7 +2274,9 @@
         "RETURN_FAILED": "Return failed",
         "INSPECTION_COMPLETE": "Inspection complete",
         "COMPLETED": "Completed",
-        "INVOICE_SENT": "Invoice sent"
+        "INVOICE_SENT": "Invoice sent",
+        "UNLISTED": "Unlisted",
+        "TRANSFERRED": "Transferred"
       },
       "exception": {
         "FRAUD_RISK": "Fraud risk",

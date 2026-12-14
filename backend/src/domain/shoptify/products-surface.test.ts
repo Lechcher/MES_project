@@ -16,6 +16,7 @@ import {
 } from "../../db/test-db";
 import { createContext } from "../../graphql/context";
 import { resetAdminCache } from "./admin";
+import { backfillProducts } from "./catalog";
 import { decodeTokenEncryptionKey, encryptToken } from "./core";
 import {
 	adjustGiftCard,
@@ -26,19 +27,29 @@ import {
 	createTransfer,
 	deactivateGiftCard,
 	deleteCollection,
+	deleteTransfer,
+	duplicateCollection,
+	duplicateTransfer,
 	getGiftCard,
 	getPurchaseOrder,
 	getTransfer,
 	issueGiftCard,
 	listCollections,
 	listGiftCards,
+	listInventoryGrid,
 	listLocations,
 	listPurchaseOrders,
 	listTransfers,
 	listVariantInventoryLevels,
 	markTransferReady,
+	receiveTransfer,
+	reorderCollectionProducts,
+	setInventoryQuantity,
 	setTransferItems,
+	shipTransfer,
 	updateCollection,
+	updateGiftCard,
+	updateInventoryItem,
 } from "./products-surface";
 
 const open: TestDatabase[] = [];
@@ -234,7 +245,7 @@ describe("collections", () => {
 			"shoptify.collection.delete",
 		]);
 		expect(seen.bodies[0]?.variables).toMatchObject({
-			input: { title: "Summer", descriptionHtml: "<p>Hot</p>" },
+			collection: { title: "Summer", descriptionHtml: "<p>Hot</p>" },
 		});
 	});
 
@@ -361,9 +372,18 @@ describe("purchase orders", () => {
 			currency: "USD",
 			orderedAt: "2026-12-01T00:00:00Z",
 			createdAt: "2026-12-01T00:00:00Z",
-			origin: { name: "Supplier" },
+			origin: { supplierName: "Supplier" },
 			destination: { name: "Main" },
 			lineItems: { nodes: [{ id: "li-1", title: "Lamp", totalQuantity: 10 }] },
+			transfers: {
+				nodes: [
+					{
+						id: "gid://shopify/InventoryTransfer/9",
+						name: "TR-9",
+						status: "RECEIVED",
+					},
+				],
+			},
 		};
 		const fetchImpl = transport((body) =>
 			body.query?.includes("query PurchaseOrders")
@@ -390,6 +410,13 @@ describe("purchase orders", () => {
 			node.id,
 		);
 		expect(one?.status).toBe("DRAFT");
+		expect(one?.transfers).toEqual([
+			{
+				id: "gid://shopify/InventoryTransfer/9",
+				name: "TR-9",
+				status: "RECEIVED",
+			},
+		]);
 	});
 });
 
@@ -599,8 +626,16 @@ describe("gift cards", () => {
 			}
 			if (body.query?.includes("GiftCardCredit")) {
 				return {
-					data: { giftCardCredit: { giftCard: cardNode, userErrors: [] } },
+					data: {
+						giftCardCredit: {
+							giftCardCreditTransaction: { id: "txn-1" },
+							userErrors: [],
+						},
+					},
 				};
+			}
+			if (body.query?.includes("query GiftCard(")) {
+				return { data: { giftCard: cardNode } };
 			}
 			return {
 				data: {
@@ -646,5 +681,581 @@ describe("gift cards", () => {
 		expect(
 			(await db.select().from(systemAuditLogs)).length,
 		).toBeGreaterThanOrEqual(3);
+	});
+});
+
+describe("collection sources and order", () => {
+	test("saves automated conditions with the source match type", async () => {
+		const { ctx, storeId } = await setup();
+		const seen: Seen = { bodies: [] };
+		const node = {
+			...collectionNode,
+			sources: [
+				{
+					id: "gid://shopify/CollectionConditionsSource/1",
+					targetType: "PRODUCTS",
+					description: null,
+					inclusion: {
+						matchType: "ANY",
+						conditions: [
+							{
+								__typename: "CollectionSourceInclusionConditionProductType",
+								id: "gid://shopify/CollectionSourceInclusionConditionProductType/1",
+								relation: "EQUALS",
+								values: ["Shoes"],
+							},
+							{
+								__typename: "CollectionSourceInclusionConditionProductVendor",
+								id: "gid://shopify/CollectionSourceInclusionConditionProductVendor/2",
+								relation: "EQUALS",
+								values: ["Acme"],
+							},
+						],
+						selections: { nodes: [] },
+					},
+				},
+			],
+		};
+		const fetchImpl = transport((body) => {
+			if (body.query?.includes("CollectionCreate")) {
+				return {
+					data: { collectionCreate: { collection: node, userErrors: [] } },
+				};
+			}
+			return { data: {} };
+		}, seen);
+
+		const created = await createCollection(
+			ctx,
+			{
+				storeId,
+				title: "Sale",
+				matchType: "ANY",
+				conditions: [
+					{ field: "productType", values: ["Shoes"], relation: "EQUALS" },
+					{ field: "productVendor", values: ["Acme"], relation: "EQUALS" },
+				],
+			},
+			{ fetchImpl },
+		);
+		expect(created.sourceType).toBe("AUTOMATED");
+		expect(created.sources[0]?.conditions).toEqual([
+			{ id: node.sources[0].inclusion.conditions[0].id, field: "productType", relation: "EQUALS", values: ["Shoes"] },
+			{ id: node.sources[0].inclusion.conditions[1].id, field: "productVendor", relation: "EQUALS", values: ["Acme"] },
+		]);
+		expect(seen.bodies[0]?.variables).toMatchObject({
+			collection: {
+				sources: [
+					{
+						source: {
+							targetType: "PRODUCTS",
+							inclusion: {
+								matchType: "ANY",
+								conditions: [
+									{
+										productType: {
+											relation: "EQUALS",
+											values: ["Shoes"],
+											matchType: "ANY",
+										},
+									},
+									{
+										productVendor: {
+											relation: "EQUALS",
+											values: ["Acme"],
+											matchType: "ANY",
+										},
+									},
+								],
+							},
+						},
+					},
+				],
+			},
+		});
+	});
+
+	test("reorders membership and duplicates a collection", async () => {
+		const { ctx, storeId } = await setup();
+		const seen: Seen = { bodies: [] };
+		const fetchImpl = transport((body) => {
+			if (body.query?.includes("CollectionReorder")) {
+				return {
+					data: {
+						collectionReorderProducts: {
+							job: { id: "job-1", done: true },
+							userErrors: [],
+						},
+					},
+				};
+			}
+			return {
+				data: {
+					collectionDuplicate: {
+						collection: { ...collectionNode, id: "gid://shopify/Collection/2" },
+						userErrors: [],
+					},
+				},
+			};
+		}, seen);
+		await reorderCollectionProducts(
+			ctx,
+			{
+				storeId,
+				id: collectionNode.id,
+				moves: [
+					{ id: "gid://shopify/Product/1", newPosition: 2 },
+					{ id: "gid://shopify/Product/2", newPosition: 1 },
+				],
+			},
+			{ fetchImpl },
+		);
+		const copy = await duplicateCollection(
+			ctx,
+			{ storeId, id: collectionNode.id, newTitle: "Summer copy" },
+			{ fetchImpl },
+		);
+		expect(copy.title).toBe("Summer");
+		expect(seen.bodies[0]?.variables).toMatchObject({
+			moves: [
+				{ id: "gid://shopify/Product/1", newPosition: 2 },
+				{ id: "gid://shopify/Product/2", newPosition: 1 },
+			],
+		});
+		expect(seen.bodies[1]?.variables).toMatchObject({
+			input: { collectionId: collectionNode.id, newTitle: "Summer copy" },
+		});
+	});
+});
+
+describe("inventory grid", () => {
+	const gridNode = {
+		id: "gid://shopify/ProductVariant/1",
+		sku: "TEE-S",
+		product: { id: "gid://shopify/Product/1", title: "Tee" },
+		inventoryItem: {
+			id: "gid://shopify/InventoryItem/1",
+			tracked: true,
+			unitCost: { amount: "6.00" },
+			inventoryLevel: {
+				quantities: [
+					{ name: "available", quantity: 3 },
+					{ name: "committed", quantity: 2 },
+					{ name: "on_hand", quantity: 8 },
+					{ name: "incoming", quantity: 5 },
+				],
+			},
+		},
+	};
+
+	test("maps the five quantities and derives unavailable stock", async () => {
+		const { db, config, storeId } = await setup();
+		const page = await listInventoryGrid(
+			{ db, config, fetchImpl: transport(() => ({ data: { productVariants: { nodes: [gridNode], pageInfo: { hasNextPage: false, endCursor: null } } } })) },
+			{ storeId, locationId: "loc-1", lowStock: true, search: "tee" },
+		);
+		expect(page.nodes[0]).toEqual({
+			variantId: "gid://shopify/ProductVariant/1",
+			productId: "gid://shopify/Product/1",
+			productTitle: "Tee",
+			sku: "TEE-S",
+			inventoryItemId: "gid://shopify/InventoryItem/1",
+			tracked: true,
+			unitCost: 600,
+			available: 3,
+			committed: 2,
+			onHand: 8,
+			incoming: 5,
+			unavailable: 5,
+		});
+	});
+
+	test("sets an absolute quantity with a reason and edits the item", async () => {
+		const { ctx, storeId } = await setup();
+		const seen: Seen = { bodies: [] };
+		const fetchImpl = transport((body) => {
+			if (body.query?.includes("SetQuantities")) {
+				return { data: { inventorySetQuantities: { userErrors: [] } } };
+			}
+			return {
+				data: {
+					inventoryItemUpdate: {
+						inventoryItem: { id: "gid://shopify/InventoryItem/1" },
+						userErrors: [],
+					},
+				},
+			};
+		}, seen);
+		await setInventoryQuantity(
+			ctx,
+			{
+				storeId,
+				inventoryItemId: "gid://shopify/InventoryItem/1",
+				locationId: "loc-1",
+				quantity: 12,
+				reason: "cycle_count_available",
+			},
+			{ fetchImpl },
+		);
+		await updateInventoryItem(
+			ctx,
+			{
+				storeId,
+				inventoryItemId: "gid://shopify/InventoryItem/1",
+				unitCost: 999,
+				tracked: false,
+			},
+			{ fetchImpl },
+		);
+		expect(seen.bodies[0]?.variables).toMatchObject({
+			input: {
+				name: "available",
+				reason: "cycle_count_available",
+				quantities: [
+					{
+						inventoryItemId: "gid://shopify/InventoryItem/1",
+						locationId: "loc-1",
+						quantity: 12,
+					},
+				],
+			},
+		});
+		expect(typeof seen.bodies[0]?.variables?.key).toBe("string");
+		expect(seen.bodies[1]?.variables).toMatchObject({
+			id: "gid://shopify/InventoryItem/1",
+			input: { cost: "9.99", tracked: false },
+		});
+	});
+});
+
+describe("transfer shipments", () => {
+	const shipmentNode = {
+		id: "gid://shopify/InventoryShipment/1",
+		status: "IN_TRANSIT",
+		dateReceived: null,
+		lineItemTotalQuantity: 4,
+		totalReceivedQuantity: 1,
+		totalRejectedQuantity: 0,
+		lineItems: {
+			nodes: [
+				{
+					id: "line-1",
+					quantity: 4,
+					acceptedQuantity: 1,
+					rejectedQuantity: 0,
+					unreceivedQuantity: 3,
+				},
+			],
+		},
+	};
+	const transferNode = {
+		id: "gid://shopify/InventoryTransfer/1",
+		name: "TR-1",
+		status: "IN_TRANSIT",
+		totalQuantity: 4,
+		receivedQuantity: 1,
+		createdAt: "2026-12-02T00:00:00Z",
+		origin: { name: "Main" },
+		destination: { name: "Warehouse" },
+		shipments: { nodes: [shipmentNode] },
+		lineItems: {
+			nodes: [
+				{
+					id: "li-1",
+					title: "Lamp",
+					totalQuantity: 4,
+					inventoryItem: { id: "gid://shopify/InventoryItem/1" },
+				},
+			],
+		},
+	};
+
+	test("duplicates and deletes a transfer", async () => {
+		const { ctx, storeId } = await setup();
+		const seen: Seen = { bodies: [] };
+		const fetchImpl = transport((body) => {
+			if (body.query?.includes("TransferDuplicate")) {
+				return {
+					data: {
+						inventoryTransferDuplicate: {
+							inventoryTransfer: { ...transferNode, status: "DRAFT" },
+							userErrors: [],
+						},
+					},
+				};
+			}
+			return {
+				data: {
+					inventoryTransferDelete: { deletedId: transferNode.id, userErrors: [] },
+				},
+			};
+		}, seen);
+		const copy = await duplicateTransfer(
+			ctx,
+			{ storeId, id: transferNode.id },
+			{ fetchImpl },
+		);
+		expect(copy.status).toBe("DRAFT");
+		expect(
+			await deleteTransfer(ctx, { storeId, id: transferNode.id }, { fetchImpl }),
+		).toBe(true);
+	});
+
+	test("ships a ready transfer by creating and dispatching its shipment", async () => {
+		const { ctx, storeId } = await setup();
+		const seen: Seen = { bodies: [] };
+		const ready = {
+			...transferNode,
+			status: "READY_TO_SHIP",
+			shipments: { nodes: [] },
+			lineItems: {
+				nodes: [
+					{
+						id: "li-1",
+						title: "Lamp",
+						totalQuantity: 2,
+						shippableQuantity: 2,
+						shippedQuantity: 0,
+						inventoryItem: { id: "gid://shopify/InventoryItem/1" },
+					},
+				],
+			},
+		};
+		const shipped = {
+			...ready,
+			status: "IN_PROGRESS",
+			shipments: { nodes: [{ ...shipmentNode, id: "ship-1" }] },
+		};
+		let reads = 0;
+		const fetchImpl = transport((body) => {
+			if (body.query?.includes("ShipmentCreate")) {
+				return {
+					data: {
+						inventoryShipmentCreate: {
+							inventoryShipment: { id: "ship-1", status: "DRAFT" },
+							userErrors: [],
+						},
+					},
+				};
+			}
+			if (body.query?.includes("ShipmentTransit")) {
+				return {
+					data: {
+						inventoryShipmentMarkInTransit: {
+							inventoryShipment: { id: "ship-1", status: "IN_TRANSIT" },
+							userErrors: [],
+						},
+					},
+				};
+			}
+			reads += 1;
+			return { data: { inventoryTransfer: reads === 1 ? ready : shipped } };
+		}, seen);
+
+		const result = await shipTransfer(ctx, { storeId, id: ready.id }, { fetchImpl });
+		expect(result.status).toBe("IN_PROGRESS");
+		const create = seen.bodies.find((body) => body.query?.includes("ShipmentCreate"));
+		expect(create?.variables).toMatchObject({
+			input: {
+				movementId: ready.id,
+				lineItems: [
+					{ inventoryItemId: "gid://shopify/InventoryItem/1", quantity: 2 },
+				],
+			},
+		});
+		expect(typeof create?.variables?.key).toBe("string");
+		const transit = seen.bodies.find((body) => body.query?.includes("ShipmentTransit"));
+		expect(transit?.variables).toMatchObject({ id: "ship-1" });
+	});
+
+	test("receives a shipment line by line", async () => {
+		const { ctx, storeId } = await setup();
+		const seen: Seen = { bodies: [] };
+		const fetchImpl = transport((body) => {
+			if (body.query?.includes("ShipmentReceive")) {
+				return {
+					data: {
+						inventoryShipmentReceive: {
+							inventoryShipment: { id: shipmentNode.id },
+							userErrors: [],
+						},
+					},
+				};
+			}
+			return { data: { inventoryTransfer: transferNode } };
+		}, seen);
+		const received = await receiveTransfer(
+			ctx,
+			{
+				storeId,
+				transferId: transferNode.id,
+				shipmentId: shipmentNode.id,
+				lines: [
+					{ shipmentLineItemId: "line-1", quantity: 2, reason: "ACCEPTED" },
+					{ shipmentLineItemId: "line-1", quantity: 1, reason: "REJECTED" },
+				],
+			},
+			{ fetchImpl },
+		);
+		expect(received.shipments[0]?.lineItems[0]?.unreceivedQuantity).toBe(3);
+		expect(seen.bodies[0]?.variables).toMatchObject({
+			id: shipmentNode.id,
+			lineItems: [
+				{ shipmentLineItemId: "line-1", quantity: 2, reason: "ACCEPTED" },
+				{ shipmentLineItemId: "line-1", quantity: 1, reason: "REJECTED" },
+			],
+		});
+	});
+});
+
+describe("gift card updates", () => {
+	const cardNode = {
+		id: "gid://shopify/GiftCard/1",
+		maskedCode: "••••ABCD",
+		lastCharacters: "ABCD",
+		enabled: true,
+		isRedeemable: true,
+		expiresOn: "2027-01-01",
+		note: "Birthday",
+		createdAt: "2026-12-03T00:00:00Z",
+		balance: { amount: "50.00", currencyCode: "USD" },
+		initialValue: { amount: "50.00", currencyCode: "USD" },
+		customer: { id: "gid://shopify/Customer/1", displayName: "Ana", email: "ana@example.com" },
+	};
+
+	test("updates note, expiry, and customer, then debits with a ledger note", async () => {
+		const { ctx, storeId } = await setup();
+		const seen: Seen = { bodies: [] };
+		const fetchImpl = transport((body) => {
+			if (body.query?.includes("query GiftCardCustomer")) {
+				return { data: { customers: { nodes: [{ id: "gid://shopify/Customer/1" }] } } };
+			}
+			if (body.query?.includes("GiftCardUpdate")) {
+				return {
+					data: { giftCardUpdate: { giftCard: cardNode, userErrors: [] } },
+				};
+			}
+			if (body.query?.includes("GiftCardDebit")) {
+				return {
+					data: {
+						giftCardDebit: {
+							giftCardDebitTransaction: { id: "txn-2" },
+							userErrors: [],
+						},
+					},
+				};
+			}
+			return { data: { giftCard: cardNode } };
+		}, seen);
+		const updated = await updateGiftCard(
+			ctx,
+			{
+				storeId,
+				id: cardNode.id,
+				note: "Birthday",
+				expiresOn: "2027-01-01",
+				customerEmail: "ana@example.com",
+			},
+			{ fetchImpl },
+		);
+		expect(updated.note).toBe("Birthday");
+		expect(updated.customer?.displayName).toBe("Ana");
+		const debited = await adjustGiftCard(
+			ctx,
+			{
+				storeId,
+				id: cardNode.id,
+				amount: 1000,
+				currency: "USD",
+				mode: "debit",
+				note: "Damaged",
+			},
+			{ fetchImpl },
+		);
+		expect(debited.balance).toBe(5000);
+		expect(seen.bodies[0]?.variables).toMatchObject({
+			query: "email:ana@example.com",
+		});
+		const update = seen.bodies.find((body) => body.query?.includes("GiftCardUpdate"));
+		expect(update?.variables).toMatchObject({
+			id: cardNode.id,
+			input: {
+				note: "Birthday",
+				expiresOn: "2027-01-01",
+				customerId: "gid://shopify/Customer/1",
+			},
+		});
+		const debit = seen.bodies.find((body) => body.query?.includes("GiftCardDebit"));
+		expect(debit?.variables).toMatchObject({
+			input: {
+				debitAmount: { amount: "10.00", currencyCode: "USD" },
+				note: "Damaged",
+			},
+		});
+	});
+});
+
+describe("catalog backfill", () => {
+	test("pages the store's products into the mirror through the webhook ingest", async () => {
+		const { db, storeId, config } = await setup();
+		const pageFor = (after: string | null) =>
+			after === null
+				? {
+						data: {
+							products: {
+								nodes: [
+									{
+										id: "gid://shopify/Product/1",
+										title: "Lamp",
+										status: "ACTIVE",
+										variants: {
+											nodes: [
+												{ id: "gid://shopify/ProductVariant/1", sku: "LAMP", price: "19.99", inventoryQuantity: 4 },
+											],
+										},
+									},
+								],
+								pageInfo: { hasNextPage: true, endCursor: "c1" },
+							},
+						},
+					}
+				: {
+						data: {
+							products: {
+								nodes: [
+									{
+										id: "gid://shopify/Product/2",
+										title: "Mug",
+										status: "DRAFT",
+										variants: {
+											nodes: [
+												{ id: "gid://shopify/ProductVariant/2", sku: "MUG-1", price: "9.00", inventoryQuantity: 1 },
+												{ id: "gid://shopify/ProductVariant/3", sku: "MUG-2", price: "9.00", inventoryQuantity: 1 },
+											],
+										},
+									},
+								],
+								pageInfo: { hasNextPage: false, endCursor: null },
+							},
+						},
+					};
+		const fetchImpl = transport((body) =>
+			pageFor((body.variables?.after as string | null) ?? null),
+		);
+
+		const result = await backfillProducts({ db, config, fetchImpl }, storeId);
+		expect(result).toEqual({ products: 2, variants: 3 });
+		const products = await db.select().from(shoptifyProducts);
+		expect(products.map((product) => product.title).sort()).toEqual([
+			"Lamp",
+			"Mug",
+		]);
+		const variants = await db.select().from(shoptifyVariants);
+		expect(variants.length).toBe(3);
+
+		// A second run is idempotent.
+		const again = await backfillProducts({ db, config, fetchImpl }, storeId);
+		expect(again).toEqual({ products: 2, variants: 3 });
+		expect((await db.select().from(shoptifyProducts)).length).toBe(2);
 	});
 });

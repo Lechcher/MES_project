@@ -50,6 +50,7 @@ const LABEL_CODES: Record<string, readonly string[]> = {
     "CANCELED",
     "READY_TO_SHIP",
     "RECEIVED",
+    "TRANSFERRED",
     "CLOSED",
     "ORDERED",
     "FAILED",

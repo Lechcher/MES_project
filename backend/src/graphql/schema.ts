@@ -1852,19 +1852,156 @@ export const typeDefs = /* GraphQL */ `
     title: String!
   }
 
+  type ShoptifyCollectionSource {
+    id: String!
+    targetType: String!
+    description: String
+    matchType: String
+    conditionCount: Int!
+    productIds: [String!]!
+    conditions: [ShoptifyCollectionCondition!]!
+  }
+
+  type ShoptifyCollectionCondition {
+    id: String!
+    # productType | productTag | productVendor | productTitle | productStatus
+    field: String!
+    relation: String!
+    values: [String!]!
+  }
+
   type ShoptifyCollection {
     id: String!
     title: String!
     handle: String!
     descriptionHtml: String
+    sortOrder: String
     productCount: Int!
     products: [ShoptifyCollectionProductRef!]!
+    sources: [ShoptifyCollectionSource!]!
+    # MANUAL when the product source has no conditions, AUTOMATED otherwise.
+    sourceType: String
     updatedAt: DateTime
   }
 
   type ShoptifyCollectionConnection {
     nodes: [ShoptifyCollection!]!
     pageInfo: ShoptifyPageInfo!
+  }
+
+  type ShoptifyProductSummary {
+    id: String!
+    title: String!
+    handle: String!
+    status: String!
+    vendor: String
+    productType: String
+    tags: [String!]!
+    totalInventory: Int!
+    createdAt: DateTime
+    updatedAt: DateTime
+  }
+
+  type ShoptifyProductSummaryConnection {
+    nodes: [ShoptifyProductSummary!]!
+    pageInfo: ShoptifyPageInfo!
+  }
+
+  type ShoptifyOptionValue {
+    name: String!
+    value: String!
+  }
+
+  type ShoptifyProductOption {
+    id: String!
+    name: String!
+    position: Int!
+    values: [String!]!
+  }
+
+  type ShoptifyProductVariant {
+    id: String!
+    title: String!
+    sku: String
+    barcode: String
+    # Minor units in "currency".
+    price: Int!
+    compareAtPrice: Int
+    unitCost: Int
+    tracked: Boolean!
+    inventoryPolicy: String!
+    inventoryQuantity: Int!
+    inventoryItemId: String
+    optionValues: [ShoptifyOptionValue!]!
+  }
+
+  type ShoptifyProductMedia {
+    id: String!
+    alt: String
+    mediaContentType: String!
+    url: String
+  }
+
+  type ShoptifyProductDetail {
+    id: String!
+    title: String!
+    handle: String!
+    status: String!
+    vendor: String
+    productType: String
+    tags: [String!]!
+    totalInventory: Int!
+    createdAt: DateTime
+    updatedAt: DateTime
+    descriptionHtml: String
+    options: [ShoptifyProductOption!]!
+    variants: [ShoptifyProductVariant!]!
+    media: [ShoptifyProductMedia!]!
+    collections: [ShoptifyCollectionProductRef!]!
+  }
+
+  type ShoptifyInventoryGridRow {
+    variantId: String!
+    productId: String!
+    productTitle: String!
+    sku: String
+    inventoryItemId: String
+    tracked: Boolean!
+    unitCost: Int
+    available: Int!
+    committed: Int!
+    onHand: Int!
+    incoming: Int!
+    unavailable: Int!
+  }
+
+  type ShoptifyInventoryGridConnection {
+    nodes: [ShoptifyInventoryGridRow!]!
+    pageInfo: ShoptifyPageInfo!
+  }
+
+  type ShoptifyProductImportRowError {
+    line: Int!
+    message: String!
+  }
+
+  type ShoptifyProductImportStatus {
+    id: String!
+    status: String!
+    errorCode: String
+    objectCount: Int!
+    succeeded: Int
+    failed: [ShoptifyProductImportRowError!]!
+  }
+
+  type ShoptifyProductImportStart {
+    operationId: String!
+    rows: Int!
+  }
+
+  type ShoptifyCatalogSyncResult {
+    products: Int!
+    variants: Int!
   }
 
   type ShoptifyLocation {
@@ -1904,6 +2041,14 @@ export const typeDefs = /* GraphQL */ `
     originName: String
     destinationName: String
     lineItems: [ShoptifyPurchaseOrderLineItem!]!
+    # Transfers the store links to the order, by name and status.
+    transfers: [ShoptifyPurchaseOrderTransfer!]!
+  }
+
+  type ShoptifyPurchaseOrderTransfer {
+    id: String!
+    name: String!
+    status: String!
   }
 
   type ShoptifyPurchaseOrderConnection {
@@ -1916,6 +2061,28 @@ export const typeDefs = /* GraphQL */ `
     title: String!
     inventoryItemId: String
     totalQuantity: Int!
+    # Units still available to add to a shipment.
+    shippableQuantity: Int!
+    # Units already shipped on this transfer.
+    shippedQuantity: Int!
+  }
+
+  type ShoptifyTransferShipmentLine {
+    id: String!
+    quantity: Int!
+    acceptedQuantity: Int!
+    rejectedQuantity: Int!
+    unreceivedQuantity: Int!
+  }
+
+  type ShoptifyTransferShipment {
+    id: String!
+    status: String!
+    dateReceived: DateTime
+    totalQuantity: Int!
+    receivedQuantity: Int!
+    rejectedQuantity: Int!
+    lineItems: [ShoptifyTransferShipmentLine!]!
   }
 
   type ShoptifyTransfer {
@@ -1927,6 +2094,10 @@ export const typeDefs = /* GraphQL */ `
     createdAt: DateTime
     originName: String
     destinationName: String
+    note: String
+    tags: [String!]!
+    referenceName: String
+    shipments: [ShoptifyTransferShipment!]!
     lineItems: [ShoptifyTransferLineItem!]!
   }
 
@@ -1944,6 +2115,12 @@ export const typeDefs = /* GraphQL */ `
     note: String
   }
 
+  type ShoptifyGiftCardCustomer {
+    id: String!
+    displayName: String
+    email: String
+  }
+
   type ShoptifyGiftCard {
     id: String!
     maskedCode: String!
@@ -1955,6 +2132,8 @@ export const typeDefs = /* GraphQL */ `
     initialValue: Int!
     currency: String!
     expiresOn: String
+    note: String
+    customer: ShoptifyGiftCardCustomer
     createdAt: DateTime
     transactions: [ShoptifyGiftCardTransaction!]!
   }
@@ -2181,11 +2360,24 @@ export const typeDefs = /* GraphQL */ `
     dueDate: String
   }
 
+  input ShoptifyCollectionConditionInput {
+    # productType | productTag | productVendor | productTitle | productStatus
+    field: String!
+    values: [String!]!
+    relation: String
+  }
+
   input ShoptifyCollectionInput {
     storeId: ID!
     title: String!
     handle: String
     descriptionHtml: String
+    sortOrder: String
+    # Manual selection: the products the collection holds.
+    productIds: [ID!]
+    # Automated conditions; when present they replace the manual selection.
+    conditions: [ShoptifyCollectionConditionInput!]
+    matchType: String
   }
 
   input ShoptifyCollectionUpdateInput {
@@ -2194,6 +2386,21 @@ export const typeDefs = /* GraphQL */ `
     title: String!
     handle: String
     descriptionHtml: String
+    sortOrder: String
+    productIds: [ID!]
+    conditions: [ShoptifyCollectionConditionInput!]
+    matchType: String
+  }
+
+  input ShoptifyCollectionReorderInput {
+    storeId: ID!
+    id: ID!
+    moves: [ShoptifyMoveInput!]!
+  }
+
+  input ShoptifyMoveInput {
+    id: ID!
+    newPosition: Int!
   }
 
   input ShoptifyCollectionProductsInput {
@@ -2203,28 +2410,133 @@ export const typeDefs = /* GraphQL */ `
     mode: ShoptifyCollectionProductMode!
   }
 
+  input ShoptifyOptionValueInput {
+    name: String!
+    value: String!
+  }
+
+  input ShoptifyProductOptionInput {
+    name: String!
+    values: [String!]!
+  }
+
+  input ShoptifyProductVariantInput {
+    id: ID
+    optionValues: [ShoptifyOptionValueInput!]!
+    # Minor units in "currency".
+    price: Int!
+    compareAtPrice: Int
+    sku: String
+    barcode: String
+    unitCost: Int
+    tracked: Boolean
+    inventoryPolicy: String
+    # Absolute available quantity at locationId; used on create.
+    quantity: Int
+  }
+
+  input ShoptifyProductImageInput {
+    url: String!
+    alt: String
+  }
+
   input ShoptifyProductCreateInput {
     storeId: ID!
     title: String!
     handle: String
     descriptionHtml: String
-    # DRAFT, ACTIVE, or ARCHIVED; defaults to DRAFT.
+    # ACTIVE, DRAFT, ARCHIVED, or UNLISTED; defaults to DRAFT.
     status: String
+    vendor: String
+    productType: String
+    tags: [String!]
+    options: [ShoptifyProductOptionInput!]
+    variants: [ShoptifyProductVariantInput!]
+    media: [ShoptifyProductImageInput!]
+    locationId: ID
   }
 
   input ShoptifyProductUpdateInput {
     storeId: ID!
     # Shopify product GID, as returned by the catalog board.
     id: ID!
-    title: String
+    title: String!
     handle: String
     descriptionHtml: String
     status: String
+    vendor: String
+    productType: String
+    tags: [String!]
+    options: [ShoptifyProductOptionInput!]
+    variants: [ShoptifyProductVariantInput!]
+    media: [ShoptifyProductImageInput!]
+    removeMediaIds: [ID!]
+    locationId: ID
   }
 
   input ShoptifyProductDeleteInput {
     storeId: ID!
     id: ID!
+  }
+
+  input ShoptifyProductDuplicateInput {
+    storeId: ID!
+    id: ID!
+    newTitle: String
+  }
+
+  input ShoptifyProductImportInput {
+    storeId: ID!
+    csv: String!
+  }
+
+  input ShoptifyProductViewFilter {
+    status: String
+    productType: String
+    vendor: String
+    tag: String
+    lowStock: Boolean
+    search: String
+  }
+
+  input ShoptifyInventorySetInput {
+    storeId: ID!
+    inventoryItemId: ID!
+    locationId: ID!
+    quantity: Int!
+    changeFromQuantity: Int
+    reason: String
+  }
+
+  input ShoptifyInventoryItemInput {
+    storeId: ID!
+    inventoryItemId: ID!
+    unitCost: Int
+    tracked: Boolean
+  }
+
+  input ShoptifyTransferReceiveLineInput {
+    shipmentLineItemId: ID!
+    quantity: Int!
+    # ACCEPTED, REJECTED, or CANCELED
+    reason: String!
+  }
+
+  input ShoptifyTransferReceiveInput {
+    storeId: ID!
+    transferId: ID!
+    shipmentId: ID!
+    lines: [ShoptifyTransferReceiveLineInput!]!
+    dateReceived: String
+  }
+
+  input ShoptifyGiftCardUpdateInput {
+    storeId: ID!
+    id: ID!
+    note: String
+    expiresOn: String
+    # The customer's email; the store resolves it to the customer.
+    customerEmail: String
   }
 
   input ShoptifyInventoryAdjustInput {
@@ -2273,6 +2585,8 @@ export const typeDefs = /* GraphQL */ `
     note: String
     # YYYY-MM-DD, as Shopify expects.
     expiresOn: String
+    # The customer's email; the store resolves it to the customer.
+    customerEmail: String
   }
 
   input ShoptifyGiftCardAdjustInput {
@@ -2282,6 +2596,7 @@ export const typeDefs = /* GraphQL */ `
     amount: Int!
     currency: String!
     mode: ShoptifyGiftCardAdjustMode!
+    note: String
   }
 
   input ShoptifySegmentInput {
@@ -2477,6 +2792,28 @@ export const typeDefs = /* GraphQL */ `
       offset: Int = 0
       limit: Int = 20
     ): ShoptifyProductConnection!
+    # Live reads scoped to one store (the admin views).
+    shoptifyStoreProducts(
+      storeId: ID!
+      filter: ShoptifyProductViewFilter
+      first: Int = 25
+      after: String
+      sortKey: String
+      reverse: Boolean
+    ): ShoptifyProductSummaryConnection!
+    shoptifyProduct(storeId: ID!, id: ID!): ShoptifyProductDetail
+    shoptifyInventoryGrid(
+      storeId: ID!
+      locationId: ID!
+      search: String
+      lowStock: Boolean
+      first: Int = 25
+      after: String
+    ): ShoptifyInventoryGridConnection!
+    shoptifyProductImportStatus(
+      storeId: ID!
+      operationId: ID!
+    ): ShoptifyProductImportStatus!
     shoptifyCustomers(
       filter: ShoptifyCustomerFilter
       offset: Int = 0
@@ -2710,20 +3047,41 @@ export const typeDefs = /* GraphQL */ `
     shoptifyCollectionSetProducts(
       input: ShoptifyCollectionProductsInput!
     ): ShoptifyCollection!
-    shoptifyProductCreate(input: ShoptifyProductCreateInput!): ShoptifyProduct!
-    shoptifyProductUpdate(input: ShoptifyProductUpdateInput!): ShoptifyProduct!
+    shoptifyCollectionDuplicate(
+      storeId: ID!
+      id: ID!
+      newTitle: String
+    ): ShoptifyCollection!
+    shoptifyCollectionReorder(
+      input: ShoptifyCollectionReorderInput!
+    ): Boolean!
+    shoptifyProductCreate(input: ShoptifyProductCreateInput!): ShoptifyProductDetail!
+    shoptifyProductUpdate(input: ShoptifyProductUpdateInput!): ShoptifyProductDetail!
     shoptifyProductDelete(input: ShoptifyProductDeleteInput!): Boolean!
+    shoptifyProductDuplicate(
+      input: ShoptifyProductDuplicateInput!
+    ): ShoptifyProductSummary!
+    shoptifyProductImport(input: ShoptifyProductImportInput!): ShoptifyProductImportStart!
+    shoptifyCatalogSync(storeId: ID!): ShoptifyCatalogSyncResult!
     shoptifyAdjustInventory(
       input: ShoptifyInventoryAdjustInput!
     ): ShoptifyVariantInventory!
+    shoptifyInventorySet(input: ShoptifyInventorySetInput!): Boolean!
+    shoptifyInventoryItemUpdate(input: ShoptifyInventoryItemInput!): Boolean!
     shoptifyTransferCreate(input: ShoptifyTransferCreateInput!): ShoptifyTransfer!
     shoptifyTransferSetItems(input: ShoptifyTransferItemsInput!): ShoptifyTransfer!
     shoptifyTransferEdit(input: ShoptifyTransferEditInput!): ShoptifyTransfer!
     shoptifyTransferReady(storeId: ID!, id: ID!): ShoptifyTransfer!
+    # Creates the transfer's shipment and marks it in transit.
+    shoptifyTransferShip(storeId: ID!, id: ID!): ShoptifyTransfer!
     shoptifyTransferCancel(storeId: ID!, id: ID!): ShoptifyTransfer!
+    shoptifyTransferDuplicate(storeId: ID!, id: ID!): ShoptifyTransfer!
+    shoptifyTransferDelete(storeId: ID!, id: ID!): Boolean!
+    shoptifyTransferReceive(input: ShoptifyTransferReceiveInput!): ShoptifyTransfer!
     shoptifyGiftCardIssue(input: ShoptifyGiftCardIssueInput!): ShoptifyGiftCard!
     shoptifyGiftCardDeactivate(storeId: ID!, id: ID!): ShoptifyGiftCard!
     shoptifyGiftCardAdjust(input: ShoptifyGiftCardAdjustInput!): ShoptifyGiftCard!
+    shoptifyGiftCardUpdate(input: ShoptifyGiftCardUpdateInput!): ShoptifyGiftCard!
     shoptifySegmentCreate(input: ShoptifySegmentInput!): ShoptifySegment!
     shoptifySegmentUpdate(input: ShoptifySegmentUpdateInput!): ShoptifySegment!
     shoptifySegmentDelete(storeId: ID!, id: ID!): Boolean!

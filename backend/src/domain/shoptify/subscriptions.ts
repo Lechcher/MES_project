@@ -13,7 +13,7 @@
 import type { AppConfig } from "../../config";
 import type { DatabaseHandle } from "../../db";
 import { evaluateRules } from "./automation";
-import { ingestProductWebhook } from "./catalog";
+import { deleteProductWebhook, ingestProductWebhook } from "./catalog";
 import { refreshCustomerForOrder } from "./customers";
 import { commerceEvent, NOTIFICATION_TOPICS, notifyCommerce } from "./notify";
 import {
@@ -111,6 +111,14 @@ export function wireShoptifySubscriptions(
 	unsubscribes.push(
 		events.on("webhook.products/update", async (event) => {
 			await ingestProductWebhook(db, {
+				shopDomain: event.shopDomain,
+				payload: event.payload,
+			});
+		}),
+	);
+	unsubscribes.push(
+		events.on("webhook.products/delete", async (event) => {
+			await deleteProductWebhook(db, {
 				shopDomain: event.shopDomain,
 				payload: event.payload,
 			});

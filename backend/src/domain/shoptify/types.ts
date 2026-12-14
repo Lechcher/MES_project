@@ -59,6 +59,7 @@ export const SHOPTIFY_WEBHOOK_TOPICS = [
 	"fulfillments/create",
 	"fulfillments/update",
 	"products/update",
+	"products/delete",
 	"collections/create",
 	"collections/update",
 	"collections/delete",

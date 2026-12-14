@@ -991,6 +991,87 @@ export const OPERATIONS = {
 		scope: TECHNICAL_SCOPE,
 		permission: "shoptify.catalog.manage",
 	},
+
+	shoptifyStoreProducts: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.catalog.manage",
+	},
+	shoptifyProduct: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.catalog.manage",
+	},
+	shoptifyInventoryGrid: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.catalog.manage",
+	},
+	shoptifyProductImportStatus: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.catalog.manage",
+	},
+	shoptifyProductDuplicate: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.catalog.manage",
+	},
+	shoptifyProductImport: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.catalog.manage",
+	},
+	shoptifyCatalogSync: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.catalog.manage",
+	},
+	shoptifyCollectionDuplicate: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.catalog.manage",
+	},
+	shoptifyCollectionReorder: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.catalog.manage",
+	},
+	shoptifyInventorySet: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.catalog.manage",
+	},
+	shoptifyInventoryItemUpdate: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.catalog.manage",
+	},
+	shoptifyTransferDuplicate: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.catalog.manage",
+	},
+	shoptifyTransferDelete: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.catalog.manage",
+	},
+	shoptifyTransferReceive: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.catalog.manage",
+	},
+	shoptifyTransferShip: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.catalog.manage",
+	},
+	shoptifyGiftCardUpdate: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.catalog.manage",
+	},
 	shoptifySegments: {
 		roles: TECHNICAL,
 		scope: TECHNICAL_SCOPE,
@@ -1228,7 +1309,10 @@ export function resolveScope(
 /** The viewer's effective permission codes, or the documented defaults. */
 export function viewerPermissions(ctx: ViewerContext): ReadonlySet<string> {
 	const viewer = requireViewer(ctx);
-	return viewer.permissions ?? defaultPermissionsFor(viewer.roleCodes);
+	return (
+		viewer.permissions ??
+		defaultPermissionsFor(viewer.roleCodes as readonly RoleCode[])
+	);
 }
 
 /** True when the viewer's effective set holds the code. */

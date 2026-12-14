@@ -20,6 +20,7 @@ import {
 import type { ViewerContext } from "../../graphql/context";
 import { DomainError } from "../../graphql/errors";
 import { recordAuditEvent } from "../audit";
+import { storeForAdmin } from "./admin";
 import {
 	createStoreClient,
 	decodeTokenEncryptionKey,
@@ -60,6 +61,7 @@ export interface VariantUpdateResult {
 export interface CatalogDependencies {
 	db: DatabaseHandle;
 	config: AppConfig;
+	fetchImpl?: typeof fetch;
 	clientFactory?: (store: StoreClientInput) => AdminApiClient;
 }
 
@@ -459,4 +461,133 @@ export async function findLowStock(
 		}
 	}
 	return low;
+}
+
+/* ------------------------------------------------------------------ */
+/* Backfill and deletion                                               */
+/* ------------------------------------------------------------------ */
+
+/** Shopify ids are stored in their numeric form, like the webhooks send. */
+export function numericShopifyId(gid: string): string {
+	const tail = gid.split("/").pop() ?? gid;
+	return tail;
+}
+
+const BACKFILL_PRODUCTS = /* GraphQL */ `
+	query BackfillProducts($first: Int!, $after: String) {
+		products(first: $first, after: $after) {
+			nodes {
+				id
+				title
+				status
+				variants(first: 100) {
+					nodes { id sku price inventoryQuantity }
+				}
+			}
+			pageInfo { hasNextPage endCursor }
+		}
+	}
+`;
+
+/**
+ * Read a store's whole catalog into the mirror.
+ *
+ * Runs on connect and on demand. Idempotent: every product and variant is
+ * upserted through the same ingestion path the webhook uses, so a second run
+ * changes nothing.
+ */
+export async function backfillProducts(
+	deps: CatalogDependencies,
+	storeId: string,
+): Promise<{ products: number; variants: number }> {
+	const { store, client } = await storeForAdmin(
+		{ db: deps.db, config: deps.config, fetchImpl: deps.fetchImpl },
+		storeId,
+		"CATALOG",
+	);
+	let after: string | null = null;
+	let products = 0;
+	let variants = 0;
+	for (let page = 0; page < 100; page += 1) {
+		const response: {
+			data?: {
+				products?: {
+				nodes?: {
+					id: string;
+					title?: string;
+					status?: string;
+					variants?: {
+						nodes?: {
+							id: string;
+							sku?: string | null;
+							price?: string;
+							inventoryQuantity?: number;
+						}[];
+					};
+				}[];
+				pageInfo?: { hasNextPage?: boolean; endCursor?: string | null };
+				};
+			};
+			errors?: unknown;
+		} = await client.request(BACKFILL_PRODUCTS, {
+			variables: { first: 100, after },
+		});
+		if (response.errors) {
+			throw new DomainError(
+				"VALIDATION_FAILED",
+				"Shopify did not return this store's products. Check that the app may read products and retry.",
+			);
+		}
+		const nodes = response.data?.products?.nodes ?? [];
+		for (const node of nodes) {
+			const productVariants = node.variants?.nodes ?? [];
+			await ingestProductWebhook(deps.db, {
+				shopDomain: store.shopDomain,
+				payload: {
+					id: numericShopifyId(node.id),
+					title: node.title,
+					status: node.status,
+					variants: productVariants.map((variant) => ({
+						id: numericShopifyId(variant.id),
+						sku: variant.sku ?? undefined,
+						price: variant.price,
+						inventory_quantity: variant.inventoryQuantity,
+					})),
+				},
+			});
+			products += 1;
+			variants += productVariants.length;
+		}
+		if (!response.data?.products?.pageInfo?.hasNextPage) break;
+		after = response.data.products.pageInfo.endCursor ?? null;
+		if (!after) break;
+	}
+	return { products, variants };
+}
+
+/** Remove a deleted product (and its variants) from the mirror. */
+export async function deleteProductWebhook(
+	db: DatabaseHandle,
+	input: { shopDomain: string; payload: WebhookPayload },
+): Promise<boolean> {
+	const [store] = await db
+		.select({ id: shoptifyStores.id })
+		.from(shoptifyStores)
+		.where(eq(shoptifyStores.shopDomain, input.shopDomain))
+		.limit(1);
+	if (!store) return false;
+	const rawId = String(input.payload.id ?? "");
+	if (rawId === "") return false;
+	const ids = [...new Set([rawId, rawId.includes("/") ? numericShopifyId(rawId) : `gid://shopify/Product/${rawId}`])];
+	for (const id of ids) {
+		await db
+			.delete(shoptifyProducts)
+			.where(
+				and(
+					eq(shoptifyProducts.storeId, store.id),
+					eq(shoptifyProducts.shopifyProductId, id),
+				),
+			);
+	}
+	return true;
 }

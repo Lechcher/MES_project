@@ -1646,7 +1646,10 @@
       "noStores": "Chưa có cửa hàng Shopify đang hoạt động",
       "noStoresHint": "Hãy kết nối và kích hoạt cửa hàng ở màn hình Cửa hàng trước.",
       "previous": "Trước",
-      "next": "Sau"
+      "next": "Sau",
+      "allStores": "Tất cả cửa hàng (bản gương)",
+      "allStoresTitle": "Chọn một cửa hàng",
+      "liveNeedsStore": "Màn hình này đọc trực tiếp một cửa hàng. Hãy chọn ở trên, hoặc chọn tất cả cửa hàng để xem bản gương toàn hệ thống ở tab danh mục."
     },
     "products": {
       "title": "Sản phẩm",
@@ -1657,6 +1660,137 @@
         "purchaseOrders": "Đơn nhập hàng",
         "transfers": "Chuyển kho",
         "giftCards": "Thẻ quà tặng"
+      },
+      "description": "Danh mục trực tiếp của một cửa hàng, hoặc bản gương toàn hệ thống nhóm theo master SKU.",
+      "create": "Thêm sản phẩm",
+      "edit": "Sửa",
+      "duplicate": "Nhân bản",
+      "delete": "Xoá",
+      "save": "Lưu",
+      "cancel": "Huỷ",
+      "confirmDelete": "Xoá sản phẩm",
+      "empty": "Chưa có sản phẩm",
+      "emptyHint": "Tạo sản phẩm, nhập CSV, hoặc chỉnh bộ lọc.",
+      "emptyMirrorHint": "Kết nối cửa hàng và đồng bộ danh mục để làm đầy bản gương.",
+      "allStoresNotice": "Chế độ tất cả cửa hàng đọc bản gương. Tạo, sửa, nhân bản, xoá và nhập cần một cửa hàng; phần đồng bộ số lượng và giá bên dưới vẫn áp dụng cho mọi biến thể cùng master SKU.",
+      "syncMirror": "Đồng bộ bản gương",
+      "synced": "Đã đồng bộ {products} sản phẩm và {variants} biến thể.",
+      "loadingDetail": "Đang tải sản phẩm…",
+      "detailMissing": "Cửa hàng không trả về sản phẩm cho dòng này.",
+      "filters": {
+        "search": "Tìm kiếm",
+        "type": "Loại",
+        "vendor": "Nhà cung cấp",
+        "tag": "Thẻ",
+        "lowStock": "Sắp hết hàng",
+        "reset": "Xoá bộ lọc"
+      },
+      "views": {
+        "ALL": "Tất cả",
+        "ACTIVE": "Đang bán",
+        "DRAFT": "Bản nháp",
+        "ARCHIVED": "Đã lưu trữ",
+        "UNLISTED": "Không niêm yết"
+      },
+      "status": {
+        "ACTIVE": "Đang bán",
+        "DRAFT": "Bản nháp",
+        "ARCHIVED": "Đã lưu trữ",
+        "UNLISTED": "Không niêm yết"
+      },
+      "table": {
+        "product": "Sản phẩm",
+        "status": "Trạng thái",
+        "inventory": "Tồn kho",
+        "type": "Loại",
+        "vendor": "Nhà cung cấp",
+        "updated": "Cập nhật"
+      },
+      "bulk": {
+        "group": "Nhóm master SKU",
+        "apply": "Áp dụng cho {count} biến thể · {sku}"
+      },
+      "field": {
+        "title": "Tên",
+        "handle": "Đường dẫn",
+        "status": "Trạng thái",
+        "vendor": "Nhà cung cấp",
+        "type": "Loại",
+        "tags": "Thẻ",
+        "tagsHint": "Ngăn cách các thẻ bằng dấu phẩy.",
+        "description": "Mô tả (HTML)"
+      },
+      "editor": {
+        "createTitle": "Thêm sản phẩm",
+        "createDescription": "Sản phẩm được tạo trên Shopify và ghi vào bản gương danh mục.",
+        "editTitle": "Sửa sản phẩm",
+        "editDescription": "Lưu sẽ gửi toàn bộ sản phẩm — thông tin, tuỳ chọn, biến thể và ảnh — trong một lần ghi.",
+        "details": "Thông tin",
+        "options": "Tuỳ chọn",
+        "variants": "Biến thể",
+        "media": "Ảnh",
+        "optionsHint": "Mỗi tuỳ chọn có danh sách giá trị ngăn cách bằng dấu phẩy.",
+        "optionName": "Tên tuỳ chọn",
+        "optionValues": "Giá trị (ngăn cách bằng dấu phẩy)",
+        "option": "Tuỳ chọn {number}",
+        "addOption": "Thêm tuỳ chọn",
+        "removeOption": "Xoá tuỳ chọn",
+        "variantsHint": "Mỗi biến thể chọn một giá trị cho từng tuỳ chọn và có giá, SKU, giá vốn riêng.",
+        "chooseValue": "Chọn giá trị",
+        "price": "Giá",
+        "compareAt": "Giá so sánh",
+        "sku": "SKU",
+        "barcode": "Mã vạch",
+        "cost": "Giá vốn",
+        "tracked": "Theo dõi",
+        "policy": "Chính sách",
+        "policies": {
+          "DENY": "Ngừng bán khi hết",
+          "CONTINUE": "Vẫn bán khi hết"
+        },
+        "quantity": "Số lượng",
+        "addVariant": "Thêm biến thể",
+        "removeVariant": "Xoá biến thể",
+        "mediaHint": "Dán URL ảnh HTTPS; Shopify tự tải ảnh.",
+        "noMedia": "Chưa có ảnh.",
+        "removeMedia": "Xoá",
+        "mediaUrl": "URL ảnh",
+        "mediaAlt": "Mô tả ảnh",
+        "addMedia": "Thêm ảnh",
+        "mediaRemovedPending": "Sẽ xoá khi lưu"
+      },
+      "problem": {
+        "title": "Sản phẩm cần có tên.",
+        "variantOption": "Biến thể {row} cần giá trị cho mọi tuỳ chọn."
+      },
+      "duplicateTitle": "Nhân bản {title}?",
+      "duplicateDescription": "Cửa hàng sao chép sản phẩm, biến thể và ảnh thành một bản nháp mới.",
+      "duplicateNewTitle": "Tên mới",
+      "deleteTitle": "Xoá {title}?",
+      "deleteDescription": "Sản phẩm bị xoá trên Shopify và khỏi bản gương. Không thể hoàn tác.",
+      "import": {
+        "button": "Nhập CSV",
+        "title": "Nhập sản phẩm",
+        "description": "Tệp CSV có cột title, tối đa {rows} dòng và {bytes} byte.",
+        "file": "Tệp CSV",
+        "noFile": "Chưa chọn tệp",
+        "summary": "{rows} dòng dữ liệu · {bytes} byte",
+        "line": "Dòng",
+        "untitled": "(không tên)",
+        "running": "Cửa hàng đang xử lý {objects} dòng…",
+        "runningShort": "Đang chạy…",
+        "result": "Đã nhập {succeeded} dòng, {failed} dòng lỗi.",
+        "errorCode": "Lỗi cửa hàng: {code}.",
+        "failure": "Dòng {line}: {message}",
+        "start": "Bắt đầu nhập",
+        "cancel": "Huỷ",
+        "close": "Đóng",
+        "refused": {
+          "empty": "Tệp rỗng.",
+          "missingTitle": "Tệp thiếu cột bắt buộc: title.",
+          "tooManyRows": "Tệp có hơn {rows} dòng.",
+          "tooLarge": "Tệp lớn hơn {bytes} byte."
+        }
       }
     },
     "drafts": {
@@ -1735,11 +1869,59 @@
       "table": {
         "title": "Tên",
         "handle": "Định danh",
-        "products": "Sản phẩm"
+        "products": "Sản phẩm",
+        "source": "Nguồn"
       },
       "createTitle": "Tạo bộ sưu tập",
       "createDescription": "Shopify tự tạo định danh khi để trống.",
-      "descriptionLabel": "Mô tả (HTML)"
+      "descriptionLabel": "Mô tả (HTML)",
+      "edit": "Sửa",
+      "duplicate": "Nhân bản",
+      "emptyHint": "Tạo bộ sưu tập, hoặc thêm sản phẩm và điều kiện cho bộ sưu tập hiện có.",
+      "source": {
+        "label": "Kiểu bộ sưu tập",
+        "manualLabel": "Thủ công",
+        "automatedLabel": "Tự động",
+        "manual": "Thủ công · {count} sản phẩm",
+        "automated": "{match} của {count} điều kiện",
+        "partial": "{count} điều kiện chỉ có trong Shopify admin"
+      },
+      "matchType": "Khớp",
+      "match": {
+        "ANY": "Bất kỳ",
+        "ALL": "Tất cả"
+      },
+      "editor": {
+        "editTitle": "Sửa bộ sưu tập"
+      },
+      "problem": {
+        "title": "Bộ sưu tập cần có tên.",
+        "condition": "Bộ sưu tập tự động cần ít nhất một điều kiện."
+      },
+      "unsupported": "Bộ sưu tập này có {count} điều kiện MES không biểu diễn được (giá biến thể, tồn kho, v.v.). Lưu ở đây chỉ đổi tên, đường dẫn và mô tả; hãy sửa điều kiện trong Shopify admin.",
+      "members": {
+        "add": "Thêm sản phẩm",
+        "searchPlaceholder": "Tìm sản phẩm",
+        "empty": "Chưa có sản phẩm.",
+        "moveUp": "Lên",
+        "moveDown": "Xuống"
+      },
+      "conditionsHint": "Giá trị ngăn cách bằng dấu phẩy. Kiểu khớp quyết định cần mọi điều kiện hay chỉ một điều kiện đúng.",
+      "conditionFieldLabel": "Trường điều kiện",
+      "conditionValues": "Giá trị điều kiện",
+      "conditionValuesHint": "Giày, Bốt",
+      "addCondition": "Thêm điều kiện",
+      "conditionField": {
+        "productType": "Loại sản phẩm",
+        "productTag": "Thẻ",
+        "productVendor": "Nhà cung cấp",
+        "productTitle": "Tên",
+        "productStatus": "Trạng thái"
+      },
+      "deleteTitle": "Xoá {title}?",
+      "deleteDescription": "Bộ sưu tập bị xoá trên Shopify. Sản phẩm của nó không bị xoá.",
+      "save": "Lưu",
+      "cancel": "Huỷ"
     },
     "inventory": {
       "title": "Tồn kho",
@@ -1752,11 +1934,48 @@
       "table": {
         "location": "Địa điểm",
         "available": "Khả dụng",
-        "incoming": "Đang về",
-        "committed": "Đã giữ"
+        "incoming": "Sắp về",
+        "committed": "Đã giữ",
+        "variant": "Biến thể",
+        "unavailable": "Không bán được",
+        "onHand": "Trong kho"
       },
       "delta": "Điều chỉnh",
-      "adjust": "Áp dụng điều chỉnh"
+      "adjust": "Áp dụng điều chỉnh",
+      "search": "Tìm biến thể",
+      "lowStock": "Chỉ sắp hết hàng",
+      "emptyHint": "Chọn một địa điểm, hoặc xoá bộ lọc.",
+      "cost": "Giá vốn",
+      "tracked": "Theo dõi",
+      "trackedYes": "Có theo dõi",
+      "trackedNo": "Không theo dõi",
+      "editItem": "Khoản mục",
+      "adjustTitle": "Điều chỉnh {title}",
+      "adjustDescription": "Số lượng tuyệt đối, hoặc mức tăng giảm so với số khả dụng hiện tại.",
+      "current": "Khả dụng hiện tại: {quantity}",
+      "mode": {
+        "label": "Cách điều chỉnh",
+        "delta": "Thêm hoặc bớt",
+        "absolute": "Đặt số tuyệt đối"
+      },
+      "absolute": "Số lượng tuyệt đối",
+      "reasonLabel": "Lý do",
+      "reason": {
+        "correction": "Điều chỉnh sai sót",
+        "cycle_count_available": "Kiểm kê định kỳ",
+        "damaged": "Hư hỏng",
+        "movement_created": "Tạo chuyển kho",
+        "movement_updated": "Cập nhật chuyển kho",
+        "received": "Đã nhận",
+        "quality_control": "Kiểm soát chất lượng",
+        "shrinkage": "Thất thoát"
+      },
+      "result": "Số khả dụng mới: {quantity}",
+      "apply": "Áp dụng",
+      "itemTitle": "Khoản mục tồn kho của {title}",
+      "itemDescription": "Giá vốn tính theo đơn vị; cờ theo dõi quyết định Shopify có đếm tồn kho hay không.",
+      "save": "Lưu",
+      "cancel": "Huỷ"
     },
     "purchaseOrders": {
       "title": "Đơn nhập hàng",
@@ -1770,7 +1989,21 @@
         "origin": "Nguồn",
         "destination": "Đích",
         "items": "Dòng hàng"
-      }
+      },
+      "readOnlyTitle": "Quản lý trong Shopify admin",
+      "emptyHint": "Đơn mua hàng được tạo trong Shopify admin; màn hình này chỉ liệt kê những gì cửa hàng trả về.",
+      "orderedAt": "Đặt hàng",
+      "open": "Mở",
+      "detailTitle": "Đơn mua hàng {name}",
+      "close": "Đóng",
+      "lines": "Dòng hàng",
+      "linesEmpty": "Đơn này không có dòng hàng.",
+      "line": {
+        "title": "Mặt hàng",
+        "quantity": "Số lượng"
+      },
+      "transfers": "Chuyển kho liên kết",
+      "transfersEmpty": "Chưa có chuyển kho nào liên kết với đơn này."
     },
     "transfers": {
       "title": "Chuyển kho",
@@ -1782,7 +2015,8 @@
         "status": "Trạng thái",
         "origin": "Nguồn",
         "destination": "Đích",
-        "quantity": "Đã nhận"
+        "quantity": "Đã nhận",
+        "items": "Mặt hàng"
       },
       "ready": "Đánh dấu sẵn sàng",
       "cancel": "Huỷ",
@@ -1790,7 +2024,45 @@
       "createDescription": "Chuyển kho cần mặt hàng tồn kho, nguồn và đích.",
       "inventoryItem": "ID mặt hàng tồn kho",
       "quantity": "Số lượng",
-      "note": "Ghi chú"
+      "note": "Ghi chú",
+      "emptyHint": "Tạo chuyển kho nháp để chuyển hàng giữa các địa điểm.",
+      "edit": "Sửa",
+      "duplicate": "Nhân bản",
+      "delete": "Xoá",
+      "deleteTitle": "Xoá {name}?",
+      "deleteDescription": "Chuyển kho nháp bị xoá. Không có tồn kho nào bị chuyển.",
+      "save": "Lưu",
+      "editTitle": "Sửa chuyển kho",
+      "reference": "Tham chiếu",
+      "items": {
+        "label": "Mặt hàng",
+        "empty": "Chưa có mặt hàng.",
+        "add": "Thêm mặt hàng",
+        "choose": "Chọn biến thể"
+      },
+      "problem": {
+        "items": "Chuyển kho cần ít nhất một mặt hàng có số lượng.",
+        "locations": "Nơi đi và nơi đến phải khác địa điểm."
+      },
+      "scope": {
+        "title": "Cửa hàng chưa cấp quyền chuyển kho",
+        "description": "Thêm read_inventory_transfers và write_inventory_transfers vào quyền của ứng dụng, rồi kết nối lại cửa hàng trong Shopify Stores."
+      },
+      "receive": {
+        "action": "Nhận hàng",
+        "title": "Nhận {name}",
+        "description": "Tách mỗi dòng thành số lượng nhận và từ chối.",
+        "shipment": "Lô giao",
+        "line": "Dòng {number} · đã gửi {quantity}",
+        "accepted": "Nhận",
+        "rejected": "Từ chối",
+        "overQuantity": "Số nhận cộng số từ chối không được vượt số đã gửi.",
+        "nothingReceived": "Cần nhận hoặc từ chối ít nhất một đơn vị.",
+        "noShipment": "Chuyển kho này chưa có lô giao để nhận. Hãy giao hàng trong Shopify admin trước.",
+        "submit": "Nhận hàng",
+        "cancel": "Huỷ"
+      },
+      "ship": "Giao hàng"
     },
     "giftCards": {
       "title": "Thẻ quà tặng",
@@ -1804,14 +2076,47 @@
         "code": "Mã",
         "balance": "Số dư",
         "initial": "Giá trị ban đầu",
-        "status": "Trạng thái"
+        "status": "Trạng thái",
+        "customer": "Khách hàng"
       },
       "issueTitle": "Phát hành thẻ quà tặng",
       "issueDescription": "Thẻ được tạo trong Shopify và số dư được đọc lại.",
       "amount": "Số tiền",
       "currency": "Tiền tệ",
       "expiresOn": "Hết hạn",
-      "note": "Ghi chú"
+      "note": "Ghi chú",
+      "search": "Tìm thẻ quà tặng",
+      "searchHint": "Đuôi mã hoặc khách hàng",
+      "emptyHint": "Phát hành thẻ quà tặng để xem số dư và lịch sử.",
+      "open": "Mở",
+      "createdAt": "Ngày tạo",
+      "redeemable": "Có thể dùng",
+      "customer": "Khách hàng",
+      "customerEmail": "Email khách hàng",
+      "detailTitle": "Thẻ quà tặng {code}",
+      "detailDescription": "Lịch sử liệt kê mọi lần cộng và trừ cửa hàng đã ghi.",
+      "loading": "Đang tải thẻ quà tặng…",
+      "ledger": {
+        "date": "Ngày",
+        "amount": "Số tiền",
+        "note": "Ghi chú",
+        "empty": "Chưa có giao dịch."
+      },
+      "edit": "Sửa",
+      "credit": "Cộng tiền",
+      "debit": "Trừ tiền",
+      "creditTitle": "Cộng vào số dư",
+      "debitTitle": "Trừ khỏi số dư",
+      "deactivateConfirm": "Thẻ sẽ không dùng được nữa. Số dư còn lại không được hoàn.",
+      "save": "Lưu",
+      "cancel": "Huỷ",
+      "close": "Đóng",
+      "code": "Mã",
+      "codeHint": "Để trống để Shopify tự sinh mã; sau đó chỉ đọc được phần đuôi.",
+      "codeOnceTitle": "Sao chép mã ngay",
+      "codeOnce": "Mã thẻ quà tặng là {code}.",
+      "codeGenerated": "Shopify đã sinh thẻ này. Đuôi mã là {masked}; hãy sao chép mã đầy đủ từ Shopify admin.",
+      "codeWarning": "Đây là lần duy nhất mã được hiển thị ở đây."
     },
     "segments": {
       "title": "Phân khúc khách hàng",
@@ -1969,7 +2274,9 @@
         "RETURN_FAILED": "Hoàn hàng thất bại",
         "INSPECTION_COMPLETE": "Đã kiểm hàng",
         "COMPLETED": "Đã hoàn tất",
-        "INVOICE_SENT": "Đã gửi hoá đơn"
+        "INVOICE_SENT": "Đã gửi hoá đơn",
+        "UNLISTED": "Không niêm yết",
+        "TRANSFERRED": "Đã chuyển"
       },
       "exception": {
         "FRAUD_RISK": "Rủi ro gian lận",
