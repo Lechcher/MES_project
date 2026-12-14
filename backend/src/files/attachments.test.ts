@@ -183,6 +183,12 @@ beforeAll(async () => {
 		`INSERT INTO tasks (id, task_code, title, task_type, state, created_by, assigned_to, department_id, progress_percentage)
 		 VALUES ('task-1', 'T202510-0001', 'Wireframe the dashboard', 'MULTI_DAY', 'ACT', 'u-e1', 'u-e1', 'dept-a', 40)`,
 	);
+	// A completion request the ticket's evidence is attached to, so the route's
+	// completion-owner branches have the record they resolve through.
+	await db.$client.query(
+		`INSERT INTO task_completion_requests (id, task_id, requested_by, scope, title, state)
+		 VALUES ('tcr-1', 'task-1', 'u-e1', 'MILESTONE', 'Stage 1', 'REJ')`,
+	);
 
 	employeeCtx = createContext({
 		db,
@@ -600,6 +606,117 @@ describe("download route", () => {
 			new URLSearchParams(),
 		);
 		expect(outcome.status).toBe(404);
+	});
+});
+
+describe("completion evidence downloads", () => {
+	/** Store the object and record the attachment row that owns it. */
+	async function seedEvidence(
+		id: string,
+		ownerType: "TASK_COMPLETION_REQUEST" | "TASK_COMPLETION_DECISION",
+		key: string,
+		fileName: string,
+		mimeType: string,
+	): Promise<string> {
+		await STORE.write(key, new Uint8Array([7, 8, 9]));
+		await db.$client.query(
+			`INSERT INTO attachments (id, owner_type, owner_id, url, file_name, mime_type, size_bytes, uploaded_by)
+			 VALUES ('${id}', '${ownerType}', 'tcr-1', '${key}', '${fileName}', '${mimeType}', 3, 'u-e1')`,
+		);
+		return key;
+	}
+
+	test("streams an employee's stage evidence to a viewer entitled to the ticket", async () => {
+		const key = await seedEvidence(
+			"att-stage",
+			"TASK_COMPLETION_REQUEST",
+			"tasks/task-1/stage-1-teardown.png",
+			"teardown.png",
+			"image/png",
+		);
+		const outcome = await downloadAttachment(
+			deps(),
+			new Request(`http://localhost:3001/api/v1/files/${key}`, {
+				headers: { authorization: "Bearer employee-token" },
+			}),
+			key,
+			new URLSearchParams(),
+		);
+		expect(outcome.status).toBe(200);
+		expect(outcome.headers["content-type"]).toBe("image/png");
+		expect(outcome.headers["content-disposition"]).toContain("inline");
+		expect(outcome.headers["x-content-type-options"]).toBe("nosniff");
+	});
+
+	test("streams the reviewer's required-fix file through the same ticket", async () => {
+		const key = await seedEvidence(
+			"att-fix",
+			"TASK_COMPLETION_DECISION",
+			"tasks/task-1/stage-1-fix.pdf",
+			"fix.pdf",
+			"application/pdf",
+		);
+		const outcome = await downloadAttachment(
+			deps(),
+			new Request(`http://localhost:3001/api/v1/files/${key}`, {
+				headers: { authorization: "Bearer employee-token" },
+			}),
+			key,
+			new URLSearchParams(),
+		);
+		expect(outcome.status).toBe(200);
+		expect(outcome.headers["content-type"]).toBe("application/pdf");
+	});
+
+	test("answers not-found when the ticket is outside the viewer's scope", async () => {
+		const key = await seedEvidence(
+			"att-outside",
+			"TASK_COMPLETION_REQUEST",
+			"tasks/task-1/stage-2-outside.png",
+			"outside.png",
+			"image/png",
+		);
+		const outcome = await downloadAttachment(
+			deps(),
+			new Request(`http://localhost:3001/api/v1/files/${key}`, {
+				headers: { authorization: "Bearer other-token" },
+			}),
+			key,
+			new URLSearchParams(),
+		);
+		expect(outcome.status).toBe(404);
+		expect(outcome.body).toEqual({ error: "Attachment not found." });
+	});
+
+	test("plays recorded media inline and downloads it on demand", async () => {
+		const key = await seedEvidence(
+			"att-clip",
+			"TASK_COMPLETION_REQUEST",
+			"tasks/task-1/stage-1-clip.mp4",
+			"clip.mp4",
+			"video/mp4",
+		);
+		const inline = await downloadAttachment(
+			deps(),
+			new Request(`http://localhost:3001/api/v1/files/${key}`, {
+				headers: { authorization: "Bearer employee-token" },
+			}),
+			key,
+			new URLSearchParams(),
+		);
+		expect(inline.status).toBe(200);
+		expect(inline.headers["content-type"]).toBe("video/mp4");
+		expect(inline.headers["content-disposition"]).toContain("inline");
+
+		const forced = await downloadAttachment(
+			deps(),
+			new Request(`http://localhost:3001/api/v1/files/${key}?download=1`, {
+				headers: { authorization: "Bearer employee-token" },
+			}),
+			key,
+			new URLSearchParams({ download: "1" }),
+		);
+		expect(forced.headers["content-disposition"]).toContain("attachment");
 	});
 });
 

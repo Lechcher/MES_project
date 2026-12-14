@@ -188,7 +188,16 @@ the browser never sees a storage credential.
 | `GET /api/v1/files/<key>` | Streaming download, inline by default and `?download=1` for `Content-Disposition: attachment` |
 
 Key layout: `tasks/<taskId>/<uuid>-<sanitized filename>`, with the key stored in
-the attachment row's `url` (see `backend/src/storage/s3.ts`).
+the attachment row's `url` (see `backend/src/storage/s3.ts`). Violation tickets
+(`violations/<ticketId>/…`), bug reports (`bug-reports/<reportId>/…`) and a
+caller's own upload slot (`pending/<userId>/…`) use their own first segment.
+
+The first segment is also the owner prefix the browser proxy
+(`frontend/src/app/api/mes/files/[...key]/route.ts`) allows: a key whose first
+segment is anything else is refused before the backend is contacted. Ticket
+evidence uploaded with a completion request or attached to a completion
+decision stays under the ticket's `tasks/<taskId>/` prefix, so it is served
+through the same route to any viewer entitled to that ticket.
 
 ```bash
 # Upload several files at once (the response reports each file's outcome)

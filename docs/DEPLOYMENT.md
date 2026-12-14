@@ -172,8 +172,9 @@ cp .env.dev.example .env.dev   # fill in dev-only values (any local secrets)
 ```
 
 The script creates pod `mes-dev` on the dev port set, waits for PostgreSQL,
-initializes a **dev** Garage (bucket `ticket-jobs-attachment-files`, key
-`mes-dev-s3-bucket`) and prints the keys. It finishes with a dependency drill
+initializes a **dev** Garage (bucket named by `S3_BUCKET` in `backend/.env`,
+`ticket-jobs-attachment-files` when unset; access key `mes-dev-s3-bucket`) and
+prints the keys. It finishes with a dependency drill
 (PostgreSQL accepts connections, Garage answers, Mailpit answers) and exits
 non-zero naming the dependency that failed.
 

@@ -11,15 +11,21 @@
  * separators the backend route needs while still making a segment containing a
  * space or a `#` safe to carry.
  *
- * Traversal segments (`.` and `..`, encoded or not), empty segments, and keys
- * outside the documented owner prefixes are rejected here so a malicious key
- * can never reach the backend object-store read path.
+ * The first segment names the owner — `tasks`, `violations`, `bug-reports` or
+ * `pending` — because that is the key layout uploads write. Traversal segments
+ * (`.` and `..`, encoded or not), segments that decode to a separator, empty
+ * segments, and keys whose owner segment is anything else are rejected here so
+ * a malicious key can never reach the backend object-store read path.
  */
 
 import { cookies } from "next/headers";
 import { MES_API_URL, MES_SESSION_COOKIE } from "@/lib/mes/server";
 
-const ALLOWED_PREFIXES = ["tasks/", "violations/", "bug-reports/", "pending/"];
+/** First path segments an attachment key may start with. */
+const ALLOWED_OWNERS = new Set(["tasks", "violations", "bug-reports", "pending"]);
+
+/** Characters that never belong in one key segment. */
+const UNSAFE_SEGMENT = /[<>:|?*\\/]/;
 
 const UNAVAILABLE = {
   errors: [
@@ -43,28 +49,42 @@ function relay(upstream: Response): Response {
   });
 }
 
+/** Decode one path segment, or `null` when its escapes are malformed. */
+function decodeSegment(segment: string): string | null {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return null;
+  }
+}
+
 /** Reject keys that could traverse storage or fall outside documented owners. */
 function validateKey(
   key: string[],
 ): { valid: true; objectKey: string } | { valid: false; reason: string } {
   if (key.length === 0) return { valid: false, reason: "empty key" };
 
-  const first = decodeURIComponent(key[0]);
-  if (!ALLOWED_PREFIXES.some((prefix) => first.startsWith(prefix))) {
-    return { valid: false, reason: "key outside allowed prefixes" };
+  const owner = decodeSegment(key[0] ?? "");
+  if (owner === null || !ALLOWED_OWNERS.has(owner)) {
+    return { valid: false, reason: "key outside allowed owner prefixes" };
   }
 
+  const decoded: string[] = [];
   for (const segment of key) {
-    const decoded = decodeURIComponent(segment);
-    if (decoded === "" || decoded === "." || decoded === "..") {
+    const value = decodeSegment(segment);
+    if (value === null) {
+      return { valid: false, reason: "malformed escape in segment" };
+    }
+    if (value === "" || value === "." || value === "..") {
       return { valid: false, reason: "invalid path segment" };
     }
-    if (/[<>:|?*]/.test(decoded)) {
+    if (UNSAFE_SEGMENT.test(value)) {
       return { valid: false, reason: "unsafe character in segment" };
     }
+    decoded.push(value);
   }
 
-  const objectKey = key.map((segment) => encodeURIComponent(segment)).join("/");
+  const objectKey = decoded.map((segment) => encodeURIComponent(segment)).join("/");
   return { valid: true, objectKey };
 }
 

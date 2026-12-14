@@ -21,7 +21,11 @@
 import { eq } from "drizzle-orm";
 import type { AppConfig } from "../config";
 import type { DatabaseHandle } from "../db";
-import { attachments, violationTickets } from "../db/schema";
+import {
+	attachments,
+	taskCompletionRequests,
+	violationTickets,
+} from "../db/schema";
 import { requireTaskRow } from "../domain/tasks";
 import { authorize, hasRole } from "../graphql/access";
 import { bugReports } from "../db/schema";
@@ -233,6 +237,25 @@ const INLINE_SAFE_TYPES = new Set([
 	"image/tiff",
 	"application/pdf",
 ]);
+
+/**
+ * Content-type families safe to play inline.
+ *
+ * Recorded evidence is often video or audio, and a media element cannot render
+ * an object served with `content-disposition: attachment`. Upload validation
+ * already refuses active content, so any recorded media type is passive; the
+ * families are matched by prefix because browsers and recorders report many
+ * variants (`video/x-m4v`, `audio/x-m4a`, …) of the same container.
+ */
+const INLINE_SAFE_FAMILIES = ["video/", "audio/"];
+
+/** True when the object may stream inline rather than as a forced download. */
+function isInlineSafe(contentType: string): boolean {
+	return (
+		INLINE_SAFE_TYPES.has(contentType) ||
+		INLINE_SAFE_FAMILIES.some((family) => contentType.startsWith(family))
+	);
+}
 
 export interface FileFailure {
 	readonly fileName: string;
@@ -783,6 +806,27 @@ async function mayDownload(
 			return false;
 		}
 	}
+	// Completion evidence — an employee's submission file or a reviewer's
+	// required-fix file — belongs to the ticket behind its completion request,
+	// so the ticket read scope decides it exactly as it decides the ticket's
+	// own attachments.
+	if (
+		row.ownerType === "TASK_COMPLETION_REQUEST" ||
+		row.ownerType === "TASK_COMPLETION_DECISION"
+	) {
+		try {
+			const [request] = await ctx.db
+				.select({ taskId: taskCompletionRequests.taskId })
+				.from(taskCompletionRequests)
+				.where(eq(taskCompletionRequests.id, row.ownerId))
+				.limit(1);
+			if (!request) return false;
+			await requireTaskRow(ctx, authorize(ctx, "tasks"), request.taskId);
+			return true;
+		} catch {
+			return false;
+		}
+	}
 	if (row.ownerType === "VIOLATION_TICKET") {
 		const scope = authorize(ctx, "violationTicket");
 		const [ticket] = await ctx.db
@@ -868,7 +912,7 @@ export async function downloadAttachment(
 	// Never let a browser MIME-sniff an attachment; active content is served
 	// as a forced download even when the caller asked for inline preview.
 	const inlineRequested = query.get("download") !== "1";
-	const inlineSafe = inlineRequested && INLINE_SAFE_TYPES.has(contentType);
+	const inlineSafe = inlineRequested && isInlineSafe(contentType);
 
 	const headers: Record<string, string> = {
 		"content-type": contentType,
