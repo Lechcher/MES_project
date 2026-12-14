@@ -350,6 +350,10 @@ const SHOPTIFY_QUERIES = [
 	"shoptifyProduct",
 	"shoptifyInventoryGrid",
 	"shoptifyProductImportStatus",
+	"shoptifyStoreCustomers",
+	"shoptifyStoreCustomer",
+	"shoptifyStoreCustomerImportStatus",
+	"shoptifyCompany",
 ] as const;
 
 const SHOPTIFY_MUTATIONS = [
@@ -426,6 +430,31 @@ const SHOPTIFY_MUTATIONS = [
 	"shoptifyTransferReceive",
 	"shoptifyTransferShip",
 	"shoptifyGiftCardUpdate",
+	"shoptifyStoreCustomerCreate",
+	"shoptifyStoreCustomerUpdate",
+	"shoptifyStoreCustomerDelete",
+	"shoptifyStoreCustomerAddressCreate",
+	"shoptifyStoreCustomerAddressUpdate",
+	"shoptifyStoreCustomerAddressDelete",
+	"shoptifyStoreCustomerAddressDefault",
+	"shoptifyStoreCustomerConsent",
+	"shoptifyStoreCustomerTax",
+	"shoptifyStoreCustomerStoreCredit",
+	"shoptifyStoreCustomerMerge",
+	"shoptifyStoreCustomerInvite",
+	"shoptifyStoreCustomerActivationUrl",
+	"shoptifyStoreCustomerErasure",
+	"shoptifyStoreCustomerBulk",
+	"shoptifyStoreCustomerImport",
+	"shoptifyExportCustomers",
+	"shoptifySegmentDuplicate",
+	"shoptifyCompanyDelete",
+	"shoptifyCompanyLocationCreate",
+	"shoptifyCompanyLocationUpdate",
+	"shoptifyCompanyLocationDelete",
+	"shoptifyCompanyContactCreate",
+	"shoptifyCompanyContactUpdate",
+	"shoptifyCompanyContactDelete",
 ] as const;
 
 const SHOPTIFY_TYPES = [
@@ -520,6 +549,21 @@ const SHOPTIFY_TYPES = [
 	"ShoptifyAnalyticsAbandoned",
 	"ShoptifyCommerceAnalytics",
 	"ShoptifyBackfillResult",
+	"ShoptifyStoreCustomer",
+	"ShoptifyStoreCustomerConnection",
+	"ShoptifyCustomerConsent",
+	"ShoptifyCustomerAddress",
+	"ShoptifyStoreCreditTransaction",
+	"ShoptifyStoreCreditAccount",
+	"ShoptifyCustomerOrder",
+	"ShoptifyCustomerStatistics",
+	"ShoptifyCustomerCompany",
+	"ShoptifyStoreCustomerDetail",
+	"ShoptifyCustomerBulkResult",
+	"ShoptifyCustomerImportProblem",
+	"ShoptifyCustomerImportStart",
+	"ShoptifyCustomerImportStatus",
+	"ShoptifyCompanyContact",
 ] as const;
 
 const SHOPTIFY_INPUTS = [
@@ -584,6 +628,19 @@ const SHOPTIFY_INPUTS = [
 	"ShoptifyDiscountStateInput",
 	"ShoptifyAnalyticsFilter",
 	"ShoptifyBackfillInput",
+	"ShoptifyStoreCustomerFilter",
+	"ShoptifyCustomerCreateInput",
+	"ShoptifyCustomerUpdateInput",
+	"ShoptifyCustomerAddressInput",
+	"ShoptifyCustomerConsentInput",
+	"ShoptifyCustomerTaxInput",
+	"ShoptifyCustomerStoreCreditInput",
+	"ShoptifyCustomerMergeInput",
+	"ShoptifyCustomerBulkInput",
+	"ShoptifyCustomerImportInput",
+	"ShoptifyCustomerExportInput",
+	"ShoptifyCompanyLocationInput",
+	"ShoptifyCompanyContactInput",
 ] as const;
 
 const SHOPTIFY_ENUMS = [
@@ -594,6 +651,10 @@ const SHOPTIFY_ENUMS = [
 	"ShoptifyDiscountKind",
 	"ShoptifyGiftCardAdjustMode",
 	"ShoptifyCollectionProductMode",
+	"ShoptifyCustomerSortKey",
+	"ShoptifyCustomerConsentChannel",
+	"ShoptifyCustomerBulkAction",
+	"ShoptifyCustomerCreditDirection",
 ] as const;
 
 const shoptifySection = sectionBody(spec, "### 6.7 Shopify Commerce");

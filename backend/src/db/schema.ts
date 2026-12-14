@@ -1570,6 +1570,12 @@ export const shoptifyCustomers = pgTable(
 		id: text("id").primaryKey(),
 		email: text("email"),
 		phone: text("phone"),
+		/** Human name from the store, so aggregated rows can name a person. */
+		displayName: text("display_name"),
+		locale: text("locale"),
+		/** Store account state: ENABLED, DISABLED, INVITED, DECLINED. */
+		state: text("state"),
+		lastOrderAt: timestampMs("last_order_at"),
 		totalOrdersCount: integer("total_orders_count").default(0).notNull(),
 		totalSpent: integer("total_spent").default(0).notNull(),
 		isBlacklisted: boolean("is_blacklisted").default(false).notNull(),

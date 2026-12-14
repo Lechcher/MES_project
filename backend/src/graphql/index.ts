@@ -12,6 +12,7 @@ import {
 	GraphQLError,
 	Kind,
 	parse,
+	specifiedRules,
 	type ValidationContext,
 	validate,
 } from "graphql";
@@ -145,11 +146,12 @@ export async function executeGraphQL(
 		return { errors: [error as GraphQLError] };
 	}
 
-	const validationErrors = validate(
-		schema,
-		document,
-		extraValidationRules(options.config),
-	);
+	// GraphQL.js uses the supplied rule list verbatim, so the endpoint's own
+	// rules are appended to the specification's rather than replacing them.
+	const validationErrors = validate(schema, document, [
+		...specifiedRules,
+		...extraValidationRules(options.config),
+	]);
 	if (validationErrors.length > 0) {
 		// A document the schema cannot satisfy is a client input problem.
 		return {

@@ -12,9 +12,10 @@
 
 import type { AppConfig } from "../../config";
 import type { DatabaseHandle } from "../../db";
+import { invalidateAdminCache } from "./admin";
 import { evaluateRules } from "./automation";
 import { deleteProductWebhook, ingestProductWebhook } from "./catalog";
-import { refreshCustomerForOrder } from "./customers";
+import { refreshCustomerForOrder, upsertCustomerFromShopify } from "./customers";
 import { commerceEvent, NOTIFICATION_TOPICS, notifyCommerce } from "./notify";
 import {
 	ingestCheckoutWebhook,
@@ -145,6 +146,39 @@ export function wireShoptifySubscriptions(
 			// The store is deactivated locally; history is kept.
 			await deactivateStoreByDomain(db, event.shopDomain);
 		}),
+	);
+
+	// Customer create/update keeps the aggregated profile's name, locale,
+	// account state, and last-order date current. The payload never carries
+	// order totals; those stay order-derived.
+	const onCustomer = async (
+		shopDomain: string,
+		payload: Record<string, unknown>,
+	) => {
+		const first = typeof payload.first_name === "string" ? payload.first_name : "";
+		const last = typeof payload.last_name === "string" ? payload.last_name : "";
+		const displayName = `${first} ${last}`.trim();
+		await upsertCustomerFromShopify(db, {
+			email: typeof payload.email === "string" ? payload.email : null,
+			phone: typeof payload.phone === "string" ? payload.phone : null,
+			displayName: displayName === "" ? undefined : displayName,
+			locale: typeof payload.locale === "string" ? payload.locale : undefined,
+			state:
+				typeof payload.state === "string"
+					? payload.state.toUpperCase()
+					: undefined,
+		});
+		invalidateAdminCache(shopDomain, "customers");
+	};
+	unsubscribes.push(
+		events.on("webhook.customers/create", (event) =>
+			onCustomer(event.shopDomain, event.payload),
+		),
+	);
+	unsubscribes.push(
+		events.on("webhook.customers/update", (event) =>
+			onCustomer(event.shopDomain, event.payload),
+		),
 	);
 
 	// Notification-only topics: no local ingestion, just the inbox item and

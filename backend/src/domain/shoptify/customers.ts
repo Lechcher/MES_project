@@ -39,6 +39,86 @@ export interface CustomerFilter {
 	search?: string;
 }
 
+/** Fields a store's customer resource contributes to the aggregated profile. */
+export interface ShopifyCustomerSnapshot {
+	email?: string | null;
+	phone?: string | null;
+	displayName?: string | null;
+	locale?: string | null;
+	state?: string | null;
+}
+
+function cleaner(value: string | null | undefined): string | null {
+	const trimmed = value?.trim() ?? "";
+	return trimmed === "" ? null : trimmed;
+}
+
+function latestDate(
+	left: Date | null | undefined,
+	right: Date | null | undefined,
+): Date | null {
+	if (!left) return right ?? null;
+	if (!right) return left;
+	return right > left ? right : left;
+}
+
+/**
+ * Fold one store customer into its aggregated profile.
+ *
+ * The profile is keyed by email first and phone second; a payload with neither
+ * is skipped, exactly like a guest checkout. Values the payload omits are left
+ * untouched, so an update from a store that hides one field cannot erase it.
+ * Order-derived aggregates are never written here.
+ */
+export async function upsertCustomerFromShopify(
+	db: DatabaseHandle,
+	snapshot: ShopifyCustomerSnapshot,
+): Promise<{ customerId: string; created: boolean }> {
+	const email = cleaner(snapshot.email);
+	const phone = cleaner(snapshot.phone);
+	if (!email && !phone) return { customerId: "", created: false };
+
+	const conditions = [];
+	if (email) conditions.push(eq(shoptifyCustomers.email, email));
+	if (phone) conditions.push(eq(shoptifyCustomers.phone, phone));
+	const [existing] = await db
+		.select()
+		.from(shoptifyCustomers)
+		.where(or(...conditions))
+		.limit(1);
+
+	const changes: Partial<typeof shoptifyCustomers.$inferInsert> = {};
+	if (snapshot.displayName !== undefined)
+		changes.displayName = cleaner(snapshot.displayName);
+	if (snapshot.locale !== undefined) changes.locale = cleaner(snapshot.locale);
+	if (snapshot.state !== undefined) changes.state = cleaner(snapshot.state);
+
+	if (existing) {
+		// Fill a missing identifier without replacing one the profile already
+		// carries; a store update must not swap the key another store uses.
+		if (email && !existing.email) changes.email = email;
+		if (phone && !existing.phone) changes.phone = phone;
+		if (Object.keys(changes).length > 0) {
+			await db
+				.update(shoptifyCustomers)
+				.set({ ...changes, updatedAt: new Date() })
+				.where(eq(shoptifyCustomers.id, existing.id));
+		}
+		return { customerId: existing.id, created: false };
+	}
+
+	const customerId = crypto.randomUUID();
+	await db.insert(shoptifyCustomers).values({
+		id: customerId,
+		email,
+		phone,
+		displayName: changes.displayName ?? null,
+		locale: changes.locale ?? null,
+		state: changes.state ?? null,
+	});
+	return { customerId, created: true };
+}
+
 /**
  * Fold one ingested order into its customer profile.
  *
@@ -111,6 +191,7 @@ export async function recomputeCustomerTotals(
 		.select({
 			count: sql<number>`count(*)`,
 			spent: sql<number>`coalesce(sum(${shoptifyOrders.totalPrice}), 0)`,
+			lastOrderAt: sql<Date | null>`max(coalesce(${shoptifyOrders.shopifyCreatedAt}, ${shoptifyOrders.createdAt}))`,
 		})
 		.from(shoptifyOrders)
 		.where(
@@ -125,6 +206,7 @@ export async function recomputeCustomerTotals(
 		.set({
 			totalOrdersCount: Number(totals?.count ?? 0),
 			totalSpent: Number(totals?.spent ?? 0),
+			lastOrderAt: totals?.lastOrderAt ? new Date(totals.lastOrderAt) : null,
 			updatedAt: new Date(),
 		})
 		.where(eq(shoptifyCustomers.id, customerId));

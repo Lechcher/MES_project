@@ -1,5 +1,6 @@
 "use client";
 
+import { ArrowLeft, Plus } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useState } from "react";
 import {
@@ -30,11 +31,21 @@ import { Textarea } from "@/components/ui/textarea";
 import { graphqlRequest } from "@/lib/mes/client";
 import {
   SHOPTIFY_COMPANIES_QUERY,
+  SHOPTIFY_COMPANY_CONTACT_CREATE_MUTATION,
+  SHOPTIFY_COMPANY_CONTACT_DELETE_MUTATION,
+  SHOPTIFY_COMPANY_CONTACT_UPDATE_MUTATION,
   SHOPTIFY_COMPANY_CREATE_MUTATION,
+  SHOPTIFY_COMPANY_DELETE_MUTATION,
+  SHOPTIFY_COMPANY_LOCATION_CREATE_MUTATION,
+  SHOPTIFY_COMPANY_LOCATION_DELETE_MUTATION,
+  SHOPTIFY_COMPANY_LOCATION_UPDATE_MUTATION,
+  SHOPTIFY_COMPANY_QUERY,
   SHOPTIFY_COMPANY_UPDATE_MUTATION,
   SHOPTIFY_SEGMENT_CREATE_MUTATION,
   SHOPTIFY_SEGMENT_DELETE_MUTATION,
+  SHOPTIFY_SEGMENT_DUPLICATE_MUTATION,
   SHOPTIFY_SEGMENT_MEMBERS_QUERY,
+  SHOPTIFY_SEGMENT_UPDATE_MUTATION,
   SHOPTIFY_SEGMENTS_QUERY,
 } from "@/lib/mes/queries/shoptify";
 import { useApiQuery } from "@/lib/mes/queries/use-api";
@@ -44,10 +55,14 @@ import {
   SurfaceGate,
   SurfaceHeader,
   SurfacePager,
-  useSurfaceStore,
+  type SurfaceStore,
 } from "./surface-kit";
 
 const PAGE_SIZE = 25;
+
+/* ------------------------------------------------------------------ */
+/* Segments                                                            */
+/* ------------------------------------------------------------------ */
 
 interface Segment {
   id: string;
@@ -57,12 +72,28 @@ interface Segment {
   lastEditDate: string | null;
 }
 
-export function SegmentsPanel() {
+interface SegmentMember {
+  id: string;
+  displayName: string;
+  email: string | null;
+  amountSpent: number;
+  currency: string;
+  numberOfOrders: number;
+}
+
+export function SegmentsPanel({
+  stores,
+  storeId,
+  setStoreId,
+}: {
+  stores: SurfaceStore[];
+  storeId: string;
+  setStoreId: (id: string) => void;
+}) {
   const t = useTranslations("shoptify.segments");
-  const { stores, storeId, setStoreId, loading, error } = useSurfaceStore();
   const [cursor, setCursor] = useState<string | null>(null);
   const [stack, setStack] = useState<(string | null)[]>([]);
-  const [creating, setCreating] = useState(false);
+  const [editing, setEditing] = useState<Segment | "new" | null>(null);
   const [membersFor, setMembersFor] = useState<Segment | null>(null);
   const [actionError, setActionError] = useState<unknown>(null);
 
@@ -97,13 +128,25 @@ export function SegmentsPanel() {
     }
   }
 
+  async function duplicate(id: string) {
+    setActionError(null);
+    try {
+      await graphqlRequest(SHOPTIFY_SEGMENT_DUPLICATE_MUTATION, {
+        variables: { storeId, id },
+      });
+      refetch();
+    } catch (cause) {
+      setActionError(cause);
+    }
+  }
+
   return (
     <div className="flex flex-col gap-4">
       <SurfaceHeader title={t("title")} description={t("description")} />
       <SurfaceGate
         stores={stores}
-        loading={loading}
-        error={error}
+        loading={false}
+        error={null}
         storeId={storeId}
         setStoreId={(id) => {
           setStoreId(id);
@@ -112,7 +155,7 @@ export function SegmentsPanel() {
         }}
       >
         <div className="flex justify-end">
-          <Button onClick={() => setCreating(true)}>{t("create")}</Button>
+          <Button onClick={() => setEditing("new")}>{t("create")}</Button>
         </div>
         <InlineError error={actionError} />
         {listLoading && segments.length === 0 ? <LoadingState /> : null}
@@ -125,32 +168,58 @@ export function SegmentsPanel() {
             <TableHeader>
               <TableRow>
                 <TableHead>{t("table.name")}</TableHead>
-                <TableHead>{t("table.query")}</TableHead>
+                <TableHead>{t("share")}</TableHead>
+                <TableHead>{t("lastActivity")}</TableHead>
                 <TableHead />
               </TableRow>
             </TableHeader>
             <TableBody>
               {segments.map((segment) => (
                 <TableRow key={segment.id}>
-                  <TableCell>{segment.name}</TableCell>
-                  <TableCell className="max-w-md truncate font-mono text-xs">
-                    {segment.query}
-                  </TableCell>
-                  <TableCell className="flex justify-end gap-2">
-                    <Button
-                      size="sm"
-                      variant="outline"
+                  <TableCell>
+                    <button
+                      type="button"
+                      className="text-left font-medium underline-offset-2 hover:underline"
                       onClick={() => setMembersFor(segment)}
                     >
-                      {t("members")}
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => remove(segment.id)}
-                    >
-                      {t("delete")}
-                    </Button>
+                      {segment.name}
+                    </button>
+                  </TableCell>
+                  <TableCell>—</TableCell>
+                  <TableCell>
+                    {segment.lastEditDate?.slice(0, 10) ?? "—"}
+                  </TableCell>
+                  <TableCell className="text-right">
+                    <div className="flex justify-end gap-1">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => setMembersFor(segment)}
+                      >
+                        {t("members")}
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => duplicate(segment.id)}
+                      >
+                        {t("duplicate")}
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => setEditing(segment)}
+                      >
+                        {t("table.edit")}
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => remove(segment.id)}
+                      >
+                        {t("delete")}
+                      </Button>
+                    </div>
                   </TableCell>
                 </TableRow>
               ))}
@@ -172,21 +241,24 @@ export function SegmentsPanel() {
           }}
         />
       </SurfaceGate>
-      {creating ? (
+
+      {editing ? (
         <SegmentDialog
           storeId={storeId}
-          onOpenChange={() => setCreating(false)}
+          segment={editing === "new" ? null : editing}
+          onOpenChange={() => setEditing(null)}
           onSaved={() => {
-            setCreating(false);
+            setEditing(null);
             refetch();
           }}
+          onError={setActionError}
         />
       ) : null}
       {membersFor ? (
         <SegmentMembersDialog
           storeId={storeId}
           segment={membersFor}
-          onOpenChange={() => setMembersFor(null)}
+          onClose={() => setMembersFor(null)}
         />
       ) : null}
     </div>
@@ -195,16 +267,20 @@ export function SegmentsPanel() {
 
 function SegmentDialog({
   storeId,
+  segment,
   onOpenChange,
   onSaved,
+  onError,
 }: {
   storeId: string;
-  onOpenChange: (open: boolean) => void;
+  segment: Segment | null;
+  onOpenChange: () => void;
   onSaved: () => void;
+  onError: (error: unknown) => void;
 }) {
   const t = useTranslations("shoptify.segments");
-  const [name, setName] = useState("");
-  const [query, setQuery] = useState("");
+  const [name, setName] = useState(segment?.name ?? "");
+  const [query, setQuery] = useState(segment?.query ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
 
@@ -213,14 +289,19 @@ function SegmentDialog({
     setBusy(true);
     setError(null);
     try {
-      await graphqlRequest(SHOPTIFY_SEGMENT_CREATE_MUTATION, {
-        variables: {
-          input: { storeId, name: name.trim(), query: query.trim() },
-        },
-      });
+      if (segment) {
+        await graphqlRequest(SHOPTIFY_SEGMENT_UPDATE_MUTATION, {
+          variables: { input: { storeId, id: segment.id, name, query } },
+        });
+      } else {
+        await graphqlRequest(SHOPTIFY_SEGMENT_CREATE_MUTATION, {
+          variables: { input: { storeId, name, query } },
+        });
+      }
       onSaved();
     } catch (cause) {
       setError(cause);
+      onError(cause);
     } finally {
       setBusy(false);
     }
@@ -230,7 +311,9 @@ function SegmentDialog({
     <Dialog open onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>{t("createTitle")}</DialogTitle>
+          <DialogTitle>
+            {segment ? t("table.edit") : t("createTitle")}
+          </DialogTitle>
           <DialogDescription>{t("createDescription")}</DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} className="flex flex-col gap-3">
@@ -243,7 +326,7 @@ function SegmentDialog({
             />
           </div>
           <div className="flex flex-col gap-1">
-            <Label htmlFor="segment-query">{t("table.query")}</Label>
+            <Label htmlFor="segment-query">{t("createDescription")}</Label>
             <Textarea
               id="segment-query"
               value={query}
@@ -256,7 +339,7 @@ function SegmentDialog({
               type="submit"
               disabled={busy || name.trim() === "" || query.trim() === ""}
             >
-              {t("create")}
+              {segment ? t("table.edit") : t("create")}
             </Button>
           </DialogFooter>
         </form>
@@ -265,62 +348,68 @@ function SegmentDialog({
   );
 }
 
-interface SegmentMember {
-  id: string;
-  displayName: string;
-  email: string | null;
-  amountSpent: number;
-  currency: string;
-}
-
 function SegmentMembersDialog({
   storeId,
   segment,
-  onOpenChange,
+  onClose,
 }: {
   storeId: string;
   segment: Segment;
-  onOpenChange: (open: boolean) => void;
+  onClose: () => void;
 }) {
   const t = useTranslations("shoptify.segments");
   const money = useMoneyFormatter();
+  const [cursor, setCursor] = useState<string | null>(null);
+  const [stack, setStack] = useState<(string | null)[]>([]);
   const { data, loading, error } = useApiQuery<{
     shoptifySegmentMembers: {
+      totalCount: number | null;
       nodes: SegmentMember[];
       pageInfo: { hasNextPage: boolean; endCursor: string | null };
     };
-  }>(SHOPTIFY_SEGMENT_MEMBERS_QUERY, {
-    storeId,
-    segmentId: segment.id,
-    first: PAGE_SIZE,
-  });
-  const members = data?.shoptifySegmentMembers.nodes ?? [];
+  }>(
+    SHOPTIFY_SEGMENT_MEMBERS_QUERY,
+    { storeId, segmentId: segment.id, first: PAGE_SIZE, after: cursor },
+    { enabled: storeId !== "", liveArea: "shoptify" },
+  );
+  const connection = data?.shoptifySegmentMembers;
 
   return (
-    <Dialog open onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-2xl">
+    <Dialog open onOpenChange={onClose}>
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
-          <DialogTitle>{t("membersTitle", { name: segment.name })}</DialogTitle>
+          <DialogTitle>{segment.name}</DialogTitle>
+          <DialogDescription>
+            {t("membersTitle")}
+            {connection?.totalCount != null
+              ? ` · ${connection.totalCount}`
+              : ""}
+          </DialogDescription>
         </DialogHeader>
-        {loading ? <LoadingState /> : null}
+        {loading && !connection ? <LoadingState /> : null}
         {error ? <ErrorState error={error} /> : null}
-        {!loading && !error && members.length === 0 ? (
+        {connection && connection.nodes.length === 0 ? (
           <EmptyState title={t("noMembers")} />
         ) : null}
-        {members.length > 0 ? (
+        {connection && connection.nodes.length > 0 ? (
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>{t("table.member")}</TableHead>
-                <TableHead>{t("table.email")}</TableHead>
-                <TableHead>{t("table.spent")}</TableHead>
+                <TableHead>{t("table.name")}</TableHead>
+                <TableHead>{t("memberOrders")}</TableHead>
+                <TableHead>{t("memberSpent")}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {members.map((member) => (
+              {connection.nodes.map((member) => (
                 <TableRow key={member.id}>
-                  <TableCell>{member.displayName}</TableCell>
-                  <TableCell>{member.email ?? "—"}</TableCell>
+                  <TableCell>
+                    <p className="font-medium">{member.displayName}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {member.email}
+                    </p>
+                  </TableCell>
+                  <TableCell>{member.numberOfOrders}</TableCell>
                   <TableCell>
                     {money(member.amountSpent, member.currency)}
                   </TableCell>
@@ -329,9 +418,50 @@ function SegmentMembersDialog({
             </TableBody>
           </Table>
         ) : null}
+        <SurfacePager
+          hasNextPage={connection?.pageInfo.hasNextPage ?? false}
+          canPrevious={stack.length > 0}
+          loading={loading}
+          onNext={() => {
+            setStack([...stack, cursor]);
+            setCursor(connection?.pageInfo.endCursor ?? null);
+          }}
+          onPrevious={() => {
+            const next = [...stack];
+            setCursor(next.pop() ?? null);
+            setStack(next);
+          }}
+        />
       </DialogContent>
     </Dialog>
   );
+}
+
+/* ------------------------------------------------------------------ */
+/* Companies                                                           */
+/* ------------------------------------------------------------------ */
+
+interface CompanyLocation {
+  id: string;
+  name: string;
+  phone: string | null;
+  city: string | null;
+  province: string | null;
+  country: string | null;
+  address1: string | null;
+  zip: string | null;
+  taxExempt: boolean;
+}
+
+interface CompanyContact {
+  id: string;
+  firstName: string | null;
+  lastName: string | null;
+  displayName: string;
+  email: string | null;
+  title: string | null;
+  isMainContact: boolean;
+  phone: string | null;
 }
 
 interface Company {
@@ -339,16 +469,31 @@ interface Company {
   name: string;
   note: string | null;
   customerSince: string | null;
-  locations: { id: string; name: string }[];
+  contactsCount: number;
+  locationsCount: number;
+  ordersCount: number;
+  totalSpent: number;
+  currency: string | null;
+  contacts: CompanyContact[];
+  locations: CompanyLocation[];
 }
 
-export function CompaniesPanel() {
+export function CompaniesPanel({
+  stores,
+  storeId,
+  setStoreId,
+}: {
+  stores: SurfaceStore[];
+  storeId: string;
+  setStoreId: (id: string) => void;
+}) {
   const t = useTranslations("shoptify.companies");
-  const { stores, storeId, setStoreId, loading, error } = useSurfaceStore();
+  const money = useMoneyFormatter();
   const [search, setSearch] = useState("");
   const [cursor, setCursor] = useState<string | null>(null);
   const [stack, setStack] = useState<(string | null)[]>([]);
   const [editing, setEditing] = useState<Company | "new" | null>(null);
+  const [openId, setOpenId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<unknown>(null);
 
   const {
@@ -369,19 +514,32 @@ export function CompaniesPanel() {
       after: cursor,
       search: search.trim() === "" ? undefined : search.trim(),
     },
-    { enabled: storeId !== "", liveArea: "shoptify" },
+    { enabled: storeId !== "" && openId === null, liveArea: "shoptify" },
   );
 
   const connection = data?.shoptifyCompanies;
   const companies = connection?.nodes ?? [];
+
+  if (openId) {
+    return (
+      <CompanyDetail
+        storeId={storeId}
+        companyId={openId}
+        onBack={() => {
+          setOpenId(null);
+          refetch();
+        }}
+      />
+    );
+  }
 
   return (
     <div className="flex flex-col gap-4">
       <SurfaceHeader title={t("title")} description={t("description")} />
       <SurfaceGate
         stores={stores}
-        loading={loading}
-        error={error}
+        loading={false}
+        error={null}
         storeId={storeId}
         setStoreId={(id) => {
           setStoreId(id);
@@ -415,27 +573,29 @@ export function CompaniesPanel() {
             <TableHeader>
               <TableRow>
                 <TableHead>{t("table.name")}</TableHead>
-                <TableHead>{t("table.locations")}</TableHead>
-                <TableHead>{t("table.note")}</TableHead>
-                <TableHead />
+                <TableHead>{t("contacts")}</TableHead>
+                <TableHead>{t("locations")}</TableHead>
+                <TableHead>{t("orders")}</TableHead>
+                <TableHead>{t("spent")}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {companies.map((company) => (
                 <TableRow key={company.id}>
-                  <TableCell>{company.name}</TableCell>
-                  <TableCell>{company.locations.length}</TableCell>
-                  <TableCell className="max-w-md truncate">
-                    {company.note ?? "—"}
-                  </TableCell>
-                  <TableCell className="text-right">
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => setEditing(company)}
+                  <TableCell>
+                    <button
+                      type="button"
+                      className="text-left font-medium underline-offset-2 hover:underline"
+                      onClick={() => setOpenId(company.id)}
                     >
-                      {t("edit")}
-                    </Button>
+                      {company.name}
+                    </button>
+                  </TableCell>
+                  <TableCell>{company.contactsCount}</TableCell>
+                  <TableCell>{company.locationsCount}</TableCell>
+                  <TableCell>{company.ordersCount}</TableCell>
+                  <TableCell>
+                    {money(company.totalSpent, company.currency ?? undefined)}
                   </TableCell>
                 </TableRow>
               ))}
@@ -473,6 +633,233 @@ export function CompaniesPanel() {
   );
 }
 
+function CompanyDetail({
+  storeId,
+  companyId,
+  onBack,
+}: {
+  storeId: string;
+  companyId: string;
+  onBack: () => void;
+}) {
+  const t = useTranslations("shoptify.companies");
+  const money = useMoneyFormatter();
+  const { data, loading, error, refetch } = useApiQuery<{
+    shoptifyCompany: Company | null;
+  }>(
+    SHOPTIFY_COMPANY_QUERY,
+    { storeId, id: companyId },
+    { enabled: storeId !== "", liveArea: "shoptify" },
+  );
+  const [locationDialog, setLocationDialog] = useState<
+    CompanyLocation | "new" | null
+  >(null);
+  const [contactDialog, setContactDialog] = useState<
+    CompanyContact | "new" | null
+  >(null);
+  const [actionError, setActionError] = useState<unknown>(null);
+  const company = data?.shoptifyCompany ?? null;
+
+  if (loading && !company) return <LoadingState />;
+  if (error) return <ErrorState error={error} />;
+  if (!company) return <EmptyState title={t("empty")} />;
+
+  async function removeCompany() {
+    setActionError(null);
+    try {
+      await graphqlRequest(SHOPTIFY_COMPANY_DELETE_MUTATION, {
+        variables: { storeId, id: companyId },
+      });
+      onBack();
+    } catch (cause) {
+      setActionError(cause);
+    }
+  }
+
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <Button variant="ghost" size="sm" onClick={onBack}>
+            <ArrowLeft className="mr-2 size-4" aria-hidden />
+            {t("back")}
+          </Button>
+          <h2 className="text-lg font-semibold">{company.name}</h2>
+        </div>
+        <Button variant="destructive" size="sm" onClick={removeCompany}>
+          {t("delete")}
+        </Button>
+      </div>
+      <InlineError error={actionError} />
+
+      <div className="grid gap-3 sm:grid-cols-3">
+        {[
+          [t("contacts"), String(company.contactsCount)],
+          [t("locations"), String(company.locationsCount)],
+          [
+            t("spent"),
+            money(company.totalSpent, company.currency ?? undefined),
+          ],
+        ].map(([label, value]) => (
+          <div key={label} className="rounded-md border p-4">
+            <p className="text-xs text-muted-foreground">{label}</p>
+            <p className="text-lg font-semibold">{value}</p>
+          </div>
+        ))}
+      </div>
+
+      <section className="rounded-md border p-4">
+        <div className="flex items-center justify-between">
+          <h3 className="font-semibold">{t("locations")}</h3>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => setLocationDialog("new")}
+          >
+            <Plus className="mr-2 size-4" aria-hidden />
+            {t("addLocation")}
+          </Button>
+        </div>
+        {company.locations.length === 0 ? (
+          <p className="mt-2 text-sm text-muted-foreground">
+            {t("noLocations")}
+          </p>
+        ) : (
+          <ul className="mt-2 flex flex-col gap-2 text-sm">
+            {company.locations.map((location) => (
+              <li
+                key={location.id}
+                className="flex flex-wrap items-center justify-between gap-2"
+              >
+                <span>
+                  {location.name}
+                  {location.city ? ` · ${location.city}` : ""}
+                  {location.taxExempt ? ` · ${t("taxExempt")}` : ""}
+                </span>
+                <span className="flex gap-1">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setLocationDialog(location)}
+                  >
+                    {t("editLocation")}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={async () => {
+                      await graphqlRequest(
+                        SHOPTIFY_COMPANY_LOCATION_DELETE_MUTATION,
+                        {
+                          variables: {
+                            storeId,
+                            companyId,
+                            locationId: location.id,
+                          },
+                        },
+                      );
+                      refetch();
+                    }}
+                  >
+                    {t("removeLocation")}
+                  </Button>
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section className="rounded-md border p-4">
+        <div className="flex items-center justify-between">
+          <h3 className="font-semibold">{t("contacts")}</h3>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => setContactDialog("new")}
+          >
+            <Plus className="mr-2 size-4" aria-hidden />
+            {t("addContact")}
+          </Button>
+        </div>
+        {company.contacts.length === 0 ? (
+          <p className="mt-2 text-sm text-muted-foreground">
+            {t("noContacts")}
+          </p>
+        ) : (
+          <ul className="mt-2 flex flex-col gap-2 text-sm">
+            {company.contacts.map((contact) => (
+              <li
+                key={contact.id}
+                className="flex flex-wrap items-center justify-between gap-2"
+              >
+                <span>
+                  {contact.displayName}
+                  {contact.title ? ` · ${contact.title}` : ""}
+                  {contact.isMainContact ? ` · ${t("mainContact")}` : ""}
+                </span>
+                <span className="flex gap-1">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setContactDialog(contact)}
+                  >
+                    {t("editContact")}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={async () => {
+                      await graphqlRequest(
+                        SHOPTIFY_COMPANY_CONTACT_DELETE_MUTATION,
+                        {
+                          variables: {
+                            storeId,
+                            companyId,
+                            contactId: contact.id,
+                          },
+                        },
+                      );
+                      refetch();
+                    }}
+                  >
+                    {t("removeContact")}
+                  </Button>
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      {locationDialog ? (
+        <CompanyLocationDialog
+          storeId={storeId}
+          companyId={companyId}
+          location={locationDialog === "new" ? null : locationDialog}
+          onOpenChange={() => setLocationDialog(null)}
+          onSaved={() => {
+            setLocationDialog(null);
+            refetch();
+          }}
+        />
+      ) : null}
+      {contactDialog ? (
+        <CompanyContactDialog
+          storeId={storeId}
+          companyId={companyId}
+          contact={contactDialog === "new" ? null : contactDialog}
+          onOpenChange={() => setContactDialog(null)}
+          onSaved={() => {
+            setContactDialog(null);
+            refetch();
+          }}
+        />
+      ) : null}
+    </div>
+  );
+}
+
 function CompanyDialog({
   storeId,
   company,
@@ -482,7 +869,7 @@ function CompanyDialog({
 }: {
   storeId: string;
   company: Company | null;
-  onOpenChange: (open: boolean) => void;
+  onOpenChange: () => void;
   onSaved: () => void;
   onError: (error: unknown) => void;
 }) {
@@ -500,24 +887,12 @@ function CompanyDialog({
     try {
       if (company) {
         await graphqlRequest(SHOPTIFY_COMPANY_UPDATE_MUTATION, {
-          variables: {
-            input: {
-              storeId,
-              id: company.id,
-              name: name.trim() || null,
-              note: note.trim() || null,
-            },
-          },
+          variables: { input: { storeId, id: company.id, name, note } },
         });
       } else {
         await graphqlRequest(SHOPTIFY_COMPANY_CREATE_MUTATION, {
           variables: {
-            input: {
-              storeId,
-              name: name.trim(),
-              note: note.trim() || null,
-              locationName: locationName.trim() || null,
-            },
+            input: { storeId, name, note, locationName: locationName || null },
           },
         });
       }
@@ -570,6 +945,249 @@ function CompanyDialog({
           <DialogFooter>
             <Button type="submit" disabled={busy || name.trim() === ""}>
               {company ? t("edit") : t("create")}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function CompanyLocationDialog({
+  storeId,
+  companyId,
+  location,
+  onOpenChange,
+  onSaved,
+}: {
+  storeId: string;
+  companyId: string;
+  location: CompanyLocation | null;
+  onOpenChange: () => void;
+  onSaved: () => void;
+}) {
+  const t = useTranslations("shoptify.companies");
+  const [name, setName] = useState(location?.name ?? "");
+  const [address1, setAddress1] = useState(location?.address1 ?? "");
+  const [city, setCity] = useState(location?.city ?? "");
+  const [provinceCode, setProvinceCode] = useState(location?.province ?? "");
+  const [countryCode, setCountryCode] = useState(location?.country ?? "");
+  const [zip, setZip] = useState(location?.zip ?? "");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      const input = {
+        storeId,
+        companyId,
+        locationId: location?.id ?? null,
+        name,
+        address1,
+        city,
+        provinceCode,
+        countryCode,
+        zip,
+      };
+      await graphqlRequest(
+        location
+          ? SHOPTIFY_COMPANY_LOCATION_UPDATE_MUTATION
+          : SHOPTIFY_COMPANY_LOCATION_CREATE_MUTATION,
+        { variables: { input } },
+      );
+      onSaved();
+    } catch (cause) {
+      setError(cause);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Dialog open onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>
+            {location ? t("editLocation") : t("addLocation")}
+          </DialogTitle>
+          <DialogDescription>{t("locations")}</DialogDescription>
+        </DialogHeader>
+        <form onSubmit={submit} className="flex flex-col gap-3">
+          <div className="flex flex-col gap-1">
+            <Label htmlFor="location-name">{t("locationName")}</Label>
+            <Input
+              id="location-name"
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+            />
+          </div>
+          <div className="flex flex-col gap-1">
+            <Label htmlFor="location-address">{t("address1")}</Label>
+            <Input
+              id="location-address"
+              value={address1}
+              onChange={(event) => setAddress1(event.target.value)}
+            />
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="flex flex-col gap-1">
+              <Label htmlFor="location-city">{t("city")}</Label>
+              <Input
+                id="location-city"
+                value={city}
+                onChange={(event) => setCity(event.target.value)}
+              />
+            </div>
+            <div className="flex flex-col gap-1">
+              <Label htmlFor="location-province">{t("provinceCode")}</Label>
+              <Input
+                id="location-province"
+                value={provinceCode}
+                onChange={(event) => setProvinceCode(event.target.value)}
+              />
+            </div>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="flex flex-col gap-1">
+              <Label htmlFor="location-country">{t("countryCode")}</Label>
+              <Input
+                id="location-country"
+                value={countryCode}
+                onChange={(event) => setCountryCode(event.target.value)}
+              />
+            </div>
+            <div className="flex flex-col gap-1">
+              <Label htmlFor="location-zip">{t("zip")}</Label>
+              <Input
+                id="location-zip"
+                value={zip}
+                onChange={(event) => setZip(event.target.value)}
+              />
+            </div>
+          </div>
+          <InlineError error={error} />
+          <DialogFooter>
+            <Button type="submit" disabled={busy || name.trim() === ""}>
+              {location ? t("editLocation") : t("addLocation")}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function CompanyContactDialog({
+  storeId,
+  companyId,
+  contact,
+  onOpenChange,
+  onSaved,
+}: {
+  storeId: string;
+  companyId: string;
+  contact: CompanyContact | null;
+  onOpenChange: () => void;
+  onSaved: () => void;
+}) {
+  const t = useTranslations("shoptify.companies");
+  const [firstName, setFirstName] = useState(contact?.firstName ?? "");
+  const [lastName, setLastName] = useState(contact?.lastName ?? "");
+  const [email, setEmail] = useState(contact?.email ?? "");
+  const [title, setTitle] = useState(contact?.title ?? "");
+  const [phone, setPhone] = useState(contact?.phone ?? "");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      const input = {
+        storeId,
+        companyId,
+        contactId: contact?.id ?? null,
+        firstName,
+        lastName,
+        email,
+        title,
+        phone,
+      };
+      await graphqlRequest(
+        contact
+          ? SHOPTIFY_COMPANY_CONTACT_UPDATE_MUTATION
+          : SHOPTIFY_COMPANY_CONTACT_CREATE_MUTATION,
+        { variables: { input } },
+      );
+      onSaved();
+    } catch (cause) {
+      setError(cause);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Dialog open onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>
+            {contact ? t("editContact") : t("addContact")}
+          </DialogTitle>
+          <DialogDescription>{t("contacts")}</DialogDescription>
+        </DialogHeader>
+        <form onSubmit={submit} className="flex flex-col gap-3">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="flex flex-col gap-1">
+              <Label htmlFor="contact-first">{t("contactName")}</Label>
+              <Input
+                id="contact-first"
+                value={firstName}
+                onChange={(event) => setFirstName(event.target.value)}
+              />
+            </div>
+            <div className="flex flex-col gap-1">
+              <Label htmlFor="contact-last">{t("contactName")}</Label>
+              <Input
+                id="contact-last"
+                value={lastName}
+                onChange={(event) => setLastName(event.target.value)}
+              />
+            </div>
+          </div>
+          <div className="flex flex-col gap-1">
+            <Label htmlFor="contact-email">{t("contactEmail")}</Label>
+            <Input
+              id="contact-email"
+              type="email"
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+            />
+          </div>
+          <div className="flex flex-col gap-1">
+            <Label htmlFor="contact-title">{t("contactTitle")}</Label>
+            <Input
+              id="contact-title"
+              value={title}
+              onChange={(event) => setTitle(event.target.value)}
+            />
+          </div>
+          <div className="flex flex-col gap-1">
+            <Label htmlFor="contact-phone">{t("phone")}</Label>
+            <Input
+              id="contact-phone"
+              value={phone}
+              onChange={(event) => setPhone(event.target.value)}
+            />
+          </div>
+          <InlineError error={error} />
+          <DialogFooter>
+            <Button type="submit" disabled={busy || email.trim() === ""}>
+              {contact ? t("editContact") : t("addContact")}
             </Button>
           </DialogFooter>
         </form>

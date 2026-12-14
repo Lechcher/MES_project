@@ -1112,6 +1112,151 @@ export const OPERATIONS = {
 		scope: TECHNICAL_SCOPE,
 		permission: "shoptify.customer.manage",
 	},
+	shoptifyStoreCustomers: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.customer.manage",
+	},
+	shoptifyStoreCustomer: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.customer.manage",
+	},
+	shoptifyCompany: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.customer.manage",
+	},
+	shoptifyStoreCustomerCreate: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.customer.manage",
+	},
+	shoptifyStoreCustomerUpdate: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.customer.manage",
+	},
+	shoptifyStoreCustomerDelete: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.customer.manage",
+	},
+	shoptifyStoreCustomerAddressCreate: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.customer.manage",
+	},
+	shoptifyStoreCustomerAddressUpdate: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.customer.manage",
+	},
+	shoptifyStoreCustomerAddressDelete: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.customer.manage",
+	},
+	shoptifyStoreCustomerAddressDefault: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.customer.manage",
+	},
+	shoptifyStoreCustomerConsent: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.customer.manage",
+	},
+	shoptifyStoreCustomerTax: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.customer.manage",
+	},
+	shoptifyStoreCustomerStoreCredit: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.customer.manage",
+	},
+	shoptifyStoreCustomerMerge: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.customer.manage",
+	},
+	shoptifyStoreCustomerInvite: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.customer.manage",
+	},
+	shoptifyStoreCustomerActivationUrl: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.customer.manage",
+	},
+	shoptifyStoreCustomerErasure: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.customer.manage",
+	},
+	shoptifyStoreCustomerBulk: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.customer.manage",
+	},
+	shoptifyStoreCustomerImport: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.customer.manage",
+	},
+	shoptifyStoreCustomerImportStatus: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.customer.manage",
+	},
+	shoptifyExportCustomers: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.customer.manage",
+	},
+	shoptifySegmentDuplicate: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.customer.manage",
+	},
+	shoptifyCompanyDelete: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.customer.manage",
+	},
+	shoptifyCompanyLocationCreate: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.customer.manage",
+	},
+	shoptifyCompanyLocationUpdate: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.customer.manage",
+	},
+	shoptifyCompanyLocationDelete: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.customer.manage",
+	},
+	shoptifyCompanyContactCreate: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.customer.manage",
+	},
+	shoptifyCompanyContactUpdate: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.customer.manage",
+	},
+	shoptifyCompanyContactDelete: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "shoptify.customer.manage",
+	},
 	shoptifyDiscounts: {
 		roles: TECHNICAL,
 		scope: TECHNICAL_SCOPE,

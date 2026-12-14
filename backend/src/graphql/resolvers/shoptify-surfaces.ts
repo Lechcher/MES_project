@@ -19,14 +19,48 @@ import {
 } from "../../domain/shoptify/analytics";
 import {
 	createCompany,
+	createCompanyContact,
+	createCompanyLocation,
 	createSegment,
+	deleteCompany,
+	deleteCompanyContact,
+	deleteCompanyLocation,
 	deleteSegment,
+	duplicateSegment,
+	getCompany,
 	listCompanies,
 	listSegmentMembers,
 	listSegments,
 	updateCompany,
+	updateCompanyContact,
+	updateCompanyLocation,
 	updateSegment,
 } from "../../domain/shoptify/customers-surface";
+import {
+	bulkStoreCustomers,
+	createStoreCustomer,
+	createStoreCustomerAddress,
+	customerActivationUrl,
+	deleteStoreCustomer,
+	deleteStoreCustomerAddress,
+	getStoreCustomer,
+	listStoreCustomers,
+	mergeStoreCustomers,
+	requestStoreCustomerErasure,
+	sendStoreCustomerInvite,
+	setDefaultStoreCustomerAddress,
+	startStoreCustomerImport,
+	storeCustomerImportStatus,
+	updateStoreCustomer,
+	updateStoreCustomerAddress,
+	updateStoreCustomerConsent,
+	updateStoreCustomerTax,
+	adjustStoreCredit,
+	type ConsentChannel,
+	type CustomerBulkAction,
+	type StoreCustomerSortKey,
+} from "../../domain/shoptify/customers-live";
+import { exportShoptifyCustomers } from "../../domain/shoptify/exports";
 import {
 	activateDiscount,
 	createDiscount,
@@ -122,6 +156,39 @@ type Resolver = (
 ) => unknown;
 
 /** Reads take the connection settings plus the database handle. */
+
+/** GraphQL DateTime values arrive as Date or ISO text; normalize to ISO. */
+function customerIso(value: unknown): string | null {
+	if (!value) return null;
+	if (value instanceof Date) return value.toISOString();
+	return String(value);
+}
+
+function customerFilter(input: Record<string, unknown> | null | undefined) {
+	if (!input) return null;
+	return {
+		search: (input.search as string | null) ?? null,
+		email: (input.email as string | null) ?? null,
+		firstName: (input.firstName as string | null) ?? null,
+		lastName: (input.lastName as string | null) ?? null,
+		tag: (input.tag as string | null) ?? null,
+		country: (input.country as string | null) ?? null,
+		state: (input.state as string | null) ?? null,
+		emailMarketingState:
+			(input.emailMarketingState as string | null) ?? null,
+		smsMarketingState: (input.smsMarketingState as string | null) ?? null,
+		ordersMin: (input.ordersMin as number | null) ?? null,
+		ordersMax: (input.ordersMax as number | null) ?? null,
+		spentMin: (input.spentMin as number | null) ?? null,
+		spentMax: (input.spentMax as number | null) ?? null,
+		createdAfter: customerIso(input.createdAfter),
+		createdBefore: customerIso(input.createdBefore),
+		updatedAfter: customerIso(input.updatedAfter),
+		updatedBefore: customerIso(input.updatedBefore),
+		query: (input.query as string | null) ?? null,
+	};
+}
+
 function readDeps(ctx: ViewerContext): AdminDeps {
 	return { db: ctx.db, config: ctx.config };
 }
@@ -131,17 +198,27 @@ function cursorConnection<T>(page: {
 	nodes: T[];
 	hasNextPage: boolean;
 	endCursor: string | null;
+	totalCount?: number | null;
 }): {
 	nodes: T[];
 	pageInfo: { hasNextPage: boolean; endCursor: string | null };
+	totalCount?: number | null;
 } {
-	return {
+	const connection: {
+		nodes: T[];
+		pageInfo: { hasNextPage: boolean; endCursor: string | null };
+		totalCount?: number | null;
+	} = {
 		nodes: page.nodes,
 		pageInfo: {
 			hasNextPage: page.hasNextPage,
 			endCursor: page.endCursor ?? null,
 		},
 	};
+	// Only carry the aggregate when the read provides it, so connections whose
+	// contract type has no `totalCount` keep their current shape.
+	if ("totalCount" in page) connection.totalCount = page.totalCount ?? null;
+	return connection;
 }
 
 /** Map the product write input onto the domain's productSet input. */
@@ -506,6 +583,45 @@ export const shoptifySurfaceQuery: Record<string, Resolver> = {
 		const ctx: ViewerContext = contextValue.ctx;
 		authorize(ctx, "shoptifyGiftCard");
 		return getGiftCard(readDeps(ctx), String(args.storeId), String(args.id));
+	},
+
+	shoptifyStoreCustomers: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyStoreCustomers");
+		return cursorConnection(
+			await listStoreCustomers(readDeps(ctx), {
+				storeId: String(args.storeId),
+				filter: customerFilter(args.filter),
+				sortKey: (args.sortKey as StoreCustomerSortKey | null) ?? null,
+				direction: args.direction ?? null,
+				first: args.first,
+				after: args.after,
+			}),
+		);
+	},
+
+	shoptifyStoreCustomer: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyStoreCustomer");
+		return getStoreCustomer(readDeps(ctx), String(args.storeId), String(args.id));
+	},
+
+	shoptifyStoreCustomerImportStatus: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyStoreCustomerImportStatus");
+		return storeCustomerImportStatus(ctx, {
+			storeId: String(args.storeId),
+			operationId: String(args.operationId),
+		});
+	},
+
+	shoptifyCompany: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyCompany");
+		return getCompany(readDeps(ctx), {
+			storeId: String(args.storeId),
+			id: String(args.id),
+		});
 	},
 
 	shoptifySegments: async (_parent, args, contextValue) => {
@@ -1078,6 +1194,323 @@ export const shoptifySurfaceMutation: Record<string, Resolver> = {
 			note: args.input.note ?? null,
 			expiresOn: args.input.expiresOn ?? null,
 			customerEmail: args.input.customerEmail ?? null,
+		});
+	},
+
+	shoptifyStoreCustomerCreate: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyStoreCustomerCreate");
+		return createStoreCustomer(ctx, {
+			storeId: String(args.input.storeId),
+			email: args.input.email ?? null,
+			firstName: args.input.firstName ?? null,
+			lastName: args.input.lastName ?? null,
+			phone: args.input.phone ?? null,
+			locale: args.input.locale ?? null,
+			note: args.input.note ?? null,
+			tags: args.input.tags ?? null,
+			taxExempt: args.input.taxExempt ?? null,
+		});
+	},
+
+	shoptifyStoreCustomerUpdate: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyStoreCustomerUpdate");
+		return updateStoreCustomer(ctx, {
+			storeId: String(args.input.storeId),
+			id: String(args.input.id),
+			email: args.input.email ?? undefined,
+			firstName: args.input.firstName ?? undefined,
+			lastName: args.input.lastName ?? undefined,
+			phone: args.input.phone ?? undefined,
+			locale: args.input.locale ?? undefined,
+			note: args.input.note ?? undefined,
+			tags: args.input.tags ?? undefined,
+			taxExempt: args.input.taxExempt ?? undefined,
+		});
+	},
+
+	shoptifyStoreCustomerDelete: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyStoreCustomerDelete");
+		return deleteStoreCustomer(ctx, {
+			storeId: String(args.storeId),
+			id: String(args.id),
+		});
+	},
+
+	shoptifyStoreCustomerAddressCreate: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyStoreCustomerAddressCreate");
+		return createStoreCustomerAddress(ctx, {
+			storeId: String(args.input.storeId),
+			customerId: String(args.input.customerId),
+			firstName: args.input.firstName ?? null,
+			lastName: args.input.lastName ?? null,
+			company: args.input.company ?? null,
+			address1: args.input.address1 ?? null,
+			address2: args.input.address2 ?? null,
+			city: args.input.city ?? null,
+			provinceCode: args.input.provinceCode ?? null,
+			countryCode: args.input.countryCode ?? null,
+			zip: args.input.zip ?? null,
+			phone: args.input.phone ?? null,
+			setAsDefault: args.input.setAsDefault ?? null,
+		});
+	},
+
+	shoptifyStoreCustomerAddressUpdate: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyStoreCustomerAddressUpdate");
+		return updateStoreCustomerAddress(ctx, {
+			storeId: String(args.input.storeId),
+			customerId: String(args.input.customerId),
+			addressId: args.input.addressId ?? null,
+			firstName: args.input.firstName ?? null,
+			lastName: args.input.lastName ?? null,
+			company: args.input.company ?? null,
+			address1: args.input.address1 ?? null,
+			address2: args.input.address2 ?? null,
+			city: args.input.city ?? null,
+			provinceCode: args.input.provinceCode ?? null,
+			countryCode: args.input.countryCode ?? null,
+			zip: args.input.zip ?? null,
+			phone: args.input.phone ?? null,
+			setAsDefault: args.input.setAsDefault ?? null,
+		});
+	},
+
+	shoptifyStoreCustomerAddressDelete: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyStoreCustomerAddressDelete");
+		return deleteStoreCustomerAddress(ctx, {
+			storeId: String(args.storeId),
+			customerId: String(args.customerId),
+			addressId: String(args.addressId),
+		});
+	},
+
+	shoptifyStoreCustomerAddressDefault: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyStoreCustomerAddressDefault");
+		return setDefaultStoreCustomerAddress(ctx, {
+			storeId: String(args.storeId),
+			customerId: String(args.customerId),
+			addressId: String(args.addressId),
+		});
+	},
+
+	shoptifyStoreCustomerConsent: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyStoreCustomerConsent");
+		return updateStoreCustomerConsent(ctx, {
+			storeId: String(args.input.storeId),
+			customerId: String(args.input.customerId),
+			channel: args.input.channel as ConsentChannel,
+			state: String(args.input.state),
+			optInLevel: args.input.optInLevel ?? null,
+		});
+	},
+
+	shoptifyStoreCustomerTax: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyStoreCustomerTax");
+		return updateStoreCustomerTax(ctx, {
+			storeId: String(args.input.storeId),
+			customerId: String(args.input.customerId),
+			taxExempt: args.input.taxExempt ?? null,
+			addExemptions: args.input.addExemptions ?? [],
+			removeExemptions: args.input.removeExemptions ?? [],
+		});
+	},
+
+	shoptifyStoreCustomerStoreCredit: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyStoreCustomerStoreCredit");
+		return adjustStoreCredit(ctx, {
+			storeId: String(args.input.storeId),
+			customerId: String(args.input.customerId),
+			accountId: String(args.input.accountId),
+			direction: args.input.direction as "CREDIT" | "DEBIT",
+			amount: Number(args.input.amount),
+			currency: String(args.input.currency),
+			note: args.input.note ?? null,
+			expiresAt: customerIso(args.input.expiresAt),
+			notify: args.input.notify ?? null,
+		});
+	},
+
+	shoptifyStoreCustomerMerge: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyStoreCustomerMerge");
+		return mergeStoreCustomers(ctx, {
+			storeId: String(args.input.storeId),
+			mergeId: String(args.input.mergeId),
+			keepId: String(args.input.keepId),
+			keepFirstNameFrom: args.input.keepFirstNameFrom ?? null,
+			keepLastNameFrom: args.input.keepLastNameFrom ?? null,
+			keepEmailFrom: args.input.keepEmailFrom ?? null,
+			keepPhoneFrom: args.input.keepPhoneFrom ?? null,
+			keepAddressFrom: args.input.keepAddressFrom ?? null,
+			note: args.input.note ?? null,
+			tags: args.input.tags ?? null,
+		});
+	},
+
+	shoptifyStoreCustomerInvite: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyStoreCustomerInvite");
+		return sendStoreCustomerInvite(ctx, {
+			storeId: String(args.storeId),
+			customerId: String(args.customerId),
+			email: args.email ?? null,
+		});
+	},
+
+	shoptifyStoreCustomerActivationUrl: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyStoreCustomerActivationUrl");
+		return customerActivationUrl(ctx, {
+			storeId: String(args.storeId),
+			customerId: String(args.customerId),
+		});
+	},
+
+	shoptifyStoreCustomerErasure: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyStoreCustomerErasure");
+		return requestStoreCustomerErasure(ctx, {
+			storeId: String(args.storeId),
+			customerId: String(args.customerId),
+			cancel: args.cancel ?? null,
+		});
+	},
+
+	shoptifyStoreCustomerBulk: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyStoreCustomerBulk");
+		return bulkStoreCustomers(ctx, {
+			storeId: String(args.input.storeId),
+			customerIds: (args.input.customerIds as string[]).map(String),
+			action: args.input.action as CustomerBulkAction,
+			tags: args.input.tags ?? null,
+			marketingState: args.input.marketingState ?? null,
+		});
+	},
+
+	shoptifyStoreCustomerImport: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyStoreCustomerImport");
+		return startStoreCustomerImport(ctx, {
+			storeId: String(args.input.storeId),
+			csv: String(args.input.csv),
+		});
+	},
+
+	shoptifyExportCustomers: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyExportCustomers");
+		return exportShoptifyCustomers(ctx, {
+			storeId: String(args.input.storeId),
+			filter: customerFilter(args.input.filter),
+			columns: args.input.columns ?? null,
+			format: args.input.format ?? null,
+		});
+	},
+
+	shoptifySegmentDuplicate: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifySegmentDuplicate");
+		return duplicateSegment(ctx, {
+			storeId: String(args.storeId),
+			id: String(args.id),
+		});
+	},
+
+	shoptifyCompanyDelete: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyCompanyDelete");
+		return deleteCompany(ctx, {
+			storeId: String(args.storeId),
+			id: String(args.id),
+		});
+	},
+
+	shoptifyCompanyLocationCreate: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyCompanyLocationCreate");
+		return createCompanyLocation(ctx, {
+			storeId: String(args.input.storeId),
+			companyId: String(args.input.companyId),
+			name: args.input.name ?? null,
+			phone: args.input.phone ?? null,
+			address1: args.input.address1 ?? null,
+			city: args.input.city ?? null,
+			provinceCode: args.input.provinceCode ?? null,
+			countryCode: args.input.countryCode ?? null,
+			zip: args.input.zip ?? null,
+			taxExempt: args.input.taxExempt ?? null,
+		});
+	},
+
+	shoptifyCompanyLocationUpdate: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyCompanyLocationUpdate");
+		return updateCompanyLocation(ctx, {
+			storeId: String(args.input.storeId),
+			companyId: String(args.input.companyId),
+			locationId: args.input.locationId ?? null,
+			name: args.input.name ?? null,
+			phone: args.input.phone ?? null,
+		});
+	},
+
+	shoptifyCompanyLocationDelete: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyCompanyLocationDelete");
+		return deleteCompanyLocation(ctx, {
+			storeId: String(args.storeId),
+			companyId: String(args.companyId),
+			locationId: String(args.locationId),
+		});
+	},
+
+	shoptifyCompanyContactCreate: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyCompanyContactCreate");
+		return createCompanyContact(ctx, {
+			storeId: String(args.input.storeId),
+			companyId: String(args.input.companyId),
+			firstName: args.input.firstName ?? null,
+			lastName: args.input.lastName ?? null,
+			email: args.input.email ?? null,
+			title: args.input.title ?? null,
+			phone: args.input.phone ?? null,
+		});
+	},
+
+	shoptifyCompanyContactUpdate: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyCompanyContactUpdate");
+		return updateCompanyContact(ctx, {
+			storeId: String(args.input.storeId),
+			companyId: String(args.input.companyId),
+			contactId: args.input.contactId ?? null,
+			firstName: args.input.firstName ?? null,
+			lastName: args.input.lastName ?? null,
+			email: args.input.email ?? null,
+			title: args.input.title ?? null,
+			phone: args.input.phone ?? null,
+		});
+	},
+
+	shoptifyCompanyContactDelete: async (_parent, args, contextValue) => {
+		const ctx: ViewerContext = contextValue.ctx;
+		authorize(ctx, "shoptifyCompanyContactDelete");
+		return deleteCompanyContact(ctx, {
+			storeId: String(args.storeId),
+			companyId: String(args.companyId),
+			contactId: String(args.contactId),
 		});
 	},
 

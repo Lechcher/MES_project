@@ -176,6 +176,13 @@
       "when": 1797181603018,
       "tag": "0024_normalise_shopify_order_ids",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1797242265981,
+      "tag": "0025_fine_mathemanic",
+      "breakpoints": true
     }
   ]
 }

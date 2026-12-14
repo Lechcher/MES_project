@@ -306,6 +306,10 @@ export interface ShoptifyCustomerShape {
 	id: string;
 	email: string | null;
 	phone: string | null;
+	displayName: string | null;
+	locale: string | null;
+	state: string | null;
+	lastOrderAt: Date | null;
 	totalOrdersCount: number;
 	totalSpent: number;
 	isBlacklisted: boolean;
@@ -318,6 +322,10 @@ export function toCustomer(row: ShoptifyCustomerRow): ShoptifyCustomerShape {
 		id: row.id,
 		email: row.email,
 		phone: row.phone,
+		displayName: row.displayName,
+		locale: row.locale,
+		state: row.state,
+		lastOrderAt: row.lastOrderAt,
 		totalOrdersCount: row.totalOrdersCount,
 		totalSpent: row.totalSpent,
 		isBlacklisted: row.isBlacklisted,

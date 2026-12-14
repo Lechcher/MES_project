@@ -183,18 +183,12 @@ the backend after changing any Shopify variable.
 #### Localhost manual token (no tunnel)
 
 Create a Custom App for the development store, grant the Admin API scopes the
-module uses, install it, and copy its Admin API offline access token. The full
-full set is `read_orders`, `read_all_orders`, `write_draft_orders`,
-`read_products`, `write_products`, `read_inventory`, `write_inventory`,
-`read_locations`, `write_merchant_managed_fulfillment_orders`,
-`read_inventory_purchase_orders`, `write_inventory_purchase_orders`,
-`read_inventory_transfers`, `write_inventory_transfers`, `read_gift_cards`,
-`write_gift_cards`, `read_gift_card_transactions`,
-`write_gift_card_transactions`, `read_customers`, `write_customers`,
-`read_discounts`, `write_discounts`, `read_shopify_payments_payouts`, and
-`read_shopify_payments_accounts`. Only grant the scopes the store actually
+module uses, install it, and copy its Admin API offline access token. The full set is `read_orders`, `write_orders`, `read_draft_orders`, `write_draft_orders`, `read_products`, `write_products`, `read_customers`, `write_customers`, `read_customer_merge`, `write_customer_merge`, `read_customer_data_erasure`, `write_customer_data_erasure`, `read_store_credit_accounts`, `read_store_credit_account_transactions`, `write_store_credit_account_transactions`, `read_locales`, `read_discounts`, `write_discounts`, `read_price_rules`, `write_price_rules`, `read_inventory`, `write_inventory`, `read_inventory_transfers`, `write_inventory_transfers`, `read_locations`, `read_inventory_shipments`, `write_inventory_shipments`, `read_fulfillments`, `write_fulfillments`, `read_returns`, `write_returns`, `read_companies`, `write_companies`, `read_gift_cards`, `write_gift_cards`, `read_analytics`, `read_shopify_payments_payouts`, `read_all_orders`, `write_merchant_managed_fulfillment_orders`, `read_inventory_purchase_orders`, `read_gift_card_transactions`, `write_gift_card_transactions`, `read_shopify_payments_accounts`.
+
+Only grant the scopes the store actually
 needs; `read_all_orders` only extends order history past 60 days, B2B
-companies need a B2B-enabled store, and gift cards need plan support.
+companies need a B2B-enabled store, gift cards need plan support, and store
+credit needs the account and transaction scopes.
 
 Set only the encryption key in `backend/.env`, open **Shopify Stores**, choose
 **Add store**, enter `<store>.myshopify.com` and the token, then choose
@@ -216,7 +210,7 @@ following values to `backend/.env`:
 SHOPIFY_API_KEY=<shopify-client-id>
 SHOPIFY_API_SECRET=<shopify-client-secret>
 SHOPIFY_TOKEN_ENCRYPTION_KEY=<64-hex-character-key>
-SHOPIFY_SCOPES=read_orders,read_all_orders,write_draft_orders,read_products,write_products,read_inventory,write_inventory,read_locations,write_merchant_managed_fulfillment_orders,read_inventory_purchase_orders,write_inventory_purchase_orders,read_inventory_transfers,write_inventory_transfers,read_gift_cards,write_gift_cards,read_gift_card_transactions,write_gift_card_transactions,read_customers,write_customers,read_discounts,write_discounts,read_shopify_payments_payouts,read_shopify_payments_accounts
+SHOPIFY_SCOPES=read_orders,write_orders,read_draft_orders,write_draft_orders,read_products,write_products,read_customers,write_customers,read_customer_merge,write_customer_merge,read_customer_data_erasure,write_customer_data_erasure,read_store_credit_accounts,read_store_credit_account_transactions,write_store_credit_account_transactions,read_locales,read_discounts,write_discounts,read_price_rules,write_price_rules,read_inventory,write_inventory,read_inventory_transfers,write_inventory_transfers,read_locations,read_inventory_shipments,write_inventory_shipments,read_fulfillments,write_fulfillments,read_returns,write_returns,read_companies,write_companies,read_gift_cards,write_gift_cards,read_analytics,read_shopify_payments_payouts,read_all_orders,write_merchant_managed_fulfillment_orders,read_inventory_purchase_orders,read_gift_card_transactions,write_gift_card_transactions,read_shopify_payments_accounts
 SHOPIFY_OAUTH_CALLBACK_URL=https://<your-tunnel-host>/api/v1/shoptify/oauth/callback
 ```
 

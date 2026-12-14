@@ -1426,6 +1426,194 @@ export const typeDefs = /* GraphQL */ `
     pageInfo: OffsetPageInfo!
   }
 
+  enum ShoptifyCustomerSortKey {
+    NAME
+    LOCATION
+    CREATED_AT
+    UPDATED_AT
+    ORDERS_COUNT
+    AMOUNT_SPENT
+  }
+
+  enum ShoptifyCustomerConsentChannel {
+    EMAIL
+    SMS
+    WHATSAPP
+  }
+
+  enum ShoptifyCustomerBulkAction {
+    ADD_TAGS
+    REMOVE_TAGS
+    SUBSCRIBE_EMAIL
+    UNSUBSCRIBE_EMAIL
+    DELETE
+  }
+
+  enum ShoptifyCustomerCreditDirection {
+    CREDIT
+    DEBIT
+  }
+
+  type ShoptifyStoreCustomer {
+    id: ID!
+    displayName: String!
+    firstName: String
+    lastName: String
+    email: String
+    phone: String
+    locale: String
+    state: String
+    note: String
+    tags: [String!]!
+    taxExempt: Boolean!
+    numberOfOrders: Int!
+    # Minor units in "currency".
+    amountSpent: Int!
+    currency: String!
+    location: String
+    emailMarketingState: String
+    smsMarketingState: String
+    createdAt: DateTime
+    updatedAt: DateTime
+    lastOrderAt: DateTime
+    canDelete: Boolean!
+    isMergeable: Boolean!
+  }
+
+  type ShoptifyStoreCustomerConnection {
+    nodes: [ShoptifyStoreCustomer!]!
+    pageInfo: ShoptifyPageInfo!
+    # Only the unfiltered board; the store's count ignores filters.
+    totalCount: Int
+  }
+
+  type ShoptifyCustomerConsent {
+    state: String
+    optInLevel: String
+    updatedAt: DateTime
+  }
+
+  type ShoptifyCustomerAddress {
+    id: ID!
+    firstName: String
+    lastName: String
+    company: String
+    address1: String
+    address2: String
+    city: String
+    province: String
+    provinceCode: String
+    country: String
+    countryCode: String
+    zip: String
+    phone: String
+    isDefault: Boolean!
+  }
+
+  type ShoptifyStoreCreditTransaction {
+    createdAt: DateTime
+    # Minor units in "currency"; negative for debits.
+    amount: Int!
+    currency: String!
+    balanceAfter: Int!
+    event: String
+  }
+
+  type ShoptifyStoreCreditAccount {
+    id: ID!
+    # Minor units in "currency".
+    balance: Int!
+    currency: String!
+    transactions: [ShoptifyStoreCreditTransaction!]!
+  }
+
+  type ShoptifyCustomerOrder {
+    id: ID!
+    name: String!
+    createdAt: DateTime
+    # Minor units in "currency".
+    total: Int!
+    currency: String!
+    financialStatus: String
+    fulfillmentStatus: String
+  }
+
+  type ShoptifyCustomerStatistics {
+    rfmGroup: String
+    predictedSpendTier: String
+  }
+
+  type ShoptifyCustomerCompany {
+    id: ID!
+    name: String!
+    title: String
+    isMainContact: Boolean!
+  }
+
+  type ShoptifyStoreCustomerDetail {
+    id: ID!
+    displayName: String!
+    firstName: String
+    lastName: String
+    email: String
+    phone: String
+    locale: String
+    state: String
+    note: String
+    tags: [String!]!
+    taxExempt: Boolean!
+    taxExemptions: [String!]!
+    verifiedEmail: Boolean!
+    numberOfOrders: Int!
+    # Minor units in "currency".
+    amountSpent: Int!
+    currency: String!
+    location: String
+    emailMarketingState: String
+    smsMarketingState: String
+    createdAt: DateTime
+    updatedAt: DateTime
+    lastOrderAt: DateTime
+    canDelete: Boolean!
+    isMergeable: Boolean!
+    addresses: [ShoptifyCustomerAddress!]!
+    defaultAddressId: ID
+    emailConsent: ShoptifyCustomerConsent!
+    smsConsent: ShoptifyCustomerConsent!
+    whatsAppConsent: ShoptifyCustomerConsent!
+    storeCreditAccounts: [ShoptifyStoreCreditAccount!]!
+    statistics: ShoptifyCustomerStatistics!
+    orders: [ShoptifyCustomerOrder!]!
+    companies: [ShoptifyCustomerCompany!]!
+  }
+
+  type ShoptifyCustomerBulkResult {
+    customerId: ID!
+    ok: Boolean!
+    message: String
+  }
+
+  type ShoptifyCustomerImportProblem {
+    line: Int!
+    message: String!
+  }
+
+  type ShoptifyCustomerImportStart {
+    operationId: String!
+    rows: Int!
+    problems: [ShoptifyCustomerImportProblem!]!
+  }
+
+  type ShoptifyCustomerImportStatus {
+    id: String!
+    status: String!
+    errorCode: String
+    objectCount: Int!
+    succeeded: Int
+    failed: [ShoptifyCustomerImportProblem!]!
+  }
+
+
   type ShoptifyPayoutConnection {
     nodes: [ShoptifyPayout!]!
     pageInfo: OffsetPageInfo!
@@ -1484,6 +1672,10 @@ export const typeDefs = /* GraphQL */ `
     id: ID!
     email: String
     phone: String
+    displayName: String
+    locale: String
+    state: String
+    lastOrderAt: DateTime
     totalOrdersCount: Int!
     # Minor units.
     totalSpent: Int!
@@ -1544,6 +1736,159 @@ export const typeDefs = /* GraphQL */ `
     isHighRisk: Boolean
     search: String
   }
+
+  input ShoptifyStoreCustomerFilter {
+    search: String
+    email: String
+    firstName: String
+    lastName: String
+    tag: String
+    country: String
+    state: String
+    emailMarketingState: String
+    smsMarketingState: String
+    ordersMin: Int
+    ordersMax: Int
+    # Minor units in the store's currency.
+    spentMin: Int
+    spentMax: Int
+    createdAfter: DateTime
+    createdBefore: DateTime
+    updatedAfter: DateTime
+    updatedBefore: DateTime
+    # Raw Shopify customer query, combined with AND.
+    query: String
+  }
+
+  input ShoptifyCustomerCreateInput {
+    storeId: ID!
+    email: String
+    firstName: String
+    lastName: String
+    phone: String
+    locale: String
+    note: String
+    tags: [String!]
+    taxExempt: Boolean
+  }
+
+  input ShoptifyCustomerUpdateInput {
+    storeId: ID!
+    id: ID!
+    email: String
+    firstName: String
+    lastName: String
+    phone: String
+    locale: String
+    note: String
+    tags: [String!]
+    taxExempt: Boolean
+  }
+
+  input ShoptifyCustomerAddressInput {
+    storeId: ID!
+    customerId: ID!
+    addressId: ID
+    firstName: String
+    lastName: String
+    company: String
+    address1: String
+    address2: String
+    city: String
+    provinceCode: String
+    countryCode: String
+    zip: String
+    phone: String
+    setAsDefault: Boolean
+  }
+
+  input ShoptifyCustomerConsentInput {
+    storeId: ID!
+    customerId: ID!
+    channel: ShoptifyCustomerConsentChannel!
+    state: String!
+    optInLevel: String
+  }
+
+  input ShoptifyCustomerTaxInput {
+    storeId: ID!
+    customerId: ID!
+    taxExempt: Boolean
+    addExemptions: [String!]
+    removeExemptions: [String!]
+  }
+
+  input ShoptifyCustomerStoreCreditInput {
+    storeId: ID!
+    customerId: ID!
+    accountId: ID!
+    direction: ShoptifyCustomerCreditDirection!
+    # Minor units in "currency".
+    amount: Int!
+    currency: String!
+    note: String
+    expiresAt: DateTime
+    notify: Boolean
+  }
+
+  input ShoptifyCustomerMergeInput {
+    storeId: ID!
+    mergeId: ID!
+    keepId: ID!
+    keepFirstNameFrom: ID
+    keepLastNameFrom: ID
+    keepEmailFrom: ID
+    keepPhoneFrom: ID
+    keepAddressFrom: ID
+    note: String
+    tags: [String!]
+  }
+
+  input ShoptifyCustomerBulkInput {
+    storeId: ID!
+    customerIds: [ID!]!
+    action: ShoptifyCustomerBulkAction!
+    tags: [String!]
+    marketingState: String
+  }
+
+  input ShoptifyCustomerImportInput {
+    storeId: ID!
+    csv: String!
+  }
+
+  input ShoptifyCustomerExportInput {
+    storeId: ID!
+    filter: ShoptifyStoreCustomerFilter
+    format: ExportFormat = XLSX
+    columns: [String!]
+  }
+
+  input ShoptifyCompanyLocationInput {
+    storeId: ID!
+    companyId: ID!
+    locationId: ID
+    name: String
+    phone: String
+    address1: String
+    city: String
+    provinceCode: String
+    countryCode: String
+    zip: String
+    taxExempt: Boolean
+  }
+
+  input ShoptifyCompanyContactInput {
+    storeId: ID!
+    companyId: ID!
+    contactId: ID
+    firstName: String
+    lastName: String
+    email: String
+    title: String
+    phone: String
+  }
+
 
   input ShoptifyConnectStoreInput {
     shopDomain: String!
@@ -2163,16 +2508,36 @@ export const typeDefs = /* GraphQL */ `
     # Minor units in "currency".
     amountSpent: Int!
     currency: String!
+    numberOfOrders: Int!
   }
 
   type ShoptifySegmentMemberConnection {
     nodes: [ShoptifySegmentMember!]!
     pageInfo: ShoptifyPageInfo!
+    totalCount: Int
   }
 
   type ShoptifyCompanyLocation {
     id: String!
     name: String!
+    phone: String
+    city: String
+    province: String
+    country: String
+    address1: String
+    zip: String
+    taxExempt: Boolean!
+  }
+
+  type ShoptifyCompanyContact {
+    id: String!
+    firstName: String
+    lastName: String
+    displayName: String!
+    email: String
+    title: String
+    isMainContact: Boolean!
+    phone: String
   }
 
   type ShoptifyCompany {
@@ -2181,6 +2546,13 @@ export const typeDefs = /* GraphQL */ `
     note: String
     customerSince: DateTime
     locations: [ShoptifyCompanyLocation!]!
+    contacts: [ShoptifyCompanyContact!]!
+    contactsCount: Int!
+    locationsCount: Int!
+    ordersCount: Int!
+    # Minor units in "currency".
+    totalSpent: Int!
+    currency: String
   }
 
   type ShoptifyCompanyConnection {
@@ -2819,6 +3191,20 @@ export const typeDefs = /* GraphQL */ `
       offset: Int = 0
       limit: Int = 20
     ): ShoptifyCustomerConnection!
+    shoptifyStoreCustomers(
+      storeId: ID!
+      filter: ShoptifyStoreCustomerFilter
+      sortKey: ShoptifyCustomerSortKey = UPDATED_AT
+      direction: String
+      first: Int = 25
+      after: String
+    ): ShoptifyStoreCustomerConnection!
+    shoptifyStoreCustomer(storeId: ID!, id: ID!): ShoptifyStoreCustomerDetail
+    shoptifyStoreCustomerImportStatus(
+      storeId: ID!
+      operationId: ID!
+    ): ShoptifyCustomerImportStatus!
+    shoptifyCompany(storeId: ID!, id: ID!): ShoptifyCompany
     shoptifyPayouts(storeId: ID, offset: Int = 0, limit: Int = 20): ShoptifyPayoutConnection!
     shoptifyAutomationRules(storeId: ID): [ShoptifyAutomationRule!]!
     # Management surfaces — live reads, cursor-paginated by Shopify.
@@ -3082,6 +3468,81 @@ export const typeDefs = /* GraphQL */ `
     shoptifyGiftCardDeactivate(storeId: ID!, id: ID!): ShoptifyGiftCard!
     shoptifyGiftCardAdjust(input: ShoptifyGiftCardAdjustInput!): ShoptifyGiftCard!
     shoptifyGiftCardUpdate(input: ShoptifyGiftCardUpdateInput!): ShoptifyGiftCard!
+    shoptifyStoreCustomerCreate(
+      input: ShoptifyCustomerCreateInput!
+    ): ShoptifyStoreCustomerDetail!
+    shoptifyStoreCustomerUpdate(
+      input: ShoptifyCustomerUpdateInput!
+    ): ShoptifyStoreCustomerDetail!
+    shoptifyStoreCustomerDelete(storeId: ID!, id: ID!): Boolean!
+    shoptifyStoreCustomerAddressCreate(
+      input: ShoptifyCustomerAddressInput!
+    ): ShoptifyStoreCustomerDetail!
+    shoptifyStoreCustomerAddressUpdate(
+      input: ShoptifyCustomerAddressInput!
+    ): ShoptifyStoreCustomerDetail!
+    shoptifyStoreCustomerAddressDelete(
+      storeId: ID!
+      customerId: ID!
+      addressId: ID!
+    ): ShoptifyStoreCustomerDetail!
+    shoptifyStoreCustomerAddressDefault(
+      storeId: ID!
+      customerId: ID!
+      addressId: ID!
+    ): ShoptifyStoreCustomerDetail!
+    shoptifyStoreCustomerConsent(
+      input: ShoptifyCustomerConsentInput!
+    ): ShoptifyStoreCustomerDetail!
+    shoptifyStoreCustomerTax(
+      input: ShoptifyCustomerTaxInput!
+    ): ShoptifyStoreCustomerDetail!
+    shoptifyStoreCustomerStoreCredit(
+      input: ShoptifyCustomerStoreCreditInput!
+    ): ShoptifyStoreCustomerDetail!
+    shoptifyStoreCustomerMerge(input: ShoptifyCustomerMergeInput!): ID!
+    shoptifyStoreCustomerInvite(
+      storeId: ID!
+      customerId: ID!
+      email: String
+    ): Boolean!
+    shoptifyStoreCustomerActivationUrl(storeId: ID!, customerId: ID!): String!
+    shoptifyStoreCustomerErasure(
+      storeId: ID!
+      customerId: ID!
+      cancel: Boolean
+    ): Boolean!
+    shoptifyStoreCustomerBulk(
+      input: ShoptifyCustomerBulkInput!
+    ): [ShoptifyCustomerBulkResult!]!
+    shoptifyStoreCustomerImport(
+      input: ShoptifyCustomerImportInput!
+    ): ShoptifyCustomerImportStart!
+    shoptifyExportCustomers(input: ShoptifyCustomerExportInput!): ExportResult!
+    shoptifySegmentDuplicate(storeId: ID!, id: ID!): ShoptifySegment!
+    shoptifyCompanyDelete(storeId: ID!, id: ID!): Boolean!
+    shoptifyCompanyLocationCreate(
+      input: ShoptifyCompanyLocationInput!
+    ): ShoptifyCompany!
+    shoptifyCompanyLocationUpdate(
+      input: ShoptifyCompanyLocationInput!
+    ): ShoptifyCompany!
+    shoptifyCompanyLocationDelete(
+      storeId: ID!
+      companyId: ID!
+      locationId: ID!
+    ): ShoptifyCompany!
+    shoptifyCompanyContactCreate(
+      input: ShoptifyCompanyContactInput!
+    ): ShoptifyCompany!
+    shoptifyCompanyContactUpdate(
+      input: ShoptifyCompanyContactInput!
+    ): ShoptifyCompany!
+    shoptifyCompanyContactDelete(
+      storeId: ID!
+      companyId: ID!
+      contactId: ID!
+    ): ShoptifyCompany!
     shoptifySegmentCreate(input: ShoptifySegmentInput!): ShoptifySegment!
     shoptifySegmentUpdate(input: ShoptifySegmentUpdateInput!): ShoptifySegment!
     shoptifySegmentDelete(storeId: ID!, id: ID!): Boolean!

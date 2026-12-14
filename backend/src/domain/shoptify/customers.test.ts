@@ -20,6 +20,7 @@ import {
 	recomputeCustomerTotals,
 	refreshCustomerForOrder,
 	setCustomerFlags,
+	upsertCustomerFromShopify,
 } from "./customers";
 import { ingestOrderWebhook } from "./orders";
 
@@ -262,5 +263,54 @@ describe("customer management groups", () => {
 				isBlacklisted: true,
 			}),
 		).rejects.toMatchObject({ code: "NOT_FOUND" });
+	});
+});
+
+describe("store customer snapshots", () => {
+	test("creates a profile, then updates the fields an update carries", async () => {
+		const { db } = await setup();
+
+		const created = await upsertCustomerFromShopify(db, {
+			email: "buyer@example.com",
+			displayName: "Mai Nguyen",
+			locale: "vi",
+			state: "ENABLED",
+		});
+		expect(created.created).toBe(true);
+
+		await upsertCustomerFromShopify(db, {
+			email: "buyer@example.com",
+			displayName: "Mai Nguyen Tran",
+			state: "INVITED",
+		});
+		const [row] = await db.select().from(shoptifyCustomers);
+		expect(row.displayName).toBe("Mai Nguyen Tran");
+		expect(row.locale).toBe("vi");
+		expect(row.state).toBe("INVITED");
+	});
+
+	test("a payload without a name leaves the stored name alone", async () => {
+		const { db } = await setup();
+		await upsertCustomerFromShopify(db, {
+			email: "buyer@example.com",
+			displayName: "Mai Nguyen",
+		});
+		await upsertCustomerFromShopify(db, {
+			email: "buyer@example.com",
+			phone: "+84900000000",
+		});
+		const [row] = await db.select().from(shoptifyCustomers);
+		expect(row.displayName).toBe("Mai Nguyen");
+		expect(row.phone).toBe("+84900000000");
+		expect(row.totalOrdersCount).toBe(0);
+	});
+
+	test("a payload with no contact identifier writes nothing", async () => {
+		const { db } = await setup();
+		const result = await upsertCustomerFromShopify(db, {
+			displayName: "Nameless",
+		});
+		expect(result.customerId).toBe("");
+		expect(await db.select().from(shoptifyCustomers)).toHaveLength(0);
 	});
 });

@@ -147,6 +147,42 @@ describe("webhook fan-out", () => {
 		expect(rows[0].fulfillmentStatus).toBe("FULFILLED");
 	});
 
+	test("a customer update refreshes the aggregated profile", async () => {
+		const db = await setup();
+		await seedStore(db);
+		const events = createShoptifyEventBus();
+		wireShoptifySubscriptions(events, db);
+
+		await events.emit("webhook.customers/update", {
+			shopDomain: "shop.myshopify.com",
+			payload: {
+				id: 77,
+				email: "buyer@example.com",
+				first_name: "Mai",
+				last_name: "Nguyen",
+				locale: "vi",
+				state: "enabled",
+			},
+		});
+		const [customer] = await db.select().from(shoptifyCustomers);
+		expect(customer.displayName).toBe("Mai Nguyen");
+		expect(customer.locale).toBe("vi");
+		expect(customer.state).toBe("ENABLED");
+
+		// An unrelated topic must not touch the profile.
+		await events.emit("webhook.products/update", {
+			shopDomain: "shop.myshopify.com",
+			payload: {
+				id: 9,
+				title: "Lamp",
+				variants: [{ id: 10, sku: "LAMP", price: "5.00" }],
+			},
+		});
+		const rows = await db.select().from(shoptifyCustomers);
+		expect(rows).toHaveLength(1);
+		expect(rows[0].displayName).toBe("Mai Nguyen");
+	});
+
 	test("an uninstall webhook deactivates the store", async () => {
 		const db = await setup();
 		await seedStore(db);

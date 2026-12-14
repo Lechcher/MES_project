@@ -11,12 +11,21 @@ import { resetAdminCache } from "./admin";
 import { decodeTokenEncryptionKey, encryptToken } from "./core";
 import {
 	createCompany,
+	createCompanyContact,
+	createCompanyLocation,
 	createSegment,
+	deleteCompany,
+	deleteCompanyContact,
+	deleteCompanyLocation,
 	deleteSegment,
+	duplicateSegment,
+	getCompany,
 	listCompanies,
 	listSegmentMembers,
 	listSegments,
 	updateCompany,
+	updateCompanyContact,
+	updateCompanyLocation,
 	updateSegment,
 } from "./customers-surface";
 
@@ -122,12 +131,17 @@ describe("segments", () => {
 				: {
 						data: {
 							customerSegmentMembers: {
-								nodes: [
+								totalCount: 1,
+								edges: [
 									{
-										id: "member-1",
-										displayName: "Buyer",
-										defaultEmailAddress: { emailAddress: "buyer@example.com" },
-										amountSpent: { amount: "120.00", currencyCode: "USD" },
+										cursor: "c1",
+										node: {
+											id: "member-1",
+											displayName: "Buyer",
+											numberOfOrders: "3",
+											defaultEmailAddress: { emailAddress: "buyer@example.com" },
+											amountSpent: { amount: "120.00", currencyCode: "USD" },
+										},
 									},
 								],
 								pageInfo: { hasNextPage: false, endCursor: null },
@@ -144,6 +158,8 @@ describe("segments", () => {
 		);
 		expect(members.nodes[0]?.amountSpent).toBe(12000);
 		expect(members.nodes[0]?.email).toBe("buyer@example.com");
+		expect(members.nodes[0]?.numberOfOrders).toBe(3);
+		expect(members.totalCount).toBe(1);
 	});
 
 	test("creates, updates, and deletes a segment with audit", async () => {
@@ -288,5 +304,254 @@ describe("companies", () => {
 		await expect(
 			createCompany(ctx, { storeId, name: "Acme" }, { fetchImpl }),
 		).rejects.toThrow(/B2B/);
+	});
+});
+
+const companyNode = {
+	id: "gid://shopify/Company/1",
+	name: "Acme",
+	note: "Key account",
+	customerSince: "2026-01-01T00:00:00Z",
+	contactsCount: { count: 1 },
+	locationsCount: { count: 1 },
+	ordersCount: { count: 4 },
+	totalSpent: { amount: "120.00", currencyCode: "USD" },
+	contacts: {
+		nodes: [
+			{
+				id: "contact-1",
+				title: "Buyer",
+				isMainContact: true,
+				customer: {
+					id: "customer-1",
+					firstName: "Mai",
+					lastName: "Nguyen",
+					displayName: "Mai Nguyen",
+					email: "mai@example.com",
+					phone: null,
+				},
+			},
+		],
+	},
+	locations: {
+		nodes: [
+			{
+				id: "location-1",
+				name: "Hanoi",
+				phone: null,
+				billingAddress: {
+					address1: "1 Street",
+					city: "Ha Noi",
+					province: "Ha Noi",
+					country: "Vietnam",
+					zip: "100000",
+				},
+				taxSettings: { taxExempt: true },
+			},
+		],
+	},
+};
+
+describe("companies", () => {
+	test("lists and reads a company with contacts, locations, and spend", async () => {
+		const { db, storeId, config } = await setup();
+		const fetchImpl = transport((body) =>
+			body.query?.includes("query Companies")
+				? {
+						data: {
+							companies: {
+								nodes: [companyNode],
+								pageInfo: { hasNextPage: false, endCursor: null },
+							},
+						},
+					}
+				: { data: { company: companyNode } },
+		);
+
+		const page = await listCompanies({ db, config, fetchImpl }, { storeId });
+		expect(page.nodes[0]?.contactsCount).toBe(1);
+		expect(page.nodes[0]?.locationsCount).toBe(1);
+		expect(page.nodes[0]?.ordersCount).toBe(4);
+		expect(page.nodes[0]?.totalSpent).toBe(12000);
+		expect(page.nodes[0]?.contacts[0]?.displayName).toBe("Mai Nguyen");
+		expect(page.nodes[0]?.locations[0]?.taxExempt).toBe(true);
+
+		const detail = await getCompany(
+			{ db, config, fetchImpl },
+			{ storeId, id: companyNode.id },
+		);
+		expect(detail.name).toBe("Acme");
+	});
+
+	test("creates, updates, and deletes a company with audit", async () => {
+		const { db, ctx, storeId } = await setup();
+		const seen: Seen = { bodies: [] };
+		const fetchImpl = transport((body) => {
+			if (body.query?.includes("CompanyCreate")) {
+				return { data: { companyCreate: { company: companyNode, userErrors: [] } } };
+			}
+			if (body.query?.includes("CompanyUpdate")) {
+				return { data: { companyUpdate: { company: companyNode, userErrors: [] } } };
+			}
+			if (body.query?.includes("CompanyDelete")) {
+				return {
+					data: {
+						companyDelete: { deletedCompanyId: companyNode.id, userErrors: [] },
+					},
+				};
+			}
+			return { data: { company: companyNode } };
+		}, seen);
+
+		await createCompany(ctx, { storeId, name: "Acme" }, { fetchImpl });
+		await updateCompany(
+			ctx,
+			{ storeId, id: companyNode.id, name: "Acme 2" },
+			{ fetchImpl },
+		);
+		const removed = await deleteCompany(
+			ctx,
+			{ storeId, id: companyNode.id },
+			{ fetchImpl },
+		);
+		expect(removed).toBe(true);
+		const audits = await db.select().from(systemAuditLogs);
+		expect(audits.some((row) => row.action === "shoptify.company.delete")).toBe(true);
+	});
+
+	test("maintains locations and contacts", async () => {
+		const { db, ctx, storeId } = await setup();
+		const seen: Seen = { bodies: [] };
+		const fetchImpl = transport((body) => {
+			if (body.query?.includes("LocationCreate")) {
+				return {
+					data: {
+						companyLocationCreate: { companyLocation: { id: "location-2" }, userErrors: [] },
+					},
+				};
+			}
+			if (body.query?.includes("LocationUpdate")) {
+				return {
+					data: {
+						companyLocationUpdate: { companyLocation: { id: "location-1" }, userErrors: [] },
+					},
+				};
+			}
+			if (body.query?.includes("LocationDelete")) {
+				return {
+					data: {
+						companyLocationDelete: {
+							deletedCompanyLocationId: "location-2",
+							userErrors: [],
+						},
+					},
+				};
+			}
+			if (body.query?.includes("ContactCreate")) {
+				return {
+					data: {
+						companyContactCreate: { companyContact: { id: "contact-2" }, userErrors: [] },
+					},
+				};
+			}
+			if (body.query?.includes("ContactUpdate")) {
+				return {
+					data: {
+						companyContactUpdate: { companyContact: { id: "contact-1" }, userErrors: [] },
+					},
+				};
+			}
+			if (body.query?.includes("ContactDelete")) {
+				return {
+					data: {
+						companyContactDelete: {
+							deletedCompanyContactId: "contact-2",
+							userErrors: [],
+						},
+					},
+				};
+			}
+			return { data: { company: companyNode } };
+		}, seen);
+
+		await createCompanyLocation(
+			ctx,
+			{
+				storeId,
+				companyId: companyNode.id,
+				name: "Hai Phong",
+				city: "Hai Phong",
+				countryCode: "VN",
+			},
+			{ fetchImpl },
+		);
+		await updateCompanyLocation(
+			ctx,
+			{ storeId, companyId: companyNode.id, locationId: "location-1", name: "Hanoi HQ" },
+			{ fetchImpl },
+		);
+		await deleteCompanyLocation(
+			ctx,
+			{ storeId, companyId: companyNode.id, locationId: "location-2" },
+			{ fetchImpl },
+		);
+		await createCompanyContact(
+			ctx,
+			{ storeId, companyId: companyNode.id, email: "buyer@example.com" },
+			{ fetchImpl },
+		);
+		await updateCompanyContact(
+			ctx,
+			{ storeId, companyId: companyNode.id, contactId: "contact-1", title: "Manager" },
+			{ fetchImpl },
+		);
+		await deleteCompanyContact(
+			ctx,
+			{ storeId, companyId: companyNode.id, contactId: "contact-2" },
+			{ fetchImpl },
+		);
+
+		const queries = seen.bodies.map((body) => body.query ?? "");
+		for (const marker of [
+			"LocationCreate",
+			"LocationUpdate",
+			"LocationDelete",
+			"ContactCreate",
+			"ContactUpdate",
+			"ContactDelete",
+		]) {
+			expect(queries.some((query) => query.includes(marker))).toBe(true);
+		}
+	});
+
+	test("duplicates a segment with the same query", async () => {
+		const { db, ctx, storeId } = await setup();
+		const fetchImpl = transport((body) => {
+			if (body.query?.includes("query Segments")) {
+				return {
+					data: {
+						segments: {
+							nodes: [segmentNode],
+							pageInfo: { hasNextPage: false, endCursor: null },
+						},
+					},
+				};
+			}
+			return {
+				data: {
+					segmentCreate: {
+						segment: { ...segmentNode, id: "segment-2", name: "VIP (copy)" },
+						userErrors: [],
+					},
+				},
+			};
+		});
+		const copy = await duplicateSegment(
+			ctx,
+			{ storeId, id: segmentNode.id },
+			{ fetchImpl },
+		);
+		expect(copy.name).toBe("VIP (copy)");
+		expect(copy.query).toBe(segmentNode.query);
 	});
 });

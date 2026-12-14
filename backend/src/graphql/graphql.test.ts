@@ -225,6 +225,15 @@ describe("request and response envelope", () => {
 		expect(result.errors?.length).toBeGreaterThan(0);
 	});
 
+	test("rejects an unknown argument before any resolver runs", async () => {
+		const result = await execute(
+			{ query: "query { viewer(unknownArgument: 1) { user { id } } }" },
+			token,
+		);
+		expect(result.data).toBeUndefined();
+		expect(result.errors?.[0]?.extensions?.code).toBe("VALIDATION_FAILED");
+	});
+
 	test("rejects a syntax error without executing", async () => {
 		const result = await execute({ query: "query { viewer { " }, token);
 		expect(result.data).toBeUndefined();

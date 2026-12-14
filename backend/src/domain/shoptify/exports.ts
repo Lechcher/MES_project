@@ -16,6 +16,10 @@ import { exportArtifacts } from "../../db/schema";
 import type { ViewerContext } from "../../graphql/context";
 import { DomainError } from "../../graphql/errors";
 import { listProducts, type ProductFilter } from "./catalog";
+import {
+	type StoreCustomerFilter,
+	listStoreCustomers,
+} from "./customers-live";
 import { listOrders, type OrderFilter } from "./orders";
 import { toMinorUnits } from "./shapes";
 
@@ -129,6 +133,94 @@ export async function exportShoptifyProducts(
 		format,
 		columns: PRODUCT_COLUMNS,
 		records,
+	});
+}
+
+
+const CUSTOMER_COLUMNS: { header: string; key: string }[] = [
+	{ header: "Customer", key: "displayName" },
+	{ header: "Email", key: "email" },
+	{ header: "Phone", key: "phone" },
+	{ header: "Location", key: "location" },
+	{ header: "Orders", key: "orders" },
+	{ header: "Amount spent", key: "amountSpent" },
+	{ header: "Currency", key: "currency" },
+	{ header: "Email subscription", key: "emailMarketingState" },
+	{ header: "SMS subscription", key: "smsMarketingState" },
+	{ header: "Tax exempt", key: "taxExempt" },
+	{ header: "Tags", key: "tags" },
+	{ header: "Customer since", key: "createdAt" },
+	{ header: "Updated", key: "updatedAt" },
+];
+
+const CUSTOMER_EXPORT_MAX_ROWS = 10_000;
+
+/** Export the live customer board, paging the store until the cap. */
+export async function exportShoptifyCustomers(
+	ctx: ViewerContext,
+	args: {
+		storeId: string;
+		filter?: StoreCustomerFilter | null;
+		columns?: string[] | null;
+		format?: string | null;
+	},
+	deps: { fetchImpl?: typeof fetch } = {},
+): Promise<{
+	id: string;
+	fileName: string;
+	mimeType: string;
+	format: string;
+	url: string;
+}> {
+	const format = normalizeShoptifyExportFormat(args.format);
+	const columns =
+		args.columns && args.columns.length > 0
+			? CUSTOMER_COLUMNS.filter((column) => args.columns?.includes(column.key))
+			: CUSTOMER_COLUMNS;
+	const rows: Record<string, string | number>[] = [];
+	let after: string | null = null;
+	let hasNextPage = true;
+	while (hasNextPage && rows.length < CUSTOMER_EXPORT_MAX_ROWS) {
+		const page = await listStoreCustomers(
+			{ db: ctx.db, config: ctx.config, fetchImpl: deps.fetchImpl },
+			{
+				storeId: args.storeId,
+				filter: args.filter ?? null,
+				first: 50,
+				after,
+			},
+		);
+		rows.push(
+			...page.nodes.map((row) => ({
+				displayName: row.displayName,
+				email: row.email ?? "",
+				phone: row.phone ?? "",
+				location: row.location ?? "",
+				orders: row.numberOfOrders,
+				amountSpent: (row.amountSpent / 100).toFixed(2),
+				currency: row.currency,
+				emailMarketingState: row.emailMarketingState ?? "",
+				smsMarketingState: row.smsMarketingState ?? "",
+				taxExempt: row.taxExempt ? "YES" : "",
+				tags: row.tags.join("; "),
+				createdAt: row.createdAt ?? "",
+				updatedAt: row.updatedAt ?? "",
+			})),
+		);
+		hasNextPage = page.hasNextPage;
+		after = page.endCursor;
+	}
+	if (hasNextPage) {
+		throw new DomainError(
+			"VALIDATION_FAILED",
+			`The export is capped at ${CUSTOMER_EXPORT_MAX_ROWS} customers. Narrow the filters and retry.`,
+		);
+	}
+	return persistListing(ctx, {
+		baseName: "shoptify-customers",
+		format,
+		columns,
+		records: rows,
 	});
 }
 
