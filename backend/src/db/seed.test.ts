@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { and, count, eq, inArray, isNotNull, isNull } from "drizzle-orm";
+import { and, asc, count, eq, inArray, isNotNull, isNull } from "drizzle-orm";
 import { loadConfig } from "../config";
 import { recomputeMonthlySummary } from "../domain/kpi";
 import { createContext, type Viewer } from "../graphql/context";
@@ -21,6 +21,7 @@ import {
 	taskCompletionRequests,
 	taskProgressLogs,
 	taskRequests,
+	taskStateTransitions,
 	tasks,
 	ticketStates,
 	user,
@@ -298,6 +299,201 @@ describe("seedDatabase", () => {
 		}
 		for (const value of pendingByTask.values()) {
 			expect(value).toBe(1);
+		}
+	});
+
+	test("the seeded journeys cover every work stage", async () => {
+		const cases = [
+			{
+				id: "task-t-0151",
+				code: "T-0151",
+				state: "PEN",
+				progress: 50,
+				planned: 4,
+				entryStates: ["APP", "REJ", "PEN"],
+				requestStatus: "PENDING",
+				emptyLogWindow: null,
+				lastScope: "MILESTONE",
+			},
+			{
+				id: "task-t-0152",
+				code: "T-0152",
+				state: "APP",
+				progress: 100,
+				planned: 3,
+				entryStates: ["APP", "APP", "APP"],
+				requestStatus: null,
+				emptyLogWindow: null,
+				lastScope: "FULL_JOB",
+			},
+			{
+				id: "task-t-0153",
+				code: "T-0153",
+				state: "REJ",
+				progress: 25,
+				planned: 4,
+				entryStates: ["APP", "REJ"],
+				requestStatus: "APPROVED",
+				emptyLogWindow: null,
+				lastScope: "MILESTONE",
+			},
+			{
+				id: "task-t-0154",
+				code: "T-0154",
+				state: "PEN",
+				progress: 50,
+				planned: 2,
+				entryStates: ["REJ", "APP"],
+				requestStatus: null,
+				emptyLogWindow: 1,
+				lastScope: "MILESTONE",
+			},
+		] as const;
+
+		for (const expected of cases) {
+			const [ticket] = await db
+				.select()
+				.from(tasks)
+				.where(eq(tasks.id, expected.id));
+			expect(ticket?.taskCode).toBe(expected.code);
+			expect(ticket?.taskType).toBe("MULTI_DAY");
+			expect(ticket?.state).toBe(expected.state);
+			expect(ticket?.progressPercentage).toBe(expected.progress);
+			expect(ticket?.plannedStageCount).toBe(expected.planned);
+
+			const entries = await db
+				.select()
+				.from(taskCompletionRequests)
+				.where(eq(taskCompletionRequests.taskId, expected.id))
+				.orderBy(asc(taskCompletionRequests.createdAt));
+			expect(entries.map((row) => row.state)).toEqual([
+				...expected.entryStates,
+			]);
+			expect(entries.length).toBeGreaterThanOrEqual(2);
+			expect(entries.at(-1)?.scope).toBe(expected.lastScope);
+			expect(new Set(entries.map((row) => row.createdAt.getTime())).size).toBe(
+				entries.length,
+			);
+
+			for (const rejection of entries.filter((row) => row.state === "REJ")) {
+				expect(rejection.decisionReason).toBeTruthy();
+			}
+
+			const transitions = await db
+				.select()
+				.from(taskStateTransitions)
+				.where(eq(taskStateTransitions.taskId, expected.id));
+			const pairs = transitions.map(
+				(row) => `${row.fromState ?? "null"}->${row.toState}`,
+			);
+			for (const pair of ["null->REQ", "REQ->ACT"]) {
+				expect(pairs).toContain(pair);
+			}
+			expect(pairs.filter((pair) => pair === "PEN->APP")).toHaveLength(
+				expected.entryStates.filter((state) => state === "APP").length,
+			);
+			expect(pairs.filter((pair) => pair === "PEN->REJ")).toHaveLength(
+				expected.entryStates.filter((state) => state === "REJ").length,
+			);
+
+			const logs = await db
+				.select()
+				.from(taskProgressLogs)
+				.where(eq(taskProgressLogs.taskId, expected.id));
+			const requests = await db
+				.select()
+				.from(taskRequests)
+				.where(eq(taskRequests.taskId, expected.id));
+
+			// Each ticket-level row belongs to exactly one stage window: the
+			// first window opens at the beginning of time, later windows start at
+			// the previous submission, and rows after the last submission fold
+			// into the last stage.
+			const windows = entries.map((entry, index) => ({
+				from:
+					index === 0
+						? Number.NEGATIVE_INFINITY
+						: (entries[index - 1]?.createdAt.getTime() ??
+							Number.NEGATIVE_INFINITY),
+				to: entry.createdAt.getTime(),
+			}));
+			const lastSubmission = entries.at(-1)?.createdAt.getTime() ?? 0;
+			const rows = [...transitions, ...logs, ...requests].map((row) => ({
+				id: row.id,
+				at: row.createdAt.getTime(),
+			}));
+			for (const row of rows) {
+				const hits =
+					windows.filter(
+						(window) => row.at >= window.from && row.at < window.to,
+					).length + (row.at >= lastSubmission ? 1 : 0);
+				expect(hits).toBe(1);
+			}
+
+			// The last window stays open so rows after its submission render
+			// there; at least one demo leaves a window without a progress log.
+			const logsByWindow = entries.map((_, index) => {
+				const from =
+					index === 0
+						? Number.NEGATIVE_INFINITY
+						: (entries[index - 1]?.createdAt.getTime() ??
+							Number.NEGATIVE_INFINITY);
+				const to =
+					index === entries.length - 1
+						? Number.POSITIVE_INFINITY
+						: (entries[index]?.createdAt.getTime() ??
+							Number.POSITIVE_INFINITY);
+				return logs.filter(
+					(log) => log.createdAt.getTime() >= from && log.createdAt.getTime() < to,
+				);
+			});
+			if (expected.emptyLogWindow !== null) {
+				expect(logsByWindow[expected.emptyLogWindow]).toHaveLength(0);
+			}
+
+			const extension = requests.find(
+				(row) => row.requestType === "EXTENSION",
+			);
+			if (expected.requestStatus) {
+				expect(extension?.status).toBe(expected.requestStatus);
+				const secondWindow = {
+					from: entries[0]?.createdAt.getTime() ?? 0,
+					to: entries[1]?.createdAt.getTime() ?? 0,
+				};
+				expect(extension?.createdAt.getTime()).toBeGreaterThanOrEqual(
+					secondWindow.from,
+				);
+				expect(extension?.createdAt.getTime()).toBeLessThan(secondWindow.to);
+			} else {
+				expect(extension).toBeUndefined();
+			}
+
+			const journeyAttachments = await db
+				.select()
+				.from(attachmentsTable)
+				.where(
+					inArray(
+						attachmentsTable.ownerId,
+						entries.map((row) => row.id),
+					),
+				);
+			expect(journeyAttachments.length).toBeGreaterThan(0);
+			// Every seeded file sits under the key layout an upload writes, so
+			// the browser proxy's owner allowlist accepts it.
+			for (const attachment of journeyAttachments) {
+				expect(attachment.url.startsWith(`tasks/${expected.id}/`)).toBe(
+					true,
+				);
+			}
+			if (
+				(expected.entryStates as readonly string[]).includes("REJ")
+			) {
+				expect(
+					journeyAttachments.some(
+						(row) => row.ownerType === "TASK_COMPLETION_DECISION",
+					),
+				).toBe(true);
+			}
 		}
 	});
 

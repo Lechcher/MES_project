@@ -7,7 +7,7 @@
  * dialogs carrying the history sections the page no longer renders.
  */
 
-import { expect } from "@playwright/test";
+import { expect, type Locator } from "@playwright/test";
 import { BasePage } from "../base";
 
 export class TicketDetailPage extends BasePage {
@@ -54,6 +54,28 @@ export class TicketDetailPage extends BasePage {
     await this.page
       .getByTestId("journey-entry-dialog")
       .waitFor({ state: "visible" });
+  }
+
+  /** The journey list's rows, oldest first. */
+  get journeyRows(): Locator {
+    return this.page
+      .locator("ol")
+      .filter({
+        has: this.page.getByRole("button", { name: /view stage detail/i }),
+      })
+      .locator(":scope > li");
+  }
+
+  /** The journey rows' titles, oldest first. */
+  async journeyTitles(): Promise<string[]> {
+    return this.journeyRows
+      .locator("span.font-medium:not([data-slot=badge])")
+      .allInnerTexts();
+  }
+
+  /** The stage dialog currently open. */
+  get journeyDialog(): Locator {
+    return this.page.getByTestId("journey-entry-dialog");
   }
 
   /** Accept a task (REQ → ACT). */

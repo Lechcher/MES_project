@@ -7,9 +7,11 @@
  * rows. The operational data is sized to exercise the screens rather than to
  * prove each registry once:
  *
- * - 55 tickets covering every state × task type, spanning -14…+5 days, with
+ * - 59 tickets covering every state × task type, spanning -14…+5 days, with
  *   transition history, progress logs, extension/late-explanation requests
- *   and completion requests in each decision state;
+ *   and completion requests in each decision state, including four multi-stage
+ *   journey demos (`T-0151`…`T-0154`) that end pending, fully approved,
+ *   returned, and recovered after a rejection;
  * - a full current month of attendance for every active account (present,
  *   late, early-leave and half-day patterns, leave badges and `UAL`/`USL`
  *   penalty days), weekends excluded;
@@ -1195,6 +1197,445 @@ const EXPANDED_TASKS: readonly ExpandedTaskSpec[] = [
 /** Engineering projects the schedule rows rotate across. */
 const ENGINEERING_PROJECTS = ["proj-mes", "proj-qa", "proj-fab"] as const;
 
+/** A seed timestamp as `[day offset from today, hours, minutes]`. */
+type DemoTime = readonly [offset: number, hours: number, minutes: number];
+
+interface JourneyDemoEntrySpec {
+	id: string;
+	scope: "MILESTONE" | "FULL_JOB";
+	title: string;
+	description: string;
+	declaredProgress: number;
+	state: "APP" | "REJ" | "PEN";
+	created: DemoTime;
+	decided: DemoTime | null;
+	decisionReason: string | null;
+}
+
+interface JourneyDemoLogSpec {
+	at: DemoTime;
+	previous: number;
+	next: number;
+	comment: string;
+	verified?: boolean;
+}
+
+interface JourneyDemoRequestSpec {
+	id: string;
+	requestType: "EXTENSION" | "LATE_EXPLANATION";
+	status: "PENDING" | "APPROVED" | "REJECTED";
+	reason: string;
+	at: DemoTime;
+	deadline: DemoTime;
+	reviewedBy: string | null;
+	reviewedAt: DemoTime | null;
+	reviewComment: string | null;
+}
+
+interface JourneyDemoAttachmentSpec {
+	id: string;
+	entryId: string;
+	side: "REQUEST" | "DECISION";
+	fileName: string;
+	/** Storage key in the layout uploads write: `tasks/<taskId>/<name>`. */
+	key: string;
+	uploadedBy: string;
+}
+
+interface JourneyDemoTicketSpec {
+	id: string;
+	code: string;
+	title: string;
+	description: string;
+	assignee: string;
+	createdBy: string;
+	priority: "LOW" | "MEDIUM" | "HIGH" | "URGENT";
+	state: "APP" | "REJ" | "PEN";
+	progress: number;
+	plannedStageCount: number;
+	start: DemoTime;
+	accepted: DemoTime;
+	end: DemoTime;
+	entries: readonly JourneyDemoEntrySpec[];
+	logs: readonly JourneyDemoLogSpec[];
+	requests?: readonly JourneyDemoRequestSpec[];
+	attachments?: readonly JourneyDemoAttachmentSpec[];
+}
+
+/**
+ * The journey-of-work-stages demos.
+ *
+ * Four tickets, each authored with real stage boundaries so the ticket
+ * detail's journey and its per-stage history dialogs have a populated
+ * example on a fresh database: one ending in a pending resubmission, one
+ * fully approved, one returned and awaiting rework, and one rejected once
+ * and then completed. The generic schedule loops above stamp one timestamp
+ * per state, so these rows are authored here instead; `seedDatabase`
+ * derives each ticket's transitions from its entries.
+ */
+const JOURNEY_DEMO_TICKETS: readonly JourneyDemoTicketSpec[] = [
+	{
+		id: "task-t-0151",
+		code: "T-0151",
+		title: "Multi-day press refurbishment journey",
+		description:
+			"Seeded example of the journey of work stages: an approved stage, a stage returned for rework, and the pending resubmission.",
+		assignee: "staff-1",
+		createdBy: "tech-lead",
+		priority: "HIGH",
+		state: "PEN",
+		progress: 50,
+		plannedStageCount: 4,
+		start: [-9, 8, 0],
+		accepted: [-8, 9, 0],
+		end: [2, 17, 0],
+		entries: [
+			{
+				id: "tcr-t-0151-stage-1",
+				scope: "MILESTONE",
+				title: "Stage 1: Strip and inspect the press",
+				description:
+					"Press stripped, wear parts inspected and the replacement list signed off.",
+				declaredProgress: 25,
+				state: "APP",
+				created: [-7, 16, 0],
+				decided: [-6, 11, 0],
+				decisionReason: null,
+			},
+			{
+				id: "tcr-t-0151-stage-2",
+				scope: "MILESTONE",
+				title: "Stage 2: Rebuild the hydraulic unit",
+				description:
+					"Hydraulic unit rebuilt with new seals and a pressure test.",
+				declaredProgress: 50,
+				state: "REJ",
+				created: [-5, 15, 0],
+				decided: [-4, 9, 30],
+				decisionReason:
+					"Torque values and the signed pressure-test sheet are missing; re-submit with both.",
+			},
+			{
+				id: "tcr-t-0151-stage-3",
+				scope: "MILESTONE",
+				title: "Stage 2 resubmitted: Hydraulic unit",
+				description:
+					"Torque values recorded and the signed pressure-test sheet attached.",
+				declaredProgress: 50,
+				state: "PEN",
+				created: [-2, 11, 0],
+				decided: null,
+				decisionReason: null,
+			},
+		],
+		logs: [
+			{
+				at: [-8, 17, 0],
+				previous: 0,
+				next: 20,
+				comment: "Stripped the press and logged the worn parts.",
+				verified: true,
+			},
+			{
+				at: [-5, 10, 0],
+				previous: 20,
+				next: 40,
+				comment: "Hydraulic unit rebuilt and pressure-tested.",
+			},
+			{
+				at: [-3, 16, 0],
+				previous: 40,
+				next: 50,
+				comment: "Re-torqued the unit and attached the signed sheet.",
+			},
+		],
+		requests: [
+			{
+				id: "tr-ext-t-0151",
+				requestType: "EXTENSION",
+				status: "PENDING",
+				reason:
+					"The pressure-test rig is booked until tomorrow; one more day is needed.",
+				at: [-5, 10, 30],
+				deadline: [3, 17, 0],
+				reviewedBy: null,
+				reviewedAt: null,
+				reviewComment: null,
+			},
+		],
+		attachments: [
+			{
+				id: "attachment-tcr-t-0151-stage-1-evidence",
+				entryId: "tcr-t-0151-stage-1",
+				side: "REQUEST",
+				fileName: "teardown-checklist.png",
+				key: "tasks/task-t-0151/stage-1-teardown-checklist.png",
+				uploadedBy: "staff-1",
+			},
+			{
+				id: "attachment-tcr-t-0151-stage-2-required-fix",
+				entryId: "tcr-t-0151-stage-2",
+				side: "DECISION",
+				fileName: "torque-sheet-example.png",
+				key: "tasks/task-t-0151/stage-2-torque-sheet-example.png",
+				uploadedBy: "tech-lead",
+			},
+			{
+				id: "attachment-tcr-t-0151-stage-3-evidence",
+				entryId: "tcr-t-0151-stage-3",
+				side: "REQUEST",
+				fileName: "pressure-test-sheet.png",
+				key: "tasks/task-t-0151/stage-3-pressure-test-sheet.png",
+				uploadedBy: "staff-1",
+			},
+		],
+	},
+	{
+		id: "task-t-0152",
+		code: "T-0152",
+		title: "Multi-day cleanroom commissioning complete",
+		description:
+			"Seeded example of a fully approved journey: every stage accepted and the final report closing the ticket.",
+		assignee: "staff-2",
+		createdBy: "head",
+		priority: "MEDIUM",
+		state: "APP",
+		progress: 100,
+		plannedStageCount: 3,
+		start: [-12, 8, 0],
+		accepted: [-11, 9, 0],
+		end: [-2, 17, 0],
+		entries: [
+			{
+				id: "tcr-t-0152-stage-1",
+				scope: "MILESTONE",
+				title: "Stage 1: Air-handler survey",
+				description:
+					"Air handlers surveyed, filter banks graded and replacement units listed.",
+				declaredProgress: 30,
+				state: "APP",
+				created: [-10, 15, 0],
+				decided: [-9, 10, 0],
+				decisionReason: null,
+			},
+			{
+				id: "tcr-t-0152-stage-2",
+				scope: "MILESTONE",
+				title: "Stage 2: Ductwork balance",
+				description:
+					"Ductwork balanced and the airflow readings recorded for every zone.",
+				declaredProgress: 65,
+				state: "APP",
+				created: [-7, 15, 0],
+				decided: [-6, 10, 0],
+				decisionReason: null,
+			},
+			{
+				id: "tcr-t-0152-stage-3",
+				scope: "FULL_JOB",
+				title: "Final: Cleanroom commissioning report",
+				description:
+					"Commissioning report signed off with the particle-count results attached.",
+				declaredProgress: 100,
+				state: "APP",
+				created: [-3, 15, 0],
+				decided: [-2, 10, 0],
+				decisionReason: null,
+			},
+		],
+		logs: [
+			{
+				at: [-11, 17, 0],
+				previous: 0,
+				next: 30,
+				comment: "Surveyed the air handlers and listed the replacement filters.",
+				verified: true,
+			},
+			{
+				at: [-8, 16, 0],
+				previous: 30,
+				next: 70,
+				comment: "Balanced the ductwork and logged every zone's airflow.",
+			},
+			{
+				at: [-4, 16, 0],
+				previous: 70,
+				next: 100,
+				comment: "Particle counts passed; commissioning report assembled.",
+			},
+		],
+		attachments: [
+			{
+				id: "attachment-tcr-t-0152-stage-3-evidence",
+				entryId: "tcr-t-0152-stage-3",
+				side: "REQUEST",
+				fileName: "commissioning-report.png",
+				key: "tasks/task-t-0152/stage-3-commissioning-report.png",
+				uploadedBy: "staff-2",
+			},
+		],
+	},
+	{
+		id: "task-t-0153",
+		code: "T-0153",
+		title: "Multi-day instrument calibration returned",
+		description:
+			"Seeded example of a returned journey: one approved stage, then a stage sent back and still awaiting rework.",
+		assignee: "staff-3",
+		createdBy: "tech-lead",
+		priority: "HIGH",
+		state: "REJ",
+		progress: 25,
+		plannedStageCount: 4,
+		start: [-10, 8, 0],
+		accepted: [-9, 9, 0],
+		end: [0, 17, 0],
+		entries: [
+			{
+				id: "tcr-t-0153-stage-1",
+				scope: "MILESTONE",
+				title: "Stage 1: Calibration baseline",
+				description:
+					"Baseline recorded for both benches before any sensor was adjusted.",
+				declaredProgress: 25,
+				state: "APP",
+				created: [-8, 15, 0],
+				decided: [-7, 10, 0],
+				decisionReason: null,
+			},
+			{
+				id: "tcr-t-0153-stage-2",
+				scope: "MILESTONE",
+				title: "Stage 2: Sensor sweep",
+				description:
+					"Every sensor swept against the reference probes; raw traces attached.",
+				declaredProgress: 45,
+				state: "REJ",
+				created: [-5, 15, 0],
+				decided: [-4, 9, 30],
+				decisionReason:
+					"Two sensor traces are missing their reference points; re-run and attach the raw log.",
+			},
+		],
+		logs: [
+			{
+				at: [-9, 17, 0],
+				previous: 0,
+				next: 20,
+				comment: "Recorded the calibration baseline for both benches.",
+				verified: true,
+			},
+			{
+				at: [-5, 11, 0],
+				previous: 20,
+				next: 35,
+				comment: "Swept the sensors and attached the raw traces.",
+			},
+		],
+		requests: [
+			{
+				id: "tr-ext-t-0153",
+				requestType: "EXTENSION",
+				status: "APPROVED",
+				reason: "Reference probes are booked for tomorrow morning.",
+				at: [-5, 10, 30],
+				deadline: [1, 17, 0],
+				reviewedBy: "tech-lead",
+				reviewedAt: [-5, 11, 30],
+				reviewComment: "One extra day approved.",
+			},
+		],
+		attachments: [
+			{
+				id: "attachment-tcr-t-0153-stage-1-evidence",
+				entryId: "tcr-t-0153-stage-1",
+				side: "REQUEST",
+				fileName: "calibration-baseline.png",
+				key: "tasks/task-t-0153/stage-1-calibration-baseline.png",
+				uploadedBy: "staff-3",
+			},
+			{
+				id: "attachment-tcr-t-0153-stage-2-required-fix",
+				entryId: "tcr-t-0153-stage-2",
+				side: "DECISION",
+				fileName: "reference-trace-example.png",
+				key: "tasks/task-t-0153/stage-2-reference-trace-example.png",
+				uploadedBy: "tech-lead",
+			},
+		],
+	},
+	{
+		id: "task-t-0154",
+		code: "T-0154",
+		title: "Multi-day packaging line recovery",
+		description:
+			"Seeded example of a recovered journey: a stage returned for an unsigned test, then accepted on resubmission.",
+		assignee: "staff-4",
+		createdBy: "head",
+		priority: "URGENT",
+		state: "PEN",
+		progress: 50,
+		plannedStageCount: 2,
+		start: [-14, 8, 0],
+		accepted: [-13, 9, 0],
+		end: [-4, 17, 0],
+		entries: [
+			{
+				id: "tcr-t-0154-stage-1",
+				scope: "MILESTONE",
+				title: "Stage 1: Guarding retrofit",
+				description:
+					"New guarding fitted and the interlock checks recorded for review.",
+				declaredProgress: 40,
+				state: "REJ",
+				created: [-12, 15, 0],
+				decided: [-11, 9, 30],
+				decisionReason:
+					"The interlock test record is unsigned; attach the signed test.",
+			},
+			{
+				id: "tcr-t-0154-stage-2",
+				scope: "MILESTONE",
+				title: "Stage 2 resubmitted: Guarding retrofit",
+				description:
+					"Interlocks re-tested, the signed record attached and the guarding accepted.",
+				declaredProgress: 50,
+				state: "APP",
+				created: [-7, 15, 0],
+				decided: [-6, 10, 0],
+				decisionReason: null,
+			},
+		],
+		logs: [
+			{
+				at: [-13, 17, 0],
+				previous: 0,
+				next: 30,
+				comment: "Fitted the new guarding and started the interlock checks.",
+				verified: true,
+			},
+		],
+		attachments: [
+			{
+				id: "attachment-tcr-t-0154-stage-1-required-fix",
+				entryId: "tcr-t-0154-stage-1",
+				side: "DECISION",
+				fileName: "signed-interlock-test.png",
+				key: "tasks/task-t-0154/stage-1-signed-interlock-test.png",
+				uploadedBy: "tech-lead",
+			},
+			{
+				id: "attachment-tcr-t-0154-stage-2-evidence",
+				entryId: "tcr-t-0154-stage-2",
+				side: "REQUEST",
+				fileName: "guarding-signoff.png",
+				key: "tasks/task-t-0154/stage-2-guarding-signoff.png",
+				uploadedBy: "staff-4",
+			},
+		],
+	},
+];
+
 interface DemoUserSpec {
 	email: string;
 	name: string;
@@ -2239,6 +2680,225 @@ export async function seedDatabase(
 		.insert(taskCompletionRequests)
 		.values(completionRequestRows)
 		.onConflictDoNothing();
+
+	/* ---- Journey of work stages demo ------------------------------ */
+
+	// The authored tickets in `JOURNEY_DEMO_TICKETS` give the ticket detail's
+	// journey surface a populated example on a fresh database: a pending
+	// resubmission, a fully approved journey, a returned stage awaiting rework,
+	// and a recovered journey. Their history is derived here instead of by the
+	// generic loops above, whose single timestamp per ticket would collapse
+	// every stage window into the first entry.
+	const journeyAttachmentKeys: string[] = [];
+
+	for (const [ticketIndex, spec] of JOURNEY_DEMO_TICKETS.entries()) {
+		const assignedTo = accountId(spec.assignee);
+		const createdBy = accountId(spec.createdBy);
+		const departmentId = departmentIdByKey.get(spec.assignee) as string;
+		const lastEntry = spec.entries[spec.entries.length - 1];
+		if (!lastEntry) {
+			throw new Error(`Journey demo ticket "${spec.code}" has no entries.`);
+		}
+		const lastDecision = [...spec.entries]
+			.reverse()
+			.find((entry) => entry.decided)?.decided;
+		const lastCreatedAt = at(now, ...lastEntry.created);
+		const lastDecidedAt = lastDecision ? at(now, ...lastDecision) : null;
+		const updatedAt =
+			lastDecidedAt && lastDecidedAt > lastCreatedAt
+				? lastDecidedAt
+				: lastCreatedAt;
+
+		await db
+			.insert(tasks)
+			.values({
+				id: spec.id,
+				taskCode: spec.code,
+				title: spec.title,
+				description: spec.description,
+				projectId: projectIdFor(departmentId, ticketIndex),
+				departmentId,
+				taskType: "MULTI_DAY",
+				priority: spec.priority,
+				state: spec.state,
+				createdBy,
+				assignedTo,
+				startDate: at(now, ...spec.start),
+				endDate: at(now, ...spec.end),
+				extendedDeadline: null,
+				progressPercentage: spec.progress,
+				plannedStageCount: spec.plannedStageCount,
+				isUrgentHourly: false,
+				isExtensionRequested: (spec.requests ?? []).some(
+					(request) => request.requestType === "EXTENSION",
+				),
+				isOverdue: false,
+				isLateSubmission: false,
+				approvedBy: spec.state === "APP" ? createdBy : null,
+				approvedAt:
+					spec.state === "APP" && lastDecision
+						? at(now, ...lastDecision)
+						: null,
+				reviewedBy: spec.state === "REJ" ? createdBy : null,
+				reviewedAt:
+					spec.state === "REJ" && lastDecision
+						? at(now, ...lastDecision)
+						: null,
+				createdAt: at(now, ...spec.start),
+				updatedAt,
+			})
+			.onConflictDoNothing();
+
+		// Submission times are the stage windows' boundaries: each dialog shows
+		// the rows from the previous submission up to its own.
+		await db
+			.insert(taskCompletionRequests)
+			.values(
+				spec.entries.map((entry) => ({
+					id: entry.id,
+					taskId: spec.id,
+					requestedBy: assignedTo,
+					scope: entry.scope,
+					title: entry.title,
+					description: entry.description,
+					declaredProgress: entry.declaredProgress,
+					plannedStageCount: spec.plannedStageCount,
+					state: entry.state,
+					decidedBy: entry.decided ? createdBy : null,
+					decidedAt: entry.decided ? at(now, ...entry.decided) : null,
+					decisionReason: entry.decisionReason,
+					createdAt: at(now, ...entry.created),
+					updatedAt: at(now, ...(entry.decided ?? entry.created)),
+				})),
+			)
+			.onConflictDoNothing();
+
+		const transitionRows: Array<{
+			id: string;
+			taskId: string;
+			fromState: string | null;
+			toState: string;
+			actorId: string;
+			reason: string;
+			createdAt: Date;
+		}> = [
+			{
+				id: `tst-${spec.code.toLowerCase()}-1`,
+				taskId: spec.id,
+				fromState: null,
+				toState: "REQ",
+				actorId: createdBy,
+				reason: "Seeded ticket state.",
+				createdAt: at(now, ...spec.start),
+			},
+			{
+				id: `tst-${spec.code.toLowerCase()}-2`,
+				taskId: spec.id,
+				fromState: "REQ",
+				toState: "ACT",
+				actorId: assignedTo,
+				reason: "Accepted the allocated ticket.",
+				createdAt: at(now, ...spec.accepted),
+			},
+		];
+		for (const [index, entry] of spec.entries.entries()) {
+			const previous = spec.entries[index - 1];
+			const fromState =
+				index === 0 ? "ACT" : previous?.state === "REJ" ? "REJ" : "PEN";
+			transitionRows.push({
+				id: `tst-${spec.code.toLowerCase()}-${transitionRows.length + 1}`,
+				taskId: spec.id,
+				fromState,
+				toState: "PEN",
+				actorId: assignedTo,
+				reason: entry.title,
+				createdAt: at(now, ...entry.created),
+			});
+			if (entry.state !== "PEN" && entry.decided) {
+				transitionRows.push({
+					id: `tst-${spec.code.toLowerCase()}-${transitionRows.length + 1}`,
+					taskId: spec.id,
+					fromState: "PEN",
+					toState: entry.state,
+					actorId: createdBy,
+					reason:
+						entry.state === "REJ"
+							? (entry.decisionReason ?? "Returned for rework.")
+							: `${entry.title} approved.`,
+					createdAt: at(now, ...entry.decided),
+				});
+			}
+		}
+
+		await db
+			.insert(taskStateTransitions)
+			.values(transitionRows)
+			.onConflictDoNothing();
+
+		if (spec.logs.length > 0) {
+			await db
+				.insert(taskProgressLogs)
+				.values(
+					spec.logs.map((log, index) => ({
+						id: `tpl-${spec.code.toLowerCase()}-${index + 1}`,
+						taskId: spec.id,
+						userId: assignedTo,
+						previousPercentage: log.previous,
+						newPercentage: log.next,
+						logComment: log.comment,
+						isVerifiedByManager: log.verified ?? false,
+						createdAt: at(now, ...log.at),
+					})),
+				)
+				.onConflictDoNothing();
+		}
+
+		const requestRows = (spec.requests ?? []).map((request) => ({
+			id: request.id,
+			taskId: spec.id,
+			userId: assignedTo,
+			requestType: request.requestType,
+			requestedDeadline: at(now, ...request.deadline),
+			reason: request.reason,
+			status: request.status,
+			reviewedBy: request.reviewedBy ? accountId(request.reviewedBy) : null,
+			reviewComment: request.reviewComment,
+			reviewedAt: request.reviewedAt ? at(now, ...request.reviewedAt) : null,
+			createdAt: at(now, ...request.at),
+			updatedAt: at(now, ...(request.reviewedAt ?? request.at)),
+		}));
+		if (requestRows.length > 0) {
+			await db
+				.insert(taskRequests)
+				.values(requestRows)
+				.onConflictDoNothing();
+		}
+
+		// Evidence rides with the employee's submissions; the required-fix file
+		// is the reviewer's decision attachment, the same split the UI renders.
+		const attachmentRows = (spec.attachments ?? []).map((attachment) => ({
+			id: attachment.id,
+			ownerType:
+				attachment.side === "DECISION"
+					? "TASK_COMPLETION_DECISION"
+					: "TASK_COMPLETION_REQUEST",
+			ownerId: attachment.entryId,
+			url: attachment.key,
+			fileName: attachment.fileName,
+			mimeType: "image/png",
+			sizeBytes: 1024,
+			uploadedBy: accountId(attachment.uploadedBy),
+		}));
+		if (attachmentRows.length > 0) {
+			await db
+				.insert(attachmentsTable)
+				.values(attachmentRows)
+				.onConflictDoNothing();
+			journeyAttachmentKeys.push(
+				...(spec.attachments ?? []).map((attachment) => attachment.key),
+			);
+		}
+	}
 
 	/* ---- Attendance (leave badges, late/early, penalty) ----------- */
 
@@ -3846,6 +4506,12 @@ export async function seedDatabase(
 				for (const key of keys) {
 					await store.write(key, new Blob([png], { type: "image/png" }));
 				}
+			}
+			// The journey demo's evidence and required-fix files get the same
+			// bytes, so its stage dialogs preview instead of showing broken
+			// frames.
+			for (const key of journeyAttachmentKeys) {
+				await store.write(key, new Blob([png], { type: "image/png" }));
 			}
 		} catch {
 			// A dev store that is down leaves the rows preview-less; the seed
