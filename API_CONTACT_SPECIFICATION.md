@@ -184,6 +184,22 @@ type Viewer {
 | `changePassword` | mutation | `ChangePasswordInput!` (`currentPassword`, `newPassword`) | `Boolean!` | any authenticated |
 | `requestEmailChange` | mutation | `RequestEmailChangeInput!` (`currentPassword`, `newEmail`) | `Boolean!` | any authenticated |
 | `confirmEmailChange` | mutation | `String!` (`token`) | `Boolean!` | public (token-bound) |
+| `completeTotpLogin` | mutation | `CompleteTotpLoginInput!` (`challengeToken`, `code`) | `AuthPayload!` | public (challenge-bound) |
+| `setupTotp` | mutation | none | `TotpSetupPayload!` | any authenticated (self) |
+| `verifyTotpSetup` | mutation | `VerifyTotpSetupInput!` (`code`) | `TotpSetupVerifiedPayload!` | any authenticated (self) |
+| `disableTotp` | mutation | `DisableTotpInput!` (`currentPassword`) | `Boolean!` | any authenticated (self) |
+| `myPasskeys` | query | none | `[PasskeyInfo!]!` | any authenticated (self) |
+| `passkeyRegistrationOptions` | mutation | none | `PasskeyRegistrationOptionsPayload!` | any authenticated (self) |
+| `verifyPasskeyRegistration` | mutation | `VerifyPasskeyRegistrationInput!` (`response` JSON string, `name`) | `PasskeyInfo!` | any authenticated (self) |
+| `updatePasskey` | mutation | `UpdatePasskeyInput!` (`id`, `name`) | `PasskeyInfo!` | any authenticated (self) |
+| `deletePasskey` | mutation | `DeletePasskeyInput!` (`id`) | `Boolean!` | any authenticated (self) |
+| `passkeyAuthenticationOptions` | mutation | none | `PasskeyAuthenticationOptionsPayload!` | public |
+| `verifyPasskeyAuthentication` | mutation | `VerifyPasskeyAuthenticationInput!` (`challengeId`, `response` JSON string) | `AuthPayload!` | public (challenge-bound) |
+| `ssoAuthorizationUrl` | mutation | `SsoAuthorizationUrlInput!` (`redirectUri`, `linkOnly`) | `SsoAuthorizationUrlPayload!` | public (`linkOnly` requires session) |
+| `completeSsoLogin` | mutation | `CompleteSsoLoginInput!` (`code`, `state`) | `AuthPayload!` | public (transaction-bound) |
+| `mySsoIdentities` | query | none | `[SsoIdentityInfo!]!` | any authenticated (self) |
+| `unlinkSsoIdentity` | mutation | `UnlinkSsoIdentityInput!` (`id`) | `Boolean!` | any authenticated (self) |
+| `authMethods` | query | none | `AuthMethodsInfo!` | public |
 
 Input/output types:
 
@@ -195,9 +211,105 @@ input LoginInput {
   password: String!
 }
 
+# `session`/`viewer` are null while a second factor is owed: login for a
+# TOTP-enabled account returns twoFactorRequired + challengeToken instead.
 type AuthPayload {
-  session: Session!
-  viewer: Viewer!
+  session: Session
+  viewer: Viewer
+  twoFactorRequired: Boolean!
+  challengeToken: String
+}
+
+input CompleteTotpLoginInput {
+  challengeToken: String!
+  code: String!
+}
+
+input VerifyTotpSetupInput {
+  code: String!
+}
+
+input DisableTotpInput {
+  currentPassword: String!
+}
+
+type TotpSetupPayload {
+  secretBase32: String!
+  otpauthUri: String!
+  expiresAt: DateTime!
+}
+
+type TotpSetupVerifiedPayload {
+  backupCodes: [String!]!
+}
+
+type PasskeyInfo {
+  id: ID!
+  name: String!
+  createdAt: DateTime!
+  lastUsedAt: DateTime
+  deviceType: String
+  backedUp: Boolean!
+  transports: [String!]!
+}
+
+type PasskeyRegistrationOptionsPayload {
+  options: String!
+}
+
+type PasskeyAuthenticationOptionsPayload {
+  options: String!
+  challengeId: String!
+}
+
+input VerifyPasskeyRegistrationInput {
+  response: String!
+  name: String
+}
+
+input UpdatePasskeyInput {
+  id: ID!
+  name: String!
+}
+
+input DeletePasskeyInput {
+  id: ID!
+}
+
+input VerifyPasskeyAuthenticationInput {
+  challengeId: String!
+  response: String!
+}
+
+type SsoIdentityInfo {
+  id: ID!
+  issuer: String!
+  email: String!
+  createdAt: DateTime!
+  lastLoginAt: DateTime
+}
+
+type AuthMethodsInfo {
+  ssoEnabled: Boolean!
+  ssoProviderName: String
+}
+
+input SsoAuthorizationUrlInput {
+  redirectUri: String!
+  linkOnly: Boolean
+}
+
+type SsoAuthorizationUrlPayload {
+  url: String!
+}
+
+input CompleteSsoLoginInput {
+  code: String!
+  state: String!
+}
+
+input UnlinkSsoIdentityInput {
+  id: ID!
 }
 
 input ResetPasswordInput {
@@ -223,10 +335,26 @@ extend type Mutation {
   changePassword(input: ChangePasswordInput!): Boolean!
   requestEmailChange(input: RequestEmailChangeInput!): Boolean!
   confirmEmailChange(token: String!): Boolean!
+  completeTotpLogin(input: CompleteTotpLoginInput!): AuthPayload!
+  setupTotp: TotpSetupPayload!
+  verifyTotpSetup(input: VerifyTotpSetupInput!): TotpSetupVerifiedPayload!
+  disableTotp(input: DisableTotpInput!): Boolean!
+  passkeyRegistrationOptions: PasskeyRegistrationOptionsPayload!
+  verifyPasskeyRegistration(input: VerifyPasskeyRegistrationInput!): PasskeyInfo!
+  updatePasskey(input: UpdatePasskeyInput!): PasskeyInfo!
+  deletePasskey(input: DeletePasskeyInput!): Boolean!
+  passkeyAuthenticationOptions: PasskeyAuthenticationOptionsPayload!
+  verifyPasskeyAuthentication(input: VerifyPasskeyAuthenticationInput!): AuthPayload!
+  ssoAuthorizationUrl(input: SsoAuthorizationUrlInput!): SsoAuthorizationUrlPayload!
+  completeSsoLogin(input: CompleteSsoLoginInput!): AuthPayload!
+  unlinkSsoIdentity(input: UnlinkSsoIdentityInput!): Boolean!
 }
 
 extend type Query {
   viewer: Viewer
+  myPasskeys: [PasskeyInfo!]!
+  mySsoIdentities: [SsoIdentityInfo!]!
+  authMethods: AuthMethodsInfo!
 }
 ```
 
@@ -243,6 +371,15 @@ extend type Query {
 - The verification message links to the web application's `/confirm-email` route carrying the token; each attempt is recorded in the notification log (`channel: EMAIL`). A failed delivery returns `INTERNAL` with `details.delivery = "FAILED"` and the `notificationId`; it is never reported as `true`. With no mail server configured, the call fails with `INTERNAL` ("mail sender unavailable") and nothing is sent.
 - `confirmEmailChange` applies the change to the account that requested it — the token binds the change, so no session is required and no session is created — and rejects an invalid, expired, or already-consumed token with `VALIDATION_FAILED` and `details.reason` = `INVALID_TOKEN`. A duplicate address taken while the link waited fails with `CONFLICT`.
 - `changePassword` is unchanged: it revokes the caller's other sessions and keeps the current one signed in.
+
+**Second-factor and federated sign-in behavior** (add-account-2fa-passkey-sso).
+
+- When a TOTP-enabled account signs in with a correct password, `login` returns `twoFactorRequired: true` with a 5-minute `challengeToken` and **no** session or viewer. `completeTotpLogin` exchanges the challenge plus a TOTP code (current/adjacent step, replay-protected) or an unused backup code for the full `AuthPayload`; failures are generic `VALIDATION_FAILED` (`details.reason` = `INVALID_CHALLENGE`/`INVALID_CODE`) and count against sign-in throttling. Password-only accounts return a session exactly as before.
+- `setupTotp` returns a pending base32 secret + `otpauth://` URI (10 minutes); `verifyTotpSetup` enables 2FA only with a valid code and returns 10 backup codes once (stored scrypt-hashed; secret AES-256-GCM encrypted at rest). `disableTotp` requires the current password (throttled) and clears secret + backup codes. `User.twoFactorEnabled` exposes enrollment state.
+- Passkey ceremonies use JSON-string payloads: `passkeyRegistrationOptions` (session required) → `verifyPasskeyRegistration` stores the verified credential; `passkeyAuthenticationOptions` (public, usernameless) → `verifyPasskeyAuthentication` verifies the assertion (challenge, RP ID, origin, signature, increasing sign-count) and returns a full `AuthPayload`. `myPasskeys`/`updatePasskey`/`deletePasskey` act only on the caller's own passkeys. RP ID and expected origins come from `MES_PASSKEY_RP_ID`/`MES_PASSKEY_EXPECTED_ORIGINS`.
+- SSO is one generic OIDC provider configured all-or-nothing by `MES_SSO_*` environment (partial config fails startup; unset = dormant). `ssoAuthorizationUrl` stores a PKCE/state/nonce transaction server-side and returns the provider URL; `completeSsoLogin` exchanges the code, validates the ID token via the issuer JWKS (signature, issuer, audience, expiry, nonce, `email_verified`), resolves an existing active account by stored `(issuer, subject)` or verified email — never auto-provisioning — and returns a full `AuthPayload`. The web client drives both steps through its `/api/mes/sso/login|callback` proxy routes so tokens never reach browser code. `linkOnly: true` binds the transaction to the caller's session for Account-tab linking. `mySsoIdentities`/`unlinkSsoIdentity` manage the caller's links; unlink refuses to remove the last credential. `authMethods` (public) reports whether SSO is enabled and its provider label.
+- Lifecycle events are audited without secret material: `user.totp_enabled`, `user.totp_disabled`, `user.totp_login`, `user.passkey_created`, `user.passkey_deleted`, `user.passkey_login`, `user.sso_linked`, `user.sso_unlinked`.
+- Password-only surfaces do not bypass an enabled second factor: the Telegram bot's password `/login` fallback refuses TOTP-enabled accounts (the web-generated link code still works).
 
 Every operation in §6 and §7 other than the public auth operations requires an authenticated session. Administrative account flows (create/edit/reset/lock a user) live in §6.4 and require the `Settings` authorization.
 

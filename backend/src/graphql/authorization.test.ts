@@ -51,6 +51,14 @@ const PUBLIC_OPERATIONS = new Set([
 	"requestEmailChange",
 	"confirmEmailChange",
 	"viewer",
+	// Second-factor/federated completions are challenge- or
+	// transaction-bound instead of session-bound (add-account-2fa-passkey-sso).
+	"completeTotpLogin",
+	"passkeyAuthenticationOptions",
+	"verifyPasskeyAuthentication",
+	"ssoAuthorizationUrl",
+	"completeSsoLogin",
+	"authMethods",
 ]);
 
 function rolesFor(operation: OperationName): readonly RoleCode[] {

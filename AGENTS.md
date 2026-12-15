@@ -22,6 +22,7 @@
 | Backend | Bun + Elysia |
 | API Runtime | graphql (GraphQL.js) — schema execution for the versioned endpoint |
 | Authentication | better-auth |
+| Auth factors (2FA/passkey/SSO) | `@simplewebauthn/server` + `@simplewebauthn/browser` (WebAuthn passkeys), `jose` (TOTP login challenges, OIDC/JWKS), `qrcode` (TOTP enrollment QR) |
 | ORM / Database | Drizzle ORM (PostgreSQL via `node-postgres`) |
 | API Contract | GraphQL (see [`API_CONTACT_SPECIFICATION.md`](API_CONTACT_SPECIFICATION.md)) |
 | Report generation | exceljs (XLSX/CSV), pdf-lib (PDF) |

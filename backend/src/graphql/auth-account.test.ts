@@ -65,7 +65,7 @@ async function createAccount(email: string): Promise<string> {
 
 async function tokenFor(email: string, password = PASSWORD): Promise<string> {
 	const { token } = await signIn(auth, db, { email, password });
-	return token;
+	return token!;
 }
 
 function auditEvents() {

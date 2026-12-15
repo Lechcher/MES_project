@@ -9,7 +9,13 @@
 
 import { describe, expect, test } from "bun:test";
 import { MIN_PASSWORD_LENGTH } from "@/lib/mes/queries/auth";
-import { emailSubmitBlock, passwordSubmitBlock } from "./account";
+import {
+  emailSubmitBlock,
+  passkeyRegisterBlock,
+  passwordSubmitBlock,
+  totpQrDataUrl,
+  totpVerifyBlock,
+} from "./account";
 
 function passwordDraft(
   overrides: Partial<{
@@ -85,5 +91,43 @@ describe("emailSubmitBlock", () => {
         "me@example.test",
       ),
     ).toBeNull();
+  });
+});
+
+describe("totpVerifyBlock", () => {
+  test("blocks an empty or whitespace code", () => {
+    expect(totpVerifyBlock("")).toBe("empty");
+    expect(totpVerifyBlock("   ")).toBe("empty");
+  });
+
+  test("allows any non-empty code (the server judges validity)", () => {
+    expect(totpVerifyBlock("123456")).toBeNull();
+    expect(totpVerifyBlock("ABCD-EFGH")).toBeNull();
+  });
+});
+
+describe("totpQrDataUrl", () => {
+  test("renders an otpauth URI as a PNG data URL", async () => {
+    const dataUrl = await totpQrDataUrl(
+      "otpauth://totp/MES:employee%40mes.local?secret=JBSWY3DPEE&issuer=MES&algorithm=SHA1&digits=6&period=30",
+    );
+    expect(dataUrl.startsWith("data:image/png;base64,")).toBe(true);
+    expect(dataUrl.length).toBeGreaterThan(500);
+  });
+
+  test("different secrets render different codes", async () => {
+    const a = await totpQrDataUrl("otpauth://totp/MES:a%40mes.local?secret=AAAA");
+    const b = await totpQrDataUrl("otpauth://totp/MES:b%40mes.local?secret=BBBB");
+    expect(a).not.toBe(b);
+  });
+});
+
+describe("passkeyRegisterBlock", () => {
+  test("blocks registration where WebAuthn is unsupported", () => {
+    expect(passkeyRegisterBlock(false)).toBe("unsupported");
+  });
+
+  test("allows registration where WebAuthn is supported", () => {
+    expect(passkeyRegisterBlock(true)).toBeNull();
   });
 });

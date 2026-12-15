@@ -251,6 +251,7 @@ export function toUser(row: UserRow) {
 		fullName: row.name,
 		email: row.email,
 		isActive: row.isActive,
+		twoFactorEnabled: row.twoFactorEnabled ?? false,
 		createdAt: row.createdAt,
 		updatedAt: row.updatedAt,
 		departmentId: row.departmentId ?? null,

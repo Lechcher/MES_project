@@ -44,6 +44,22 @@ export const MUTATION_AREAS: Record<string, readonly ChangeArea[] | null> = {
 	changePassword: null,
 	requestEmailChange: null,
 	confirmEmailChange: null,
+	// Security factors (add-account-2fa-passkey-sso): own-session/own-account
+	// state only — no domain view displays another user's factors, and the
+	// Account tab reads its own operations' results directly.
+	completeTotpLogin: null,
+	setupTotp: null,
+	verifyTotpSetup: null,
+	disableTotp: null,
+	passkeyRegistrationOptions: null,
+	verifyPasskeyRegistration: null,
+	updatePasskey: null,
+	deletePasskey: null,
+	passkeyAuthenticationOptions: null,
+	verifyPasskeyAuthentication: null,
+	ssoAuthorizationUrl: null,
+	completeSsoLogin: null,
+	unlinkSsoIdentity: null,
 
 	// Jobs & Projects.
 	createTask: ["tickets"],

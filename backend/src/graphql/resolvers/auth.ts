@@ -25,9 +25,30 @@ import {
 	recordCredentialChangeAudit,
 	SETTINGS_AUDIT_ACTIONS,
 } from "../../domain/settings";
-import { requireViewer } from "../access";
+import {
+	deletePasskey,
+	listPasskeys,
+	passkeyAuthenticationOptions,
+	passkeyRegistrationOptions,
+	updatePasskey,
+	verifyPasskeyAuthentication,
+	verifyPasskeyRegistration,
+} from "../../auth/passkey";
+import {
+	completeSsoLogin,
+	listSsoIdentities,
+	ssoAuthorizationUrl,
+	unlinkSsoIdentity,
+} from "../../auth/sso";
+import {
+	completeTotpLogin,
+	disableTotp,
+	setupTotp,
+	verifyTotpSetup,
+} from "../../auth/totp";
+import { authorize, requireViewer } from "../access";
 import { DomainError } from "../errors";
-import type { ViewerContext } from "../context";
+import type { Viewer, ViewerContext } from "../context";
 import { loadUser, toUser } from "../shapes";
 
 type Resolver = (
@@ -63,6 +84,53 @@ function headersFrom(ctx: ViewerContext): Headers {
 	return headers;
 }
 
+/** The full AuthPayload for a freshly minted session (login + completions). */
+async function buildAuthPayload(
+	ctx: ViewerContext,
+	token: string,
+	viewer: Viewer,
+) {
+	const [userRow] = await ctx.db
+		.select()
+		.from(user)
+		.where(eq(user.id, viewer.id))
+		.limit(1);
+	if (!userRow) {
+		throw new Error("Authenticated user record is missing.");
+	}
+	const [sessionRow] = await ctx.db
+		.select()
+		.from(session)
+		.where(eq(session.token, token))
+		.limit(1);
+	const sessionShape = sessionRow
+		? toSessionShape(sessionRow)
+		: {
+				id: token,
+				token,
+				expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+				ipAddress: null,
+				userAgent: null,
+			};
+	return {
+		session: sessionShape,
+		viewer: {
+			user: toUser(userRow),
+			// Viewer reads never re-echo the bearer token (N32); it is
+			// issued once via AuthPayload.session above.
+			session: {
+				id: sessionShape.id,
+				expiresAt: sessionShape.expiresAt,
+				ipAddress: sessionShape.ipAddress,
+				userAgent: sessionShape.userAgent,
+			},
+			permissionCodes: [...(viewer.permissions ?? [])],
+		},
+		twoFactorRequired: false,
+		challengeToken: null,
+	};
+}
+
 function toSessionShape(row: typeof session.$inferSelect) {
 	return {
 		id: row.id,
@@ -74,6 +142,25 @@ function toSessionShape(row: typeof session.$inferSelect) {
 }
 
 const queryResolvers: Record<string, Resolver> = {
+	myPasskeys: async (_parent, _args, { ctx }) => {
+		authorize(ctx, "myPasskeys");
+		const viewer = requireViewer(ctx);
+		return listPasskeys(ctx.db, viewer.id);
+	},
+
+	mySsoIdentities: async (_parent, _args, { ctx }) => {
+		authorize(ctx, "mySsoIdentities");
+		const viewer = requireViewer(ctx);
+		return listSsoIdentities(ctx.db, viewer.id);
+	},
+
+	authMethods: async (_parent, _args, { ctx }) => {
+		return {
+			ssoEnabled: ctx.config.sso !== null,
+			ssoProviderName: ctx.config.sso?.providerName ?? null,
+		};
+	},
+
 	viewer: async (_parent, _args, { ctx }) => {
 		if (!ctx.viewer || !ctx.session) return null;
 		const row = await loadUser(ctx, ctx.viewer.id);
@@ -125,47 +212,236 @@ const mutationResolvers: Record<string, Resolver> = {
 				password: args.input.password,
 			},
 			ctx.request.ipAddress ?? undefined,
+			ctx.config,
 		);
 
-		const [userRow] = await ctx.db
-			.select()
-			.from(user)
-			.where(eq(user.id, result.viewer.id))
-			.limit(1);
-		if (!userRow) {
-			throw new Error("Authenticated user record is missing.");
+		if (result.twoFactorRequired) {
+			// Correct password, second factor still owed: no session, no
+			// viewer data — only the short-lived challenge.
+			return {
+				session: null,
+				viewer: null,
+				twoFactorRequired: true,
+				challengeToken: result.challengeToken,
+			};
 		}
+		if (!result.token || !result.viewer) {
+			throw new Error("Authenticated session was not issued.");
+		}
+		return buildAuthPayload(ctx, result.token, result.viewer);
+	},
 
-		const [sessionRow] = await ctx.db
-			.select()
-			.from(session)
-			.where(eq(session.token, result.token))
-			.limit(1);
-		const sessionShape = sessionRow
-			? toSessionShape(sessionRow)
-			: {
-					id: result.token,
-					token: result.token,
-					expiresAt: result.expiresAt,
-					ipAddress: null,
-					userAgent: null,
-				};
+	completeTotpLogin: async (
+		_parent,
+		args: { input: { challengeToken: string; code: string } },
+		{ ctx }: AuthContextValue,
+	) => {
+		const completed = await completeTotpLogin(ctx.db, ctx.config, args.input, {
+			ipAddress: ctx.request.ipAddress ?? undefined,
+			userAgent: ctx.request.userAgent ?? undefined,
+		});
+		await recordCredentialChangeAudit(ctx, {
+			action: SETTINGS_AUDIT_ACTIONS.USER_TOTP_LOGIN,
+			userId: completed.viewer.id,
+			newData: { method: completed.usedBackupCode ? "backup_code" : "totp" },
+		});
+		return buildAuthPayload(ctx, completed.token, completed.viewer);
+	},
 
-		return {
-			session: sessionShape,
-			viewer: {
-				user: toUser(userRow),
-				// Viewer reads never re-echo the bearer token (N32); it is
-				// issued once via AuthPayload.session above.
-				session: {
-					id: sessionShape.id,
-					expiresAt: sessionShape.expiresAt,
-					ipAddress: sessionShape.ipAddress,
-					userAgent: sessionShape.userAgent,
-				},
-				permissionCodes: [...(result.viewer.permissions ?? [])],
+	setupTotp: async (_parent, _args, { ctx }: AuthContextValue) => {
+		authorize(ctx, "setupTotp");
+		const viewer = requireViewer(ctx);
+		return setupTotp(ctx.db, ctx.config, viewer.id);
+	},
+
+	verifyTotpSetup: async (
+		_parent,
+		args: { input: { code: string } },
+		{ ctx }: AuthContextValue,
+	) => {
+		authorize(ctx, "verifyTotpSetup");
+		const viewer = requireViewer(ctx);
+		const verified = await verifyTotpSetup(
+			ctx.db,
+			ctx.config,
+			viewer.id,
+			args.input.code,
+		);
+		await recordCredentialChangeAudit(ctx, {
+			action: SETTINGS_AUDIT_ACTIONS.USER_TOTP_ENABLED,
+			userId: viewer.id,
+			newData: { backupCodeCount: verified.backupCodes.length },
+		});
+		return verified;
+	},
+
+	disableTotp: async (
+		_parent,
+		args: { input: { currentPassword: string } },
+		{ ctx }: AuthContextValue,
+	) => {
+		authorize(ctx, "disableTotp");
+		const viewer = requireViewer(ctx);
+		const disabled = await disableTotp(
+			ctx.db,
+			viewer.id,
+			args.input.currentPassword,
+			ctx.request.ipAddress ?? undefined,
+		);
+		await recordCredentialChangeAudit(ctx, {
+			action: SETTINGS_AUDIT_ACTIONS.USER_TOTP_DISABLED,
+			userId: viewer.id,
+			newData: { twoFactorEnabled: false },
+		});
+		return disabled;
+	},
+
+	passkeyRegistrationOptions: async (
+		_parent,
+		_args,
+		{ ctx }: AuthContextValue,
+	) => {
+		authorize(ctx, "passkeyRegistrationOptions");
+		const viewer = requireViewer(ctx);
+		const options = await passkeyRegistrationOptions(
+			ctx.db,
+			ctx.config,
+			viewer.id,
+		);
+		return { options: JSON.stringify(options) };
+	},
+
+	verifyPasskeyRegistration: async (
+		_parent,
+		args: { input: { response: string; name?: string | null } },
+		{ ctx }: AuthContextValue,
+	) => {
+		authorize(ctx, "verifyPasskeyRegistration");
+		const viewer = requireViewer(ctx);
+		const info = await verifyPasskeyRegistration(ctx.db, ctx.config, viewer.id, {
+			responseJson: args.input.response,
+			name: args.input.name,
+		});
+		await recordCredentialChangeAudit(ctx, {
+			action: SETTINGS_AUDIT_ACTIONS.USER_PASSKEY_CREATED,
+			userId: viewer.id,
+			newData: {
+				passkeyId: info.id,
+				name: info.name,
+				deviceType: info.deviceType,
 			},
+		});
+		return info;
+	},
+
+	updatePasskey: async (
+		_parent,
+		args: { input: { id: string; name: string } },
+		{ ctx }: AuthContextValue,
+	) => {
+		authorize(ctx, "updatePasskey");
+		const viewer = requireViewer(ctx);
+		return updatePasskey(ctx.db, viewer.id, args.input);
+	},
+
+	deletePasskey: async (
+		_parent,
+		args: { input: { id: string } },
+		{ ctx }: AuthContextValue,
+	) => {
+		authorize(ctx, "deletePasskey");
+		const viewer = requireViewer(ctx);
+		const deleted = await deletePasskey(ctx.db, viewer.id, args.input.id);
+		await recordCredentialChangeAudit(ctx, {
+			action: SETTINGS_AUDIT_ACTIONS.USER_PASSKEY_DELETED,
+			userId: viewer.id,
+			newData: { passkeyId: args.input.id },
+		});
+		return deleted;
+	},
+
+	passkeyAuthenticationOptions: async (
+		_parent,
+		_args,
+		{ ctx }: AuthContextValue,
+	) => {
+		const start = await passkeyAuthenticationOptions(ctx.db, ctx.config);
+		return {
+			options: JSON.stringify(start.options),
+			challengeId: start.challengeId,
 		};
+	},
+
+	verifyPasskeyAuthentication: async (
+		_parent,
+		args: { input: { challengeId: string; response: string } },
+		{ ctx }: AuthContextValue,
+	) => {
+		const completed = await verifyPasskeyAuthentication(
+			ctx.db,
+			ctx.config,
+			{
+				challengeId: args.input.challengeId,
+				responseJson: args.input.response,
+			},
+			{
+				ipAddress: ctx.request.ipAddress ?? undefined,
+				userAgent: ctx.request.userAgent ?? undefined,
+			},
+		);
+		await recordCredentialChangeAudit(ctx, {
+			action: SETTINGS_AUDIT_ACTIONS.USER_PASSKEY_LOGIN,
+			userId: completed.viewer.id,
+			newData: { method: "passkey" },
+		});
+		return buildAuthPayload(ctx, completed.token, completed.viewer);
+	},
+
+	ssoAuthorizationUrl: async (
+		_parent,
+		args: { input: { redirectUri: string; linkOnly?: boolean | null } },
+		{ ctx }: AuthContextValue,
+	) => {
+		const linkUserId = args.input.linkOnly ? requireViewer(ctx).id : null;
+		return ssoAuthorizationUrl(ctx.db, ctx.config, {
+			redirectUri: args.input.redirectUri,
+			linkUserId,
+		});
+	},
+
+	completeSsoLogin: async (
+		_parent,
+		args: { input: { code: string; state: string } },
+		{ ctx }: AuthContextValue,
+	) => {
+		const completed = await completeSsoLogin(ctx.db, ctx.config, args.input, {
+			ipAddress: ctx.request.ipAddress ?? undefined,
+			userAgent: ctx.request.userAgent ?? undefined,
+		});
+		if (completed.linked) {
+			await recordCredentialChangeAudit(ctx, {
+				action: SETTINGS_AUDIT_ACTIONS.USER_SSO_LINKED,
+				userId: completed.userId,
+				newData: { issuer: ctx.config.sso?.issuerUrl ?? null },
+			});
+		}
+		return buildAuthPayload(ctx, completed.token, completed.viewer);
+	},
+
+	unlinkSsoIdentity: async (
+		_parent,
+		args: { input: { id: string } },
+		{ ctx }: AuthContextValue,
+	) => {
+		authorize(ctx, "unlinkSsoIdentity");
+		const viewer = requireViewer(ctx);
+		const unlinked = await unlinkSsoIdentity(ctx.db, viewer.id, args.input.id);
+		await recordCredentialChangeAudit(ctx, {
+			action: SETTINGS_AUDIT_ACTIONS.USER_SSO_UNLINKED,
+			userId: viewer.id,
+			newData: { ssoIdentityId: args.input.id },
+		});
+		return unlinked;
 	},
 
 	logout: async (_parent, _args, { ctx, auth }: AuthContextValue) => {

@@ -190,6 +190,13 @@
       "when": 1797283586188,
       "tag": "0026_past_callisto",
       "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1797351171878,
+      "tag": "0027_black_the_hunter",
+      "breakpoints": true
     }
   ]
 }

@@ -99,6 +99,16 @@ export const SETTINGS_AUDIT_ACTIONS = {
 	ROLE_UPDATE: "role.update",
 	ROLE_DELETE: "role.delete",
 	USER_PERMISSIONS_UPDATE: "user.permissions.update",
+	// Account security factors (add-account-2fa-passkey-sso). Payloads carry
+	// ids/counts/method labels only — never secrets, codes, or keys.
+	USER_TOTP_ENABLED: "user.totp_enabled",
+	USER_TOTP_DISABLED: "user.totp_disabled",
+	USER_TOTP_LOGIN: "user.totp_login",
+	USER_PASSKEY_CREATED: "user.passkey_created",
+	USER_PASSKEY_DELETED: "user.passkey_deleted",
+	USER_PASSKEY_LOGIN: "user.passkey_login",
+	USER_SSO_LINKED: "user.sso_linked",
+	USER_SSO_UNLINKED: "user.sso_unlinked",
 } as const;
 
 /** The permission code the RBAC management surface is gated on. */

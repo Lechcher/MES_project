@@ -20,6 +20,9 @@ const schema = buildSchema(typeDefs);
 
 const DOCUMENTED_QUERIES = [
 	"viewer",
+	"myPasskeys",
+	"mySsoIdentities",
+	"authMethods",
 	"ticketStates",
 	"leaveCodes",
 	"projects",
@@ -115,6 +118,19 @@ const DOCUMENTED_MUTATIONS = [
 	"changePassword",
 	"requestEmailChange",
 	"confirmEmailChange",
+	"completeTotpLogin",
+	"setupTotp",
+	"verifyTotpSetup",
+	"disableTotp",
+	"passkeyRegistrationOptions",
+	"verifyPasskeyRegistration",
+	"updatePasskey",
+	"deletePasskey",
+	"passkeyAuthenticationOptions",
+	"verifyPasskeyAuthentication",
+	"ssoAuthorizationUrl",
+	"completeSsoLogin",
+	"unlinkSsoIdentity",
 	"createTask",
 	"acceptTask",
 	"logTaskProgress",
@@ -588,7 +604,10 @@ describe("viewer and session shapes", () => {
 		if (!(authPayloadType instanceof GraphQLObjectType)) {
 			throw new Error("AuthPayload is not an object type");
 		}
-		expect(String(authPayloadType.getFields().session?.type)).toBe("Session!");
+		// Session is nullable: a login that still owes a second factor
+		// returns a challenge instead (add-account-2fa-passkey-sso). The
+		// token still appears only here — never on viewer reads (above).
+		expect(String(authPayloadType.getFields().session?.type)).toBe("Session");
 		expect(typeFields("Session").sort()).toEqual([
 			"expiresAt",
 			"id",

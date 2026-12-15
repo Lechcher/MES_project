@@ -33,6 +33,10 @@ import type {
 } from "../graphql/context";
 import { DomainError } from "../graphql/errors";
 import { checkThrottle, recordFailure, recordSuccess } from "./throttle";
+import { loadViewer } from "./viewer";
+import { createTotpChallenge } from "./totp";
+
+export { loadRoleCodes, loadViewer } from "./viewer";
 import { createSilentLogger, type Logger } from "../logging";
 import {
 	CONFIRM_EMAIL_ROUTE_PATH,
@@ -254,144 +258,7 @@ async function nextUserCode(db: DatabaseHandle): Promise<string> {
 	return `U-${next}`;
 }
 
-/* ------------------------------------------------------------------ */
-/* Viewer resolution                                                   */
-/* ------------------------------------------------------------------ */
-
-/**
- * Load the viewer and their roles for an authenticated user id.
- * Returns `null` when the account is missing, deleted, or deactivated.
- */
-export async function loadViewer(
-	db: DatabaseHandle,
-	userId: string,
-): Promise<Viewer | null> {
-	const [row] = await db
-		.select()
-		.from(user)
-		.where(and(eq(user.id, userId), isNull(user.deletedAt)))
-		.limit(1);
-
-	if (!row?.isActive) return null;
-
-	const {
-		departmentPermissions,
-		permissions,
-		rolePermissions,
-		roles,
-		userPermissions,
-		userRoles,
-	} = await import("../db/schema");
-
-	// Each held role, with its own scope (custom roles only) and its id, so
-	// the matrix grants can be read back per role.
-	const roleRows = await db
-		.select({
-			roleId: userRoles.roleId,
-			code: roles.code,
-			dataScope: roles.dataScope,
-		})
-		.from(userRoles)
-		.innerJoin(roles, eq(roles.id, userRoles.roleId))
-		.where(eq(userRoles.userId, userId));
-
-	const roleCodes = roleRows.map((role) => role.code);
-	const roleIdToCode = new Map(
-		roleRows.map((role) => [role.roleId, role.code] as const),
-	);
-	const roleGrants = new Map<
-		string,
-		{ codes: Set<string>; dataScope: DataScope | null }
-	>();
-	for (const role of roleRows) {
-		roleGrants.set(role.code, {
-			codes: new Set<string>(),
-			dataScope: role.dataScope as DataScope | null,
-		});
-	}
-
-	// The roles' granted codes.
-	if (roleRows.length > 0) {
-		const grantRows = await db
-			.select({ roleId: rolePermissions.roleId, code: permissions.code })
-			.from(rolePermissions)
-			.innerJoin(permissions, eq(permissions.id, rolePermissions.permissionId))
-			.where(
-				inArray(
-					rolePermissions.roleId,
-					roleRows.map((role) => role.roleId),
-				),
-			);
-		for (const grant of grantRows) {
-			roleGrants.get(roleIdToCode.get(grant.roleId) ?? "")?.codes.add(grant.code);
-		}
-	}
-
-	// The effective set: every role's grants, the caller's department's
-	// grants, plus this user's GRANT overrides, minus their DENY overrides —
-	// a deny always wins.
-	const permissionCodes = new Set<string>();
-	for (const roleGrant of roleGrants.values()) {
-		for (const code of roleGrant.codes) permissionCodes.add(code);
-	}
-
-	// The department layer: the codes granted to the caller's own
-	// department sit between the role grants and the personal overrides.
-	const departmentGrants = new Set<string>();
-	if (row.departmentId) {
-		const departmentRows = await db
-			.select({ code: permissions.code })
-			.from(departmentPermissions)
-			.innerJoin(
-				permissions,
-				eq(permissions.id, departmentPermissions.permissionId),
-			)
-			.where(eq(departmentPermissions.departmentId, row.departmentId));
-		for (const grant of departmentRows) departmentGrants.add(grant.code);
-	}
-	for (const code of departmentGrants) permissionCodes.add(code);
-	const overrideRows = await db
-		.select({ code: permissions.code, effect: userPermissions.effect })
-		.from(userPermissions)
-		.innerJoin(permissions, eq(permissions.id, userPermissions.permissionId))
-		.where(eq(userPermissions.userId, userId));
-	const personalGrants = new Set<string>();
-	for (const override of overrideRows) {
-		if (override.effect === "DENY") permissionCodes.delete(override.code);
-		else {
-			permissionCodes.add(override.code);
-			personalGrants.add(override.code);
-		}
-	}
-
-	return {
-		id: row.id,
-		userCode: row.userCode,
-		fullName: row.name,
-		email: row.email,
-		departmentId: row.departmentId ?? null,
-		isActive: row.isActive,
-		roleCodes,
-		permissions: permissionCodes,
-		roleGrants,
-		departmentGrants,
-		personalGrants,
-	};
-}
-
-/** Every role code the user holds — system and custom alike. */
-export async function loadRoleCodes(
-	db: DatabaseHandle,
-	userId: string,
-): Promise<string[]> {
-	const { roles, userRoles } = await import("../db/schema");
-	const rows = await db
-		.select({ code: roles.code })
-		.from(userRoles)
-		.innerJoin(roles, eq(roles.id, userRoles.roleId))
-		.where(eq(userRoles.userId, userId));
-	return rows.map((r) => r.code);
-}
+/** Viewer resolution lives in ./viewer (re-exported below). */
 
 /**
  * Resolve a bearer token to a session and viewer.
@@ -430,9 +297,14 @@ export async function resolveSession(
 /* ------------------------------------------------------------------ */
 
 export interface SignInResult {
-	token: string;
-	expiresAt: Date;
-	viewer: Viewer;
+	/** Session token; `null` when a second factor is still owed. */
+	token: string | null;
+	expiresAt: Date | null;
+	viewer: Viewer | null;
+	/** True when the password was correct but TOTP completion is required. */
+	twoFactorRequired: boolean;
+	/** Short-lived challenge for `completeTotpLogin`; never a session. */
+	challengeToken: string | null;
 }
 
 /**
@@ -507,6 +379,11 @@ export async function verifyCredentials(
 		return null;
 	}
 	if (!userRow) return null;
+	// A password-only surface must not bypass an enabled second factor
+	// (add-account-2fa-passkey-sso): the Telegram bot refuses here and the
+	// user links via a web-generated link code instead. The refusal happens
+	// after the password check so timing does not disclose 2FA state.
+	if (userRow.twoFactorEnabled) return null;
 	return loadViewer(db, userRow.id);
 }
 
@@ -523,12 +400,69 @@ export async function signIn(
 	db: DatabaseHandle,
 	input: { email: string; password: string },
 	ipAddress?: string | null,
+	config?: Pick<AppConfig, "authSecret">,
 ): Promise<SignInResult> {
 	// Throttle before any credential is verified, so guessing costs nothing
 	// when the budget is already exhausted.
 	if (ipAddress) {
 		const blocked = await checkThrottle(db, input.email, ipAddress);
 		if (blocked) throw blocked;
+	}
+
+	// TOTP-enabled accounts never get a session from the password alone
+	// (add-account-2fa-passkey-sso): verify the password directly — without
+	// Better Auth minting a session — and return a challenge instead.
+	const [factorRow] = await db
+		.select({
+			id: user.id,
+			twoFactorEnabled: user.twoFactorEnabled,
+		})
+		.from(user)
+		.where(and(eq(user.email, input.email), isNull(user.deletedAt)))
+		.limit(1);
+	if (factorRow?.twoFactorEnabled) {
+		if (!config) {
+			throw new Error(
+				"signIn requires the app config for two-factor accounts.",
+			);
+		}
+		const [credential] = await db
+			.select({ password: account.password })
+			.from(account)
+			.where(
+				and(
+					eq(account.userId, factorRow.id),
+					eq(account.providerId, "credential"),
+				),
+			)
+			.limit(1);
+		const passwordOk = await verifyPassword({
+			hash: credential?.password ?? DUMMY_HASH,
+			password: input.password,
+		});
+		if (!passwordOk || !credential?.password) {
+			if (ipAddress) await recordFailure(db, input.email, ipAddress);
+			throw new DomainError("UNAUTHENTICATED", "Invalid email or password.");
+		}
+		const challengeViewer = await loadViewer(db, factorRow.id);
+		if (!challengeViewer) {
+			if (ipAddress) await recordFailure(db, input.email, ipAddress);
+			throw new DomainError(
+				"FORBIDDEN",
+				"This account is deactivated. Contact an administrator.",
+			);
+		}
+		if (ipAddress) await recordSuccess(db, input.email, ipAddress);
+		return {
+			token: null,
+			expiresAt: null,
+			viewer: null,
+			twoFactorRequired: true,
+			challengeToken: await createTotpChallenge(
+				config.authSecret,
+				factorRow.id,
+			),
+		};
 	}
 
 	let result: Awaited<ReturnType<Auth["api"]["signInEmail"]>>;
@@ -565,6 +499,8 @@ export async function signIn(
 		token: result.token,
 		expiresAt: await sessionExpiry(db, result.token),
 		viewer,
+		twoFactorRequired: false,
+		challengeToken: null,
 	};
 }
 

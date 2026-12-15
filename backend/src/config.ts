@@ -86,6 +86,28 @@ export interface ShopifySettings {
  */
 export const DEFAULT_DATABASE_URL = "postgres://mes:mes@localhost:5432/mes";
 
+/**
+ * Generic OIDC SSO provider settings (add-account-2fa-passkey-sso).
+ *
+ * All-or-nothing like the Shopify pair: with nothing set the provider stays
+ * unconfigured (`null`) and no SSO entry point is offered; with some but not
+ * all required values set, startup fails rather than half-enabling sign-in
+ * against a misdirected handshake. The client secret is key material and is
+ * never logged.
+ */
+export interface SsoSettings {
+	/** OIDC issuer URL (discovery is fetched from it). */
+	readonly issuerUrl: string;
+	/** OAuth client id issued by the provider. */
+	readonly clientId: string;
+	/** OAuth client secret; never logged or echoed. */
+	readonly clientSecret: string;
+	/** Space-separated requested scopes. */
+	readonly scopes: string;
+	/** Label shown on the sign-in provider button. */
+	readonly providerName: string;
+}
+
 /** Default directory the service's log files are written to. */
 export const DEFAULT_LOG_DIR = "./data/logs";
 
@@ -123,6 +145,14 @@ export interface AppConfig {
 	readonly telegramBotEnabled: boolean;
 	/** Shopify commerce credentials; `null` when the module is not configured. */
 	readonly shopify: ShopifySettings | null;
+	/** Generic OIDC SSO provider; `null` when SSO is not configured. */
+	readonly sso: SsoSettings | null;
+	/** WebAuthn relying-party ID passkeys are bound to. */
+	readonly passkeyRpId: string;
+	/** Display name presented to authenticators during passkey ceremonies. */
+	readonly passkeyRpName: string;
+	/** Origins accepted in passkey registration/authentication assertions. */
+	readonly passkeyExpectedOrigins: readonly string[];
 	/** Proactive back-off point for Shopify Admin API cost-throttle points. */
 	readonly shopifyRateLimitThreshold: number;
 	/** Telegram bot token; empty when the bot is configured only on the website. */
@@ -325,6 +355,96 @@ function resolveShopify(env: Env, serviceEnv: ServiceEnv): {
 }
 
 /**
+ * Read the generic OIDC SSO provider (add-account-2fa-passkey-sso).
+ *
+ * Nothing set → `null` (SSO dormant, no entry point offered). Some required
+ * values set → `ConfigurationError` naming the missing variables (never their
+ * values): a half-configured provider would otherwise surface as a failed
+ * browser handshake rather than at startup.
+ */
+function resolveSso(env: Env): SsoSettings | null {
+	const issuerUrl = env.MES_SSO_ISSUER_URL?.trim() ?? "";
+	const clientId = env.MES_SSO_CLIENT_ID?.trim() ?? "";
+	const clientSecret = env.MES_SSO_CLIENT_SECRET?.trim() ?? "";
+	const scopes = env.MES_SSO_SCOPES?.trim() ?? "";
+	const providerName = env.MES_SSO_PROVIDER_NAME?.trim() ?? "";
+	const anySet =
+		issuerUrl !== "" ||
+		clientId !== "" ||
+		clientSecret !== "" ||
+		scopes !== "" ||
+		providerName !== "";
+
+	if (!anySet) return null;
+
+	const missing: string[] = [];
+	if (issuerUrl === "") missing.push("MES_SSO_ISSUER_URL");
+	if (clientId === "") missing.push("MES_SSO_CLIENT_ID");
+	if (clientSecret === "") missing.push("MES_SSO_CLIENT_SECRET");
+	if (missing.length > 0) {
+		throw new ConfigurationError(
+			`Incomplete SSO configuration: missing ${missing.join(", ")}. ` +
+				"Set all of MES_SSO_ISSUER_URL, MES_SSO_CLIENT_ID, and " +
+				"MES_SSO_CLIENT_SECRET, or unset them all to disable SSO.",
+			missing,
+		);
+	}
+
+	return {
+		issuerUrl: issuerUrl.replace(/\/+$/, ""),
+		clientId,
+		clientSecret,
+		scopes: scopes || "openid profile email",
+		providerName: providerName || "SSO",
+	};
+}
+
+/**
+ * Read the WebAuthn relying-party settings (add-account-2fa-passkey-sso).
+ *
+ * The RP ID defaults to the web origin's hostname. Expected origins default
+ * to the web origin; outside production the loopback dev origins (ports 3000
+ * and 3100, both hosts) are accepted as well because the dev frontend may run
+ * on either depending on local port occupancy.
+ */
+function resolvePasskey(
+	env: Env,
+	webOrigin: string,
+	isProduction: boolean,
+): {
+	rpId: string;
+	rpName: string;
+	expectedOrigins: string[];
+} {
+	let defaultRpId = "localhost";
+	try {
+		defaultRpId = new URL(webOrigin).hostname || defaultRpId;
+	} catch {
+		defaultRpId = "localhost";
+	}
+	const rpId = env.MES_PASSKEY_RP_ID?.trim() || defaultRpId;
+	const rpName = env.MES_PASSKEY_RP_NAME?.trim() || "MES";
+
+	const configured = (env.MES_PASSKEY_EXPECTED_ORIGINS?.trim() ?? "")
+		.split(",")
+		.map((origin) => origin.trim())
+		.filter(Boolean);
+	const origins = configured.length > 0 ? [...configured] : [webOrigin];
+	if (configured.length === 0 && !isProduction) {
+		for (const origin of [
+			"http://localhost:3000",
+			"http://localhost:3100",
+			"http://127.0.0.1:3000",
+			"http://127.0.0.1:3100",
+		]) {
+			if (!origins.includes(origin)) origins.push(origin);
+		}
+	}
+
+	return { rpId, rpName, expectedOrigins: origins };
+}
+
+/**
  * Read and validate the minimum recorded severity.
  *
  * Anything outside the four accepted levels is a misconfiguration — a typo
@@ -459,6 +579,14 @@ export function loadConfig(
 	const shopify = resolveShopify(env, serviceEnv);
 	if (shopify.settings === null) missing.push(...shopify.missing);
 
+	const sso = resolveSso(env);
+	const webOriginValue = env.MES_WEB_ORIGIN?.trim() || "http://localhost:3000";
+	const passkey = resolvePasskey(
+		env,
+		webOriginValue,
+		serviceEnv === "production",
+	);
+
 	if (missing.length > 0) {
 		throw new ConfigurationError(
 			`Missing required configuration: ${missing.join(", ")}. ` +
@@ -530,6 +658,10 @@ export function loadConfig(
 		),
 		allowOutboundNotifications: serviceEnv !== "test",
 		shopify: shopify.settings,
+		sso,
+		passkeyRpId: passkey.rpId,
+		passkeyRpName: passkey.rpName,
+		passkeyExpectedOrigins: passkey.expectedOrigins,
 		shopifyRateLimitThreshold: resolveLimit(
 			env,
 			"SHOPIFY_RATE_LIMIT_THRESHOLD",

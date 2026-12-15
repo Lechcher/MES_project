@@ -63,7 +63,8 @@ async function signedInHeaders(
 	password = PASSWORD,
 ): Promise<Headers> {
 	const auth = authWith(createRecordingMailSender());
-	const { token } = await signIn(auth, db, { email, password });
+	const { token: issuedToken } = await signIn(auth, db, { email, password });
+	const token = issuedToken!;
 	return new Headers({ authorization: `Bearer ${token}` });
 }
 
@@ -363,7 +364,7 @@ describe("the composed link is the one the verification endpoint accepts", () =>
 			email: newEmail,
 			password: PASSWORD,
 		});
-		expect(signedIn.viewer.email).toBe(newEmail);
+		expect(signedIn.viewer!.email).toBe(newEmail);
 		await expect(
 			signIn(auth, db, { email, password: PASSWORD }),
 		).rejects.toMatchObject({ code: "UNAUTHENTICATED" });

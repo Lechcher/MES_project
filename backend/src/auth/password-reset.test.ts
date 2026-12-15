@@ -308,7 +308,7 @@ describe("the composed link is the one the reset endpoint accepts", () => {
 			email,
 			password: NEW_PASSWORD,
 		});
-		expect(signedIn.viewer.email).toBe(email);
+		expect(signedIn.viewer!.email).toBe(email);
 		await expect(
 			signIn(auth, db, { email, password: PASSWORD }),
 		).rejects.toMatchObject({ code: "UNAUTHENTICATED" });
@@ -484,7 +484,8 @@ describe("a completed reset revokes sessions and Telegram links (N7/N2)", () => 
 		const email = "revoke-on-reset@example.test";
 		const userId = await createAccount(email);
 		const auth = authWith(createRecordingMailSender());
-		const { token } = await signIn(auth, db, { email, password: PASSWORD });
+		const { token: issuedToken } = await signIn(auth, db, { email, password: PASSWORD });
+		const token = issuedToken!;
 		expect(await resolveSession(db, token)).not.toBeNull();
 		await db.insert(telegramLinks).values({
 			id: crypto.randomUUID(),

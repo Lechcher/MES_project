@@ -52,6 +52,13 @@ export const user = pgTable(
 			.notNull()
 			.references(() => departments.id, { onDelete: "restrict" }),
 		isActive: boolean("is_active").default(true).notNull(),
+		/** TOTP second factor (add-account-2fa-passkey-sso); secret is AES-256-GCM ciphertext. */
+		twoFactorEnabled: boolean("two_factor_enabled").default(false).notNull(),
+		twoFactorSecretEncrypted: text("two_factor_secret_encrypted"),
+		/** JSON array of scrypt hashes of one-time backup codes. */
+		twoFactorBackupCodes: text("two_factor_backup_codes"),
+		/** Highest TOTP time step accepted — replay guard. */
+		twoFactorLastStep: bigint("two_factor_last_step", { mode: "number" }),
 		deletedAt: timestampMs("deleted_at"),
 		createdAt: createdAt(),
 		updatedAt: updatedAt(),
@@ -115,6 +122,57 @@ export const verification = pgTable(
 		updatedAt: timestampMs("updated_at").notNull(),
 	},
 	(table) => [index("idx_verification_identifier").on(table.identifier)],
+);
+
+/**
+ * WebAuthn passkey credentials (add-account-2fa-passkey-sso). The credential
+ * id is the authenticator-generated unique id (base64url); the public key is
+ * stored in the COSE/SPKI encoding SimpleWebAuthn returns. Transports are a
+ * JSON array stored as text, per the schema's JSON-as-text convention.
+ */
+export const passkeyCredentials = pgTable(
+	"passkey_credentials",
+	{
+		id: text("id").primaryKey(),
+		userId: text("user_id")
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		credentialId: text("credential_id").notNull().unique(),
+		publicKey: text("public_key").notNull(),
+		counter: bigint("counter", { mode: "number" }).default(0).notNull(),
+		transports: text("transports"),
+		deviceType: text("device_type"),
+		backedUp: boolean("backed_up").default(false).notNull(),
+		name: text("name").notNull(),
+		lastUsedAt: timestampMs("last_used_at"),
+		createdAt: createdAt(),
+		updatedAt: updatedAt(),
+	},
+	(table) => [index("idx_passkey_credentials_user").on(table.userId)],
+);
+
+/** Linked generic-OIDC identities (add-account-2fa-passkey-sso). */
+export const ssoIdentities = pgTable(
+	"sso_identities",
+	{
+		id: text("id").primaryKey(),
+		userId: text("user_id")
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		issuer: text("issuer").notNull(),
+		subject: text("subject").notNull(),
+		email: text("email").notNull(),
+		lastLoginAt: timestampMs("last_login_at"),
+		createdAt: createdAt(),
+		updatedAt: updatedAt(),
+	},
+	(table) => [
+		uniqueIndex("uq_sso_identities_issuer_subject").on(
+			table.issuer,
+			table.subject,
+		),
+		index("idx_sso_identities_user").on(table.userId),
+	],
 );
 
 /* ------------------------------------------------------------------ */

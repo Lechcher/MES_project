@@ -37,10 +37,57 @@ export interface MesViewer {
   userCode: string;
   fullName: string;
   email: string;
+  twoFactorEnabled?: boolean;
   department: { id: string; code: string; name: string } | null;
   roles: { code: string; name: string }[];
   /** The effective permission codes the server enforces for this viewer. */
   permissionCodes: string[];
+}
+
+/** Sign-in methods this deployment offers (add-account-2fa-passkey-sso). */
+export interface AuthMethods {
+  ssoEnabled: boolean;
+  ssoProviderName: string | null;
+}
+
+export const AUTH_METHODS_DISABLED: AuthMethods = {
+  ssoEnabled: false,
+  ssoProviderName: null,
+};
+
+/**
+ * Outcome of a password sign-in attempt: either a full session, or a
+ * second-factor challenge the caller completes with a TOTP/backup code.
+ */
+export type SignInOutcome =
+  | { kind: "authenticated"; viewer: MesViewer }
+  | { kind: "totp-required"; challengeToken: string };
+
+interface SessionResponsePayload {
+  viewer?: MesViewer | null;
+  twoFactorRequired?: boolean;
+  challengeToken?: string | null;
+  authMethods?: AuthMethods;
+  passkeyOptions?: { options: string; challengeId: string };
+  error?: { message?: string; code?: string };
+}
+
+/** Map a session-route payload to a sign-in outcome (pure; unit-tested). */
+export function signInOutcomeFromPayload(
+  payload: SessionResponsePayload,
+): SignInOutcome {
+  if (payload.twoFactorRequired) {
+    return {
+      kind: "totp-required",
+      challengeToken: payload.challengeToken ?? "",
+    };
+  }
+  if (!payload.viewer) {
+    throw new MesApiError("Invalid credentials.", {
+      code: "UNAUTHENTICATED",
+    });
+  }
+  return { kind: "authenticated", viewer: payload.viewer };
 }
 
 export const VIEWER_QUERY = /* GraphQL */ `
@@ -51,6 +98,7 @@ export const VIEWER_QUERY = /* GraphQL */ `
         userCode
         fullName
         email
+        twoFactorEnabled
         department {
           id
           code
@@ -73,18 +121,24 @@ export const VIEWER_QUERY = /* GraphQL */ `
 interface SessionState {
   viewer: MesViewer | null;
   loading: boolean;
+  /** Which sign-in methods this deployment offers (SSO when configured). */
+  authMethods: AuthMethods;
   /** Identifier is an email address or a user code. */
-  signIn(identifier: string, password: string): Promise<MesViewer>;
+  signIn(identifier: string, password: string): Promise<SignInOutcome>;
+  /** Complete a password challenge with a TOTP or backup code. */
+  completeTotpLogin(challengeToken: string, code: string): Promise<MesViewer>;
+  /** Username-less passkey sign-in (WebAuthn ceremony in the browser). */
+  signInWithPasskey(): Promise<MesViewer>;
   signOut(): Promise<void>;
   refresh(): Promise<MesViewer | null>;
 }
 
 const SessionContext = createContext<SessionState | null>(null);
 
-async function sessionRequest<T>(
+async function sessionCall(
   method: "GET" | "POST" | "DELETE",
   body?: unknown,
-): Promise<T | null> {
+): Promise<SessionResponsePayload> {
   const response = await fetch(MES_SESSION_ENDPOINT, {
     method,
     headers: body ? { "content-type": "application/json" } : undefined,
@@ -92,12 +146,9 @@ async function sessionRequest<T>(
     body: body ? JSON.stringify(body) : undefined,
   });
 
-  if (response.status === 401) return null;
-
-  const payload = (await response.json().catch(() => ({}))) as {
-    viewer?: T;
-    error?: { message?: string; code?: string };
-  };
+  const payload = (await response
+    .json()
+    .catch(() => ({}))) as SessionResponsePayload;
 
   if (!response.ok) {
     throw new MesApiError(payload.error?.message ?? "Sign-in failed.", {
@@ -105,25 +156,55 @@ async function sessionRequest<T>(
     });
   }
 
+  return payload;
+}
+
+async function sessionRequest<T>(
+  method: "GET" | "POST" | "DELETE",
+  body?: unknown,
+): Promise<T | null> {
+  if (method === "GET" || method === "DELETE") {
+    // 401 on restore/sign-out simply means "no session", not a failure.
+    try {
+      const payload = await sessionCall(method, body);
+      return (payload.viewer ?? null) as T | null;
+    } catch {
+      return null;
+    }
+  }
+  const payload = await sessionCall(method, body);
   return (payload.viewer ?? null) as T | null;
 }
 
 export function MesSessionProvider({ children }: { children: ReactNode }) {
   const [viewer, setViewer] = useState<MesViewer | null>(null);
   const [loading, setLoading] = useState(true);
+  const [authMethods, setAuthMethods] = useState<AuthMethods>(
+    AUTH_METHODS_DISABLED,
+  );
+
+  const applyPayload = useCallback((payload: SessionResponsePayload) => {
+    if (payload.authMethods) setAuthMethods(payload.authMethods);
+    setViewer(payload.viewer ?? null);
+    return payload.viewer ?? null;
+  }, []);
 
   const refresh = useCallback(async () => {
-    const current = await sessionRequest<MesViewer>("GET");
-    setViewer(current);
-    return current;
-  }, []);
+    try {
+      const payload = await sessionCall("GET");
+      return applyPayload(payload);
+    } catch {
+      setViewer(null);
+      return null;
+    }
+  }, [applyPayload]);
 
   useEffect(() => {
     let active = true;
     setLoading(true);
-    sessionRequest<MesViewer>("GET")
-      .then((current) => {
-        if (active) setViewer(current);
+    sessionCall("GET")
+      .then((payload) => {
+        if (active) applyPayload(payload);
       })
       .catch(() => {
         if (active) setViewer(null);
@@ -134,26 +215,75 @@ export function MesSessionProvider({ children }: { children: ReactNode }) {
     return () => {
       active = false;
     };
-  }, []);
+  }, [applyPayload]);
 
-  const signIn = useCallback(async (identifier: string, password: string) => {
+  const signIn = useCallback(
+    async (identifier: string, password: string): Promise<SignInOutcome> => {
+      setLoading(true);
+      try {
+        const payload = await sessionCall("POST", { identifier, password });
+        const outcome = signInOutcomeFromPayload(payload);
+        if (outcome.kind === "authenticated") setViewer(outcome.viewer);
+        return outcome;
+      } finally {
+        setLoading(false);
+      }
+    },
+    [],
+  );
+
+  const completeTotpLogin = useCallback(
+    async (challengeToken: string, code: string): Promise<MesViewer> => {
+      setLoading(true);
+      try {
+        const payload = await sessionCall("POST", {
+          action: "totp",
+          challengeToken,
+          code,
+        });
+        const next = applyPayload(payload);
+        if (!next) {
+          throw new MesApiError("That code is invalid or has expired.", {
+            code: "VALIDATION_FAILED",
+          });
+        }
+        return next;
+      } finally {
+        setLoading(false);
+      }
+    },
+    [applyPayload],
+  );
+
+  const signInWithPasskey = useCallback(async (): Promise<MesViewer> => {
     setLoading(true);
     try {
-      const next = await sessionRequest<MesViewer>("POST", {
-        identifier,
-        password,
+      const { startAuthentication } = await import("@simplewebauthn/browser");
+      const started = await sessionCall("POST", { action: "passkey-options" });
+      if (!started.passkeyOptions) {
+        throw new MesApiError("Passkey sign-in is unavailable.", {
+          code: "INTERNAL",
+        });
+      }
+      const assertion = await startAuthentication({
+        optionsJSON: JSON.parse(started.passkeyOptions.options) as never,
       });
+      const payload = await sessionCall("POST", {
+        action: "passkey-verify",
+        challengeId: started.passkeyOptions.challengeId,
+        response: JSON.stringify(assertion),
+      });
+      const next = applyPayload(payload);
       if (!next) {
-        throw new MesApiError("Invalid credentials.", {
+        throw new MesApiError("Passkey sign-in failed. Please try again.", {
           code: "UNAUTHENTICATED",
         });
       }
-      setViewer(next);
       return next;
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [applyPayload]);
 
   const signOut = useCallback(async () => {
     await sessionRequest<MesViewer>("DELETE");
@@ -161,8 +291,26 @@ export function MesSessionProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo<SessionState>(
-    () => ({ viewer, loading, signIn, signOut, refresh }),
-    [viewer, loading, signIn, signOut, refresh],
+    () => ({
+      viewer,
+      loading,
+      authMethods,
+      signIn,
+      completeTotpLogin,
+      signInWithPasskey,
+      signOut,
+      refresh,
+    }),
+    [
+      viewer,
+      loading,
+      authMethods,
+      signIn,
+      completeTotpLogin,
+      signInWithPasskey,
+      signOut,
+      refresh,
+    ],
   );
 
   return (

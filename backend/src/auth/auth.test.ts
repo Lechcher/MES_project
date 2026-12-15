@@ -278,14 +278,14 @@ describe("sign-in and session resolution", () => {
 		await createAccount(email, { roleCode: "EMPLOYEE" });
 
 		const result = await signIn(auth, db, { email, password: PASSWORD });
-		expect(result.token.length).toBeGreaterThan(0);
-		expect(result.expiresAt.getTime()).toBeGreaterThan(Date.now());
-		expect(result.viewer.email).toBe(email);
+		expect(result.token!.length).toBeGreaterThan(0);
+		expect(result.expiresAt!.getTime()).toBeGreaterThan(Date.now());
+		expect(result.viewer!.email).toBe(email);
 
-		const resolved = await resolveSession(db, result.token);
-		expect(resolved?.viewer.id).toBe(result.viewer.id);
+		const resolved = await resolveSession(db, result.token!);
+		expect(resolved?.viewer.id).toBe(result.viewer!.id);
 		expect(resolved?.viewer.roleCodes).toEqual(["EMPLOYEE"]);
-		expect(resolved?.session.token).toBe(result.token);
+		expect(resolved?.session.token).toBe(result.token!);
 	});
 
 	test("rejects a wrong password with UNAUTHENTICATED", async () => {
@@ -342,7 +342,8 @@ describe("sign out", () => {
 		const email = "signout@example.test";
 		await createAccount(email, { roleCode: "EMPLOYEE" });
 
-		const { token } = await signIn(auth, db, { email, password: PASSWORD });
+		const { token: issuedToken } = await signIn(auth, db, { email, password: PASSWORD });
+		const token = issuedToken!;
 		expect(await resolveSession(db, token)).not.toBeNull();
 
 		const headers = new Headers({ authorization: `Bearer ${token}` });
@@ -357,7 +358,8 @@ describe("password change", () => {
 		const email = "change@example.test";
 		await createAccount(email, { roleCode: "EMPLOYEE" });
 
-		const { token } = await signIn(auth, db, { email, password: PASSWORD });
+		const { token: issuedToken } = await signIn(auth, db, { email, password: PASSWORD });
+		const token = issuedToken!;
 		const { changePassword } = await import("./index");
 
 		const headers = new Headers({ authorization: `Bearer ${token}` });
@@ -378,7 +380,7 @@ describe("password change", () => {
 			email,
 			password: NEW_PASSWORD,
 		});
-		expect(reissued.token.length).toBeGreaterThan(0);
+		expect(reissued.token!.length).toBeGreaterThan(0);
 
 		await expect(
 			signIn(auth, db, { email, password: PASSWORD }),
@@ -389,7 +391,8 @@ describe("password change", () => {
 		const email = "change-reject@example.test";
 		await createAccount(email);
 
-		const { token } = await signIn(auth, db, { email, password: PASSWORD });
+		const { token: issuedToken } = await signIn(auth, db, { email, password: PASSWORD });
+		const token = issuedToken!;
 		const { changePassword } = await import("./index");
 		const headers = new Headers({ authorization: `Bearer ${token}` });
 
@@ -419,7 +422,7 @@ describe("administrative password reset", () => {
 			email,
 			password: NEW_PASSWORD,
 		});
-		expect(result.viewer.id).toBe(userId);
+		expect(result.viewer!.id).toBe(userId);
 	});
 
 	test("rejects a password that is too short", async () => {
@@ -449,7 +452,8 @@ describe("administrative password reset", () => {
 	test("revokes existing sessions and Telegram links (2026-12 audit N7)", async () => {
 		const email = "admin-reset-revokes@example.test";
 		const userId = await createAccount(email, { roleCode: "EMPLOYEE" });
-		const { token } = await signIn(auth, db, { email, password: PASSWORD });
+		const { token: issuedToken } = await signIn(auth, db, { email, password: PASSWORD });
+		const token = issuedToken!;
 		expect(await resolveSession(db, token)).not.toBeNull();
 		await db.insert(telegramLinks).values({
 			id: crypto.randomUUID(),

@@ -198,9 +198,108 @@ export const typeDefs = /* GraphQL */ `
     password: String!
   }
 
+  # Session is null while a second factor is still owed: login then
+  # returns twoFactorRequired: true with a short-lived challengeToken
+  # and no session/viewer (add-account-2fa-passkey-sso).
   type AuthPayload {
-    session: Session!
-    viewer: Viewer!
+    session: Session
+    viewer: Viewer
+    twoFactorRequired: Boolean!
+    challengeToken: String
+  }
+
+  input CompleteTotpLoginInput {
+    challengeToken: String!
+    code: String!
+  }
+
+  input VerifyTotpSetupInput {
+    code: String!
+  }
+
+  input DisableTotpInput {
+    currentPassword: String!
+  }
+
+  type TotpSetupPayload {
+    secretBase32: String!
+    otpauthUri: String!
+    expiresAt: DateTime!
+  }
+
+  type TotpSetupVerifiedPayload {
+    backupCodes: [String!]!
+  }
+
+  type PasskeyInfo {
+    id: ID!
+    name: String!
+    createdAt: DateTime!
+    lastUsedAt: DateTime
+    deviceType: String
+    backedUp: Boolean!
+    transports: [String!]!
+  }
+
+  # Ceremony options travel as JSON strings (WebAuthn option shapes are
+  # owned by the authenticator libraries, not mirrored in this contract).
+  type PasskeyRegistrationOptionsPayload {
+    options: String!
+  }
+
+  type PasskeyAuthenticationOptionsPayload {
+    options: String!
+    challengeId: String!
+  }
+
+  input VerifyPasskeyRegistrationInput {
+    response: String!
+    name: String
+  }
+
+  input UpdatePasskeyInput {
+    id: ID!
+    name: String!
+  }
+
+  input DeletePasskeyInput {
+    id: ID!
+  }
+
+  input VerifyPasskeyAuthenticationInput {
+    challengeId: String!
+    response: String!
+  }
+
+  type SsoIdentityInfo {
+    id: ID!
+    issuer: String!
+    email: String!
+    createdAt: DateTime!
+    lastLoginAt: DateTime
+  }
+
+  type AuthMethodsInfo {
+    ssoEnabled: Boolean!
+    ssoProviderName: String
+  }
+
+  input SsoAuthorizationUrlInput {
+    redirectUri: String!
+    linkOnly: Boolean
+  }
+
+  type SsoAuthorizationUrlPayload {
+    url: String!
+  }
+
+  input CompleteSsoLoginInput {
+    code: String!
+    state: String!
+  }
+
+  input UnlinkSsoIdentityInput {
+    id: ID!
   }
 
   input ResetPasswordInput {
@@ -270,6 +369,7 @@ export const typeDefs = /* GraphQL */ `
     email: String!
     department: Department
     isActive: Boolean!
+    twoFactorEnabled: Boolean!
     roles: [Role!]!
     createdAt: DateTime!
     updatedAt: DateTime!
@@ -3410,6 +3510,9 @@ export const typeDefs = /* GraphQL */ `
   type Query {
     # Auth
     viewer: Viewer
+    myPasskeys: [PasskeyInfo!]!
+    mySsoIdentities: [SsoIdentityInfo!]!
+    authMethods: AuthMethodsInfo!
 
     # Registries
     ticketStates: [TicketState!]!
@@ -3691,6 +3794,25 @@ export const typeDefs = /* GraphQL */ `
     changePassword(input: ChangePasswordInput!): Boolean!
     requestEmailChange(input: RequestEmailChangeInput!): Boolean!
     confirmEmailChange(token: String!): Boolean!
+    completeTotpLogin(input: CompleteTotpLoginInput!): AuthPayload!
+    setupTotp: TotpSetupPayload!
+    verifyTotpSetup(input: VerifyTotpSetupInput!): TotpSetupVerifiedPayload!
+    disableTotp(input: DisableTotpInput!): Boolean!
+    passkeyRegistrationOptions: PasskeyRegistrationOptionsPayload!
+    verifyPasskeyRegistration(
+      input: VerifyPasskeyRegistrationInput!
+    ): PasskeyInfo!
+    updatePasskey(input: UpdatePasskeyInput!): PasskeyInfo!
+    deletePasskey(input: DeletePasskeyInput!): Boolean!
+    passkeyAuthenticationOptions: PasskeyAuthenticationOptionsPayload!
+    verifyPasskeyAuthentication(
+      input: VerifyPasskeyAuthenticationInput!
+    ): AuthPayload!
+    ssoAuthorizationUrl(
+      input: SsoAuthorizationUrlInput!
+    ): SsoAuthorizationUrlPayload!
+    completeSsoLogin(input: CompleteSsoLoginInput!): AuthPayload!
+    unlinkSsoIdentity(input: UnlinkSsoIdentityInput!): Boolean!
 
     # Jobs & Projects
     createTask(input: CreateTaskInput!): Task!

@@ -77,3 +77,109 @@ export const CONFIRM_EMAIL_CHANGE = /* GraphQL */ `
     confirmEmailChange(token: $token)
   }
 `;
+
+/**
+ * Account security factors (add-account-2fa-passkey-sso; §3.3).
+ *
+ * TOTP enrollment is two steps (setup returns the pending secret, verify
+ * with a code enables it and returns one-time backup codes). Passkey
+ * ceremonies exchange JSON strings with the WebAuthn browser library.
+ * Every operation acts only on the signed-in user's own account.
+ */
+export const SETUP_TOTP = /* GraphQL */ `
+  mutation SetupTotp {
+    setupTotp {
+      secretBase32
+      otpauthUri
+      expiresAt
+    }
+  }
+`;
+
+export const VERIFY_TOTP_SETUP = /* GraphQL */ `
+  mutation VerifyTotpSetup($input: VerifyTotpSetupInput!) {
+    verifyTotpSetup(input: $input) {
+      backupCodes
+    }
+  }
+`;
+
+export const DISABLE_TOTP = /* GraphQL */ `
+  mutation DisableTotp($input: DisableTotpInput!) {
+    disableTotp(input: $input)
+  }
+`;
+
+export const MY_PASSKEYS = /* GraphQL */ `
+  query MyPasskeys {
+    myPasskeys {
+      id
+      name
+      createdAt
+      lastUsedAt
+      deviceType
+      backedUp
+      transports
+    }
+  }
+`;
+
+export const PASSKEY_REGISTRATION_OPTIONS = /* GraphQL */ `
+  mutation PasskeyRegistrationOptions {
+    passkeyRegistrationOptions {
+      options
+    }
+  }
+`;
+
+export const VERIFY_PASSKEY_REGISTRATION = /* GraphQL */ `
+  mutation VerifyPasskeyRegistration($input: VerifyPasskeyRegistrationInput!) {
+    verifyPasskeyRegistration(input: $input) {
+      id
+      name
+      createdAt
+      lastUsedAt
+      deviceType
+      backedUp
+      transports
+    }
+  }
+`;
+
+export const UPDATE_PASSKEY = /* GraphQL */ `
+  mutation UpdatePasskey($input: UpdatePasskeyInput!) {
+    updatePasskey(input: $input) {
+      id
+      name
+      createdAt
+      lastUsedAt
+      deviceType
+      backedUp
+      transports
+    }
+  }
+`;
+
+export const DELETE_PASSKEY = /* GraphQL */ `
+  mutation DeletePasskey($input: DeletePasskeyInput!) {
+    deletePasskey(input: $input)
+  }
+`;
+
+export const MY_SSO_IDENTITIES = /* GraphQL */ `
+  query MySsoIdentities {
+    mySsoIdentities {
+      id
+      issuer
+      email
+      createdAt
+      lastLoginAt
+    }
+  }
+`;
+
+export const UNLINK_SSO_IDENTITY = /* GraphQL */ `
+  mutation UnlinkSsoIdentity($input: UnlinkSsoIdentityInput!) {
+    unlinkSsoIdentity(input: $input)
+  }
+`;

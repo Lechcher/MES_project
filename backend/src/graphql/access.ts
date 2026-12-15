@@ -102,6 +102,17 @@ export const CARVE_OUT_OPERATIONS = new Set<string>([
 	"telegramAccounts",
 	"saveTelegramAccount",
 	"removeTelegramAccount",
+	// The caller's own security factors (add-account-2fa-passkey-sso).
+	"setupTotp",
+	"verifyTotpSetup",
+	"disableTotp",
+	"myPasskeys",
+	"passkeyRegistrationOptions",
+	"verifyPasskeyRegistration",
+	"updatePasskey",
+	"deletePasskey",
+	"mySsoIdentities",
+	"unlinkSsoIdentity",
 	"inboxItems",
 	"unreadInboxCount",
 	"markInboxItemRead",
@@ -555,6 +566,41 @@ export const OPERATIONS = {
 		permission: null,
 	},
 	removeTelegramAccount: {
+		roles: ALL_ROLES,
+		scope: PERSONAL_SCOPE,
+		permission: null,
+	},
+	// The viewer's own security factors (add-account-2fa-passkey-sso):
+	// every authenticated role, strictly personal scope — enrollment,
+	// passkeys, and linked identities belong to the account holder alone.
+	// (The public completions — completeTotpLogin, passkey authentication,
+	// SSO — sit outside the policy table like login itself.)
+	setupTotp: { roles: ALL_ROLES, scope: PERSONAL_SCOPE, permission: null },
+	verifyTotpSetup: {
+		roles: ALL_ROLES,
+		scope: PERSONAL_SCOPE,
+		permission: null,
+	},
+	disableTotp: { roles: ALL_ROLES, scope: PERSONAL_SCOPE, permission: null },
+	myPasskeys: { roles: ALL_ROLES, scope: PERSONAL_SCOPE, permission: null },
+	passkeyRegistrationOptions: {
+		roles: ALL_ROLES,
+		scope: PERSONAL_SCOPE,
+		permission: null,
+	},
+	verifyPasskeyRegistration: {
+		roles: ALL_ROLES,
+		scope: PERSONAL_SCOPE,
+		permission: null,
+	},
+	updatePasskey: { roles: ALL_ROLES, scope: PERSONAL_SCOPE, permission: null },
+	deletePasskey: { roles: ALL_ROLES, scope: PERSONAL_SCOPE, permission: null },
+	mySsoIdentities: {
+		roles: ALL_ROLES,
+		scope: PERSONAL_SCOPE,
+		permission: null,
+	},
+	unlinkSsoIdentity: {
 		roles: ALL_ROLES,
 		scope: PERSONAL_SCOPE,
 		permission: null,
