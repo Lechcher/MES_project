@@ -50,6 +50,7 @@ describe("runMigrations", () => {
 		expect(tables).toContain("roles");
 		expect(tables).toContain("permissions");
 		expect(tables).toContain("role_permissions");
+		expect(tables).toContain("department_permissions");
 		expect(tables).toContain("user_roles");
 		expect(tables).toContain("ticket_states");
 		expect(tables).toContain("leave_codes");
@@ -161,6 +162,54 @@ describe("runMigrations", () => {
 			`select count(*)::int as count from telegram_accounts where user_id = 'tg-user'`,
 		);
 		expect(remaining.rows[0]).toEqual({ count: 0 });
+	});
+
+	test("enforces the department permission constraints", async () => {
+		// One record per department and permission: a second pair is refused,
+		// and both the department and the permission take their grants with
+		// them when deleted.
+		await testDb.db.$client.query(
+			`insert into departments (id, code, name) values ('dp-probe', 'DP-PROBE', 'Probe')`,
+		);
+		await testDb.db.$client.query(
+			`insert into permissions (id, code, module_code) values ('perm-probe', 'probe.read', 'settings')`,
+		);
+		await testDb.db.$client.query(
+			`insert into department_permissions (id, department_id, permission_id)
+			 values ('dp-grant-1', 'dp-probe', 'perm-probe')`,
+		);
+		await expect(
+			testDb.db.$client.query(
+				`insert into department_permissions (id, department_id, permission_id)
+				 values ('dp-grant-2', 'dp-probe', 'perm-probe')`,
+			),
+		).rejects.toThrow();
+		await expect(
+			testDb.db.$client.query(
+				`insert into department_permissions (id, department_id, permission_id)
+				 values ('dp-grant-3', 'no-such-department', 'perm-probe')`,
+			),
+		).rejects.toThrow();
+
+		await testDb.db.$client.query(`delete from departments where id = 'dp-probe'`);
+		const afterDepartment = await testDb.db.$client.query(
+			`select count(*)::int as count from department_permissions where department_id = 'dp-probe'`,
+		);
+		expect(afterDepartment.rows[0]).toEqual({ count: 0 });
+
+		// The permission side: re-point a grant at the surviving permission,
+		// delete the permission, and expect the grant to go with it.
+		await testDb.db.$client.query(
+			`insert into department_permissions (id, department_id, permission_id)
+			 values ('dp-grant-4', 'dept-unassigned', 'perm-probe')`,
+		);
+		await testDb.db.$client.query(
+			`delete from permissions where id = 'perm-probe'`,
+		);
+		const afterPermission = await testDb.db.$client.query(
+			`select count(*)::int as count from department_permissions where permission_id = 'perm-probe'`,
+		);
+		expect(afterPermission.rows[0]).toEqual({ count: 0 });
 	});
 
 	test("fails with an actionable message when migrations are missing", async () => {

@@ -26,19 +26,72 @@ describe("loadConfig", () => {
 	test("accepts a fully configured environment", () => {
 		const config = loadConfig({
 			NODE_ENV: "production",
-			BETTER_AUTH_SECRET: "a-real-secret",
+			BETTER_AUTH_SECRET: "test-only-secret-0123456789abcdef",
 			BETTER_AUTH_URL: "https://mes.example.com",
 			MES_DATABASE_URL: "postgres://mes:secret@db.example.com:5432/mes",
 			MES_API_PORT: "8080",
 		});
 
 		expect(config.isProduction).toBe(true);
-		expect(config.authSecret).toBe("a-real-secret");
+		expect(config.authSecret).toBe("test-only-secret-0123456789abcdef");
 		expect(config.authUrl).toBe("https://mes.example.com");
 		expect(config.databaseUrl).toBe(
 			"postgres://mes:secret@db.example.com:5432/mes",
 		);
 		expect(config.port).toBe(8080);
+	});
+
+	test("rejects a repeated-character or repeated-pattern auth secret in production", () => {
+		const weakSecrets = [
+			"a".repeat(32),
+			"1".repeat(48),
+			"abc".repeat(11),
+			"01234567".repeat(4),
+		];
+		for (const secret of weakSecrets) {
+			let message = "";
+			try {
+				loadConfig({
+					NODE_ENV: "production",
+					BETTER_AUTH_SECRET: secret,
+					BETTER_AUTH_URL: "https://mes.example.com",
+					MES_DATABASE_URL: "postgres://mes:secret@db.example.com:5432/mes",
+				});
+			} catch (error) {
+				message = error instanceof Error ? error.message : String(error);
+				expect(error).toBeInstanceOf(ConfigurationError);
+			}
+			expect(message).toContain("BETTER_AUTH_SECRET");
+			expect(message).toContain("repeated");
+			// The secret value itself is never echoed into the failure.
+			expect(message).not.toContain(secret);
+		}
+	});
+
+	test("rejects trivial placeholder auth secrets in production", () => {
+		for (const secret of [
+			"0123456789abcdef0123456789abcdef",
+			"12345678901234567890123456789012",
+			"passwordpasswordpasswordpassword",
+		]) {
+			expect(() =>
+				loadConfig({
+					NODE_ENV: "production",
+					BETTER_AUTH_SECRET: secret,
+					BETTER_AUTH_URL: "https://mes.example.com",
+					MES_DATABASE_URL: "postgres://mes:secret@db.example.com:5432/mes",
+				}),
+			).toThrow(/BETTER_AUTH_SECRET/);
+		}
+	});
+
+	test("does not apply the production secret-strength rules outside production", () => {
+		const config = loadConfig({
+			NODE_ENV: "development",
+			BETTER_AUTH_SECRET: "a".repeat(32),
+			BETTER_AUTH_URL: "http://localhost:3001",
+		});
+		expect(config.authSecret).toBe("a".repeat(32));
 	});
 
 	test("relaxes secret requirements in the test environment", () => {
@@ -489,7 +542,7 @@ describe("attachment storage configuration", () => {
 	test("refuses to start in production without storage", () => {
 		const config = loadConfig({
 			NODE_ENV: "production",
-			BETTER_AUTH_SECRET: "s",
+			BETTER_AUTH_SECRET: "test-only-secret-0123456789abcdef",
 			BETTER_AUTH_URL: "http://localhost:3001",
 		});
 		expect(() => assertConfig(config)).toThrow(/S3_ENDPOINT/);

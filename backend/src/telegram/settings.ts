@@ -27,6 +27,7 @@ import type { Viewer } from "../graphql/context";
 import {
 	decodeTelegramEncryptionKey as decodeKey,
 	decryptSecret,
+	encryptSecret,
 	isCiphertext,
 } from "./encryption";
 
@@ -92,6 +93,29 @@ export async function resolveMenuBotSettings(
 	const { telegramWebhookConfig } = await import("../db/schema");
 	const [webhook] = await db.select().from(telegramWebhookConfig).limit(1);
 
+	// Legacy plaintext webhook token (2026-12 audit N22): migrate it to
+	// ciphertext before use when a key is configured, so no plaintext
+	// fallback remains. Without a key the stored value is used as-is (it is
+	// already at rest); new writes refuse to store plaintext at all.
+	if (
+		webhook?.botToken?.trim() &&
+		!isCiphertext(webhook.botToken.trim()) &&
+		config.telegramEncryptionKey
+	) {
+		try {
+			const ciphertext = encryptSecret(
+				webhook.botToken.trim(),
+				decodeKey(config.telegramEncryptionKey),
+			);
+			await db
+				.update(telegramWebhookConfig)
+				.set({ botToken: ciphertext, updatedAt: new Date() })
+				.where(eq(telegramWebhookConfig.id, webhook.id));
+		} catch {
+			// Migration is best-effort; resolution below still works.
+		}
+	}
+
 	const rawBotToken =
 		row.botToken?.trim() ||
 		config.telegramBotToken ||
@@ -133,8 +157,10 @@ export async function resolveAiBotSettings(
 	const key = config.telegramEncryptionKey
 		? decodeKey(config.telegramEncryptionKey)
 		: null;
-	const decryptIfCiphertext = (value: string | null): string | null => {
-		if (!value || !key) return value;
+	const decryptIfCiphertext = (
+		value: string | null | undefined,
+	): string | null => {
+		if (!value || !key) return value ?? null;
 		return isCiphertext(value) ? decryptSecret(value, key) : value;
 	};
 

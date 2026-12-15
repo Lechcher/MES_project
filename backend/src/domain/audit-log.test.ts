@@ -286,6 +286,25 @@ describe("export", () => {
 		expect(contents).toContain("leave.register");
 		expect(contents).not.toContain("task.create");
 
+		// A user-controlled cell (User Agent) starting with a formula marker
+		// is neutralized before quoting (2026-12 audit N19).
+		await db
+			.update(systemAuditLogs)
+			.set({ userAgent: "=cmd|' /C calc'!A1" })
+			.where(eq(systemAuditLogs.id, "p1"));
+		const again = (await auditLogMutation.exportAuditLogs(
+			null,
+			{ filter: { moduleCode: "planning" }, format: "CSV" },
+			{ ctx: tech },
+			undefined,
+		)) as { fileName: string };
+		const againContents = readFileSync(
+			join(exportDir, again.fileName),
+			"utf8",
+		);
+		expect(againContents).toContain("'=cmd");
+		expect(againContents).not.toContain(",=cmd");
+
 		const { exportArtifacts } = await import("../db/schema");
 		const [artifact] = await db
 			.select()

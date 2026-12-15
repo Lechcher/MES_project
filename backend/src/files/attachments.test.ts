@@ -15,7 +15,8 @@ import { attachments, departments, roles, user, userRoles } from "../db/schema";
 import { createTestDatabase, type TestDatabase } from "../db/test-db";
 import { createContext, type ViewerContext } from "../graphql/context";
 import { createMemoryStore } from "../storage/s3";
-import type { FileRouteDependencies, UploadedFile } from "./attachments";
+import { fakeFile } from "./upload-fixtures";
+import type { FileRouteDependencies } from "./attachments";
 import {
 	downloadAttachment,
 	sanitizeFileName,
@@ -28,56 +29,6 @@ const config: AppConfig = loadConfig({ NODE_ENV: "test" });
 const STORE = createMemoryStore();
 
 let db: DatabaseHandle;
-
-/** Real magic-byte prefixes for each accepted extension, so test files pass
- * the server's byte-based validation. Remaining bytes are zero-padding. */
-function extensionOfTest(fileName: string): string {
-	const dot = fileName.lastIndexOf(".");
-	if (dot <= 0) return "";
-	return fileName.slice(dot + 1).toLowerCase();
-}
-
-function magicBytesOf(extension: string): Uint8Array {
-	const prefixes: Record<string, number[]> = {
-		png: [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
-		jpg: [0xff, 0xd8, 0xff],
-		jpeg: [0xff, 0xd8, 0xff],
-		gif: [0x47, 0x49, 0x46, 0x38],
-		webp: [0x52, 0x49, 0x46, 0x46],
-		bmp: [0x42, 0x4d],
-		tiff: [0x49, 0x49, 0x2a, 0x00],
-		pdf: [0x25, 0x50, 0x44, 0x46],
-		doc: [0xd0, 0xcf, 0x11, 0xe0],
-		docx: [0x50, 0x4b, 0x03, 0x04],
-		xls: [0xd0, 0xcf, 0x11, 0xe0],
-		xlsx: [0x50, 0x4b, 0x03, 0x04],
-		ppt: [0xd0, 0xcf, 0x11, 0xe0],
-		pptx: [0x50, 0x4b, 0x03, 0x04],
-		zip: [0x50, 0x4b, 0x03, 0x04],
-		gz: [0x1f, 0x8b],
-		txt: [],
-		csv: [],
-		tsv: [],
-		md: [],
-		log: [],
-		json: [],
-		xml: [],
-	};
-	const bytes = prefixes[extension] ?? [];
-	return new Uint8Array(bytes);
-}
-
-function fakeFile(name: string, type: string, size: number): UploadedFile {
-	const prefix = magicBytesOf(extensionOfTest(name));
-	const bytes = new Uint8Array(Math.max(size, prefix.length));
-	bytes.set(prefix);
-	return {
-		name,
-		type,
-		size,
-		arrayBuffer: async () => bytes.buffer as ArrayBuffer,
-	};
-}
 
 let employeeCtx: ViewerContext;
 
@@ -103,6 +54,19 @@ function deps(
 									departmentId: "dept-a",
 									isActive: true,
 									roleCodes: ["DEPT_HEAD" as const],
+								},
+								session: null,
+							}
+						: token === "admin-token"
+						? {
+								viewer: {
+									id: "u-admin",
+									userCode: "AD",
+									fullName: "Ada Admin",
+									email: "admin@example.com",
+									departmentId: "dept-a",
+									isActive: true,
+									roleCodes: ["SUPER_ADMIN" as const],
 								},
 								session: null,
 							}
@@ -297,6 +261,40 @@ describe("upload validation", () => {
 			(await validateUpload(fakeFile("notes.csv", "text/csv", 0), limits))
 				?.code,
 		).toBe("EMPTY_FILE");
+	});
+
+	test("rejects media/audio whose bytes disagree with the extension (N32)", async () => {
+		const pngBytes = new Uint8Array([
+			0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+		]);
+		expect(
+			(
+				await validateUpload(
+					{
+						name: "song.mp3",
+						type: "audio/mpeg",
+						size: pngBytes.length,
+						arrayBuffer: async () => pngBytes.buffer as ArrayBuffer,
+					},
+					limits,
+				)
+			)?.code,
+		).toBe("TYPE_MISMATCH");
+
+		const id3Bytes = new Uint8Array([0x49, 0x44, 0x33, 0x00, 0x00, 0x00, 0x00, 0x00]);
+		expect(
+			(
+				await validateUpload(
+					{
+						name: "clip.mp4",
+						type: "video/mp4",
+						size: id3Bytes.length,
+						arrayBuffer: async () => id3Bytes.buffer as ArrayBuffer,
+					},
+					limits,
+				)
+			)?.code,
+		).toBe("TYPE_MISMATCH");
 	});
 
 	test("rejects executables and their relatives", async () => {
@@ -773,5 +771,53 @@ describe("violation ticket uploads", () => {
 			files: [],
 	});
 		expect(outcome.status).toBe(400);
+	});
+
+	test("a DRAFT ticket's attachment stays private to its issuer (N21)", async () => {
+		await db.$client.query(
+			`INSERT INTO violation_tickets (id, code, user_id, department_id, issued_by, state, decision_reason)
+			 VALUES ('viol-draft', 'V202510-0002', 'u-e1', 'dept-a', 'u-head', 'DRAFT', 'Draft reason.')`,
+		);
+		const key = "violations/viol-draft/draft-notice.pdf";
+		await STORE.write(key, new Uint8Array([1, 2, 3]));
+		await db.$client.query(
+			`INSERT INTO attachments (id, owner_type, owner_id, url, file_name, mime_type, size_bytes, uploaded_by)
+			 VALUES ('att-draft', 'VIOLATION_TICKET', 'viol-draft', '${key}', 'draft-notice.pdf', 'application/pdf', 3, 'u-head')`,
+		);
+
+		// Even a company-wide SUPER_ADMIN gets the not-available answer.
+		const stranger = await downloadAttachment(
+			deps(),
+			new Request(`http://localhost:3001/api/v1/files/${key}`, {
+				headers: { authorization: "Bearer admin-token" },
+			}),
+			key,
+			new URLSearchParams(),
+		);
+		expect(stranger.status).toBe(404);
+		expect(stranger.body).toEqual({ error: "Attachment not found." });
+
+		const issuer = await downloadAttachment(
+			deps(),
+			new Request(`http://localhost:3001/api/v1/files/${key}`, {
+				headers: { authorization: "Bearer head-token" },
+			}),
+			key,
+			new URLSearchParams(),
+		);
+		expect(issuer.status).toBe(200);
+
+		// And nobody else may attach to the draft either.
+		const before = STORE.writeCalls.length;
+		const upload = await uploadAttachments(
+			deps(),
+			request("admin-token"),
+			{
+				violationTicketId: "viol-draft",
+				files: [fakeFile("signed-notice.pdf", "application/pdf", 12)],
+			},
+		);
+		expect(upload.status).toBe(403);
+		expect(STORE.writeCalls).toHaveLength(before);
 	});
 });

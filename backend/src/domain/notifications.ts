@@ -24,6 +24,79 @@ import { requireViewer } from "../graphql/access";
 import type { ViewerContext } from "../graphql/context";
 import { DomainError } from "../graphql/errors";
 import { deliverTelegramPush } from "../telegram/sender";
+import { isLocalOrPrivateHostname } from "./shoptify/core";
+
+/**
+ * Validate the configured notification webhook destination (2026-12 audit
+ * N14). The URL is fetched server-side, so it must never point inside the
+ * deployment: `"strict"` requires public HTTPS with no credentials or
+ * fragment and public DNS answers; `"literal"` checks the URL and hostname
+ * as written (the save path outside production); `"permissive"` only parses
+ * (the delivery path outside production, where a local receiver is a
+ * legitimate development setup — the save path already refused it).
+ */
+export async function assertSafeNotificationWebhookUrl(
+	raw: string,
+	mode: "strict" | "literal" | "permissive",
+): Promise<string> {
+	let url: URL;
+	try {
+		url = new URL(raw.trim());
+	} catch {
+		throw new DomainError(
+			"VALIDATION_FAILED",
+			"webhookUrl must be an absolute URL.",
+		);
+	}
+	if (mode === "permissive") return url.toString();
+	if (
+		url.protocol !== "https:" ||
+		url.username !== "" ||
+		url.password !== "" ||
+		url.hash !== "" ||
+		isLocalOrPrivateHostname(url.hostname)
+	) {
+		throw new DomainError(
+			"VALIDATION_FAILED",
+			"webhookUrl must be a public HTTPS URL without credentials or a fragment.",
+		);
+	}
+	if (mode === "strict") {
+		const { lookup } = await import("node:dns");
+		let addresses: { address: string }[];
+		try {
+			addresses = await new Promise<{ address: string }[]>(
+				(resolve, reject) => {
+					lookup(
+						url.hostname,
+						{ all: true },
+						(error, found) =>
+							error ? reject(error) : resolve(found),
+					);
+				},
+			);
+		} catch {
+			throw new DomainError(
+				"VALIDATION_FAILED",
+				"webhookUrl host could not be resolved.",
+			);
+		}
+		const isPrivateAddress = (address: string): boolean => {
+			const value = address.toLowerCase();
+			return (
+				isLocalOrPrivateHostname(value) ||
+				isLocalOrPrivateHostname(`[${value}]`)
+			);
+		};
+		if (addresses.some(({ address }) => isPrivateAddress(address))) {
+			throw new DomainError(
+				"VALIDATION_FAILED",
+				"webhookUrl must resolve only to public addresses.",
+			);
+		}
+	}
+	return url.toString();
+}
 
 export interface NotificationInput {
 	template: string;
@@ -367,10 +440,18 @@ export async function dispatchNotification(
 
 	if (enabled) {
 		try {
-			const response = await fetch(config?.webhookUrl ?? "", {
+			// Re-validate before fetching (N14): a row written before the
+			// save-time guard, or edited directly, must not turn the backend
+			// into an internal-network client. Redirects are never followed.
+			const target = await assertSafeNotificationWebhookUrl(
+				config?.webhookUrl ?? "",
+				ctx.config.env === "production" ? "strict" : "permissive",
+			);
+			const response = await fetch(target, {
 				method: "POST",
 				headers: { "content-type": "application/json" },
 				body: payloadText ?? JSON.stringify({ template: input.template, id }),
+				redirect: "manual",
 			});
 			if (!response.ok) {
 				throw new Error(`Telegram webhook responded ${response.status}`);

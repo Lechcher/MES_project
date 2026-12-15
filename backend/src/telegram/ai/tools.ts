@@ -101,6 +101,9 @@ export function buildTools(ctx: ViewerContext) {
 			periodMonth: z.number().int().min(1).max(12),
 		}),
 		execute: async ({ periodYear, periodMonth }) => {
+			// Same gate as the web surface (2026-12 audit N17): a revoked or
+			// personally denied KPI capability must not survive on the bot.
+			authorize(ctx, "personalKpiDashboard");
 			const dashboard = await getPersonalDashboard(ctx, [
 				{ periodYear, periodMonth },
 			]);
@@ -117,6 +120,7 @@ export function buildTools(ctx: ViewerContext) {
 			limit: z.number().int().min(1).max(20).optional(),
 		}),
 		execute: async ({ periodYear, periodMonth, limit }) => {
+			authorize(ctx, "kpiScoreEvents");
 			const now = new Date();
 			const month = periodMonth ?? now.getMonth() + 1;
 			const year = periodYear ?? now.getFullYear();
@@ -139,6 +143,7 @@ export function buildTools(ctx: ViewerContext) {
 			limit: z.number().int().min(1).max(20).optional(),
 		}),
 		execute: async ({ periodYear, periodMonth, limit }) => {
+			authorize(ctx, "attendanceRecords");
 			const page = await attendanceRecords(ctx, {
 				filter: {
 					fromDate: `${periodYear}-${String(periodMonth).padStart(2, "0")}-01`,
@@ -161,6 +166,7 @@ export function buildTools(ctx: ViewerContext) {
 			limit: z.number().int().min(1).max(20).optional(),
 		}),
 		execute: async ({ includeBalances, limit }) => {
+			authorize(ctx, "leaveRequests");
 			const page = await leaveRequests(ctx, { offset: 0, limit: limit ?? 10 });
 			const result: Record<string, unknown> = {
 				requests: renderToolResult.leaveRequests(page.rows, page.totalCount),

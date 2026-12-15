@@ -53,12 +53,12 @@ or port to reach the API. The reverse proxy SHALL be the only public entry point
 
 The API service SHALL expose a health endpoint, and the stack SHALL use it to
 decide when the API is ready, so the web client is not served before the API can
-answer.
+answer. The health response SHALL NOT disclose the runtime environment name.
 
 #### Scenario: Healthy API
 
 - **WHEN** the API has started inside the stack
-- **THEN** a request to its health endpoint returns a success status reporting the service name and environment
+- **THEN** a request to its health endpoint returns a success status reporting the service name, without naming the runtime environment
 
 #### Scenario: Unhealthy API blocks readiness
 

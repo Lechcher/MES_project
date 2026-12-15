@@ -77,6 +77,7 @@ import {
 	NOTIFICATION_TEMPLATES,
 	notify,
 } from "./notifications";
+import { adoptAttachments } from "./tasks";
 
 /* ------------------------------------------------------------------ */
 /* Documented constants                                                */
@@ -809,10 +810,8 @@ export async function registerLeave(
 		});
 
 		if (attachmentIds.length > 0) {
-			await tx
-				.update(attachmentsTable)
-				.set({ ownerType: "LEAVE_REQUEST", ownerId: id })
-				.where(inArray(attachmentsTable.id, attachmentIds));
+			const txCtx = { ...ctx, db: tx } as unknown as ViewerContext;
+			await adoptAttachments(txCtx, attachmentIds, "LEAVE_REQUEST", id);
 		}
 	});
 

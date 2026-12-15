@@ -9,12 +9,15 @@
  * visitor retries or gives up.
  *
  * The password is entered masked and is never written to browser storage.
+ * The link's token is captured into state and removed from the visible URL
+ * and browser history immediately (N15), so it cannot leak through history,
+ * screenshots, or telemetry breadcrumbs.
  */
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useTranslations } from "next-intl";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -59,7 +62,14 @@ export function ResetPasswordForm() {
   const tErrors = useTranslations("errors");
   const errorText = useErrorText();
   const searchParams = useSearchParams();
-  const token = searchParams.get("token") ?? "";
+  // Capture the token once into state; the effect below then strips the
+  // query from the URL/history, and the form keeps using the captured value.
+  const [token] = useState(() => searchParams.get("token") ?? "");
+  useEffect(() => {
+    if (token) {
+      window.history.replaceState(null, "", window.location.pathname);
+    }
+  }, [token]);
 
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);

@@ -47,6 +47,18 @@ function invalidCredentials(lang: BotLanguage): string {
 	return t(lang, "login.invalidCredentials");
 }
 
+/**
+ * Linking, signing in, and signing out are private-chat acts (2026-12 audit
+ * N18): in a group they would bind the group's chat id as the delivery
+ * target and disclose linked identity to every member. `/start` and
+ * `/help` stay reachable everywhere; these three refuse first.
+ */
+async function refuseUnlessPrivate(ctx: BotContext): Promise<boolean> {
+	if (ctx.chat?.type === "private") return false;
+	await ctx.reply(t(ctx.lang, "guard.privateChatOnly"));
+	return true;
+}
+
 export function registerLoginCommands(
 	composer: Composer<BotContext>,
 	{ db, config }: LoginCommandDependencies,
@@ -82,6 +94,7 @@ export function registerLoginCommands(
 	});
 
 	composer.command("link", async (ctx) => {
+		if (await refuseUnlessPrivate(ctx)) return;
 		const code = (ctx.match ?? "").toString().trim().toUpperCase();
 		if (code === "") {
 			await ctx.reply(
@@ -140,6 +153,7 @@ t(ctx.lang, "link.inactive"),
 	composer.on("message:text", async (ctx, next) => {
 		const text = ctx.message?.text ?? "";
 		if (!text.startsWith("/login")) return next();
+		if (await refuseUnlessPrivate(ctx)) return;
 		if (
 			String(ctx.from?.id ?? "") &&
 			(await resolveLinkedViewer(db, String(ctx.from.id)))
@@ -169,11 +183,22 @@ t(ctx.lang, "login.usage"),
 			// the credentials are never stored by us either way.
 		}
 
+		// Throttle credential guessing on this surface too (2026-12 audit
+		// N2): identity is the Telegram chat, source is the bot itself.
+		const throttleIdentity = `telegram:${String(ctx.from?.id ?? "")}`;
+		const blocked = await checkThrottle(db, throttleIdentity, "telegram");
+		if (blocked) {
+			await ctx.reply(invalidCredentials(ctx.lang));
+			return;
+		}
+
 		const viewer = await verifyCredentials(db, identifier, password);
 		if (!viewer) {
+			await recordFailure(db, throttleIdentity, "telegram");
 await ctx.reply(invalidCredentials(ctx.lang));
 			return;
 		}
+		await recordSuccess(db, throttleIdentity, "telegram");
 
 		await upsertLink(db, {
 			userId: viewer.id,
@@ -196,6 +221,7 @@ await ctx.reply(invalidCredentials(ctx.lang));
 	});
 
 	composer.command("logout", async (ctx) => {
+		if (await refuseUnlessPrivate(ctx)) return;
 		await signOut(ctx, db);
 	});
 }

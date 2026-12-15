@@ -22,7 +22,12 @@ import { cookies } from "next/headers";
 import { MES_API_URL, MES_SESSION_COOKIE } from "@/lib/mes/server";
 
 /** First path segments an attachment key may start with. */
-const ALLOWED_OWNERS = new Set(["tasks", "violations", "bug-reports", "pending"]);
+const ALLOWED_OWNERS = new Set([
+  "tasks",
+  "violations",
+  "bug-reports",
+  "pending",
+]);
 
 /** Characters that never belong in one key segment. */
 const UNSAFE_SEGMENT = /[<>:|?*\\/]/;
@@ -84,7 +89,9 @@ function validateKey(
     decoded.push(value);
   }
 
-  const objectKey = decoded.map((segment) => encodeURIComponent(segment)).join("/");
+  const objectKey = decoded
+    .map((segment) => encodeURIComponent(segment))
+    .join("/");
   return { valid: true, objectKey };
 }
 

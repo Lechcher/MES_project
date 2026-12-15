@@ -48,7 +48,19 @@ async function readSessionToken(): Promise<string | null> {
   return store.get(MES_SESSION_COOKIE)?.value ?? null;
 }
 
+/** JSON bodies beyond this are refused before parsing (2026-12 audit N27). */
+const MAX_BODY_BYTES = 16 * 1024;
+
 export async function POST(request: Request): Promise<Response> {
+  const declaredLength = Number(request.headers.get("content-length") ?? "");
+  if (Number.isFinite(declaredLength) && declaredLength > MAX_BODY_BYTES) {
+    return errorResponse(
+      "VALIDATION_FAILED",
+      "Request body is too large.",
+      413,
+    );
+  }
+
   let payload: { identifier?: unknown; password?: unknown };
   try {
     payload = (await request.json()) as {

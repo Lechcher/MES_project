@@ -56,12 +56,19 @@ export interface TelegramProviderProps {
   controller?: TelegramController;
   /** Delivers a session blob to the isolated frame for a slot (postMessage). */
   postSession?: (slot: number, blob: string) => void;
+  /**
+   * Resolves the mounted embedded frame's window, when the caller owns the
+   * frame. Session announcements are accepted only from that exact window
+   * (2026-12 audit N12), in addition to the origin check.
+   */
+  sourceWindow?: () => Window | null;
 }
 
 export function TelegramProvider({
   children,
   controller,
   postSession,
+  sourceWindow,
 }: TelegramProviderProps) {
   const [own] = useState(
     () =>
@@ -97,18 +104,21 @@ export function TelegramProvider({
     // session — is backed up through the controller, which upserts the
     // account and follows the backend's stable slot. A failure is logged
     // and re-thrown so the watcher leaves the slot unseen and retries.
-    return watchAllSessionSlots(async (slot, blob) => {
-      try {
-        await active.captureSession(slot, blob);
-      } catch (error) {
-        console.error(
-          "Telegram session capture failed; retrying on the next change:",
-          error,
-        );
-        throw error;
-      }
-    });
-  }, [active, mounted]);
+    return watchAllSessionSlots(
+      async (slot, blob) => {
+        try {
+          await active.captureSession(slot, blob);
+        } catch (error) {
+          console.error(
+            "Telegram session capture failed; retrying on the next change:",
+            error,
+          );
+          throw error;
+        }
+      },
+      { sourceWindow },
+    );
+  }, [active, mounted, sourceWindow]);
 
   return (
     <TelegramContext.Provider value={active}>

@@ -16,6 +16,12 @@ export async function signOut(
 	ctx: BotContext,
 	db: DatabaseHandle,
 ): Promise<void> {
+	// Defense in depth (2026-12 audit N18): signing out discloses the linked
+	// name and user code, so it never runs in a group or channel.
+	if (ctx.chat?.type !== "private") {
+		await ctx.reply(t(ctx.lang, "guard.privateChatOnly"));
+		return;
+	}
 	const resolved = await resolveLinkedViewer(db, String(ctx.from?.id ?? ""));
 	if (!resolved) {
 await ctx.reply(t(ctx.lang, "logout.notSignedIn"));

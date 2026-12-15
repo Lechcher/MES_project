@@ -46,6 +46,24 @@ const LOCKED_PASSCODE_STATES = new Set([
 /** How often the poll re-reads a slot's blob when no event fires. */
 const POLL_INTERVAL_MS = 2000;
 
+/**
+ * The configured isolated Telegram Web origin (2026-12 audit N12/N20), or
+ * `""` when unconfigured. Every bridge message is bound to this exact
+ * origin in both directions — never a wildcard.
+ */
+export function telegramWebOrigin(): string {
+  const raw = (process.env.NEXT_PUBLIC_TELEGRAM_WEB_ORIGIN ?? "").replace(
+    /\/+$/,
+    "",
+  );
+  if (raw === "") return "";
+  try {
+    return new URL(raw).origin;
+  } catch {
+    return raw;
+  }
+}
+
 function storage(): Storage | null {
   if (typeof window === "undefined") return null;
   try {
@@ -57,13 +75,21 @@ function storage(): Storage | null {
   }
 }
 
-/** Post a session blob to the embedded Telegram frame for one slot. */
+/**
+ * Post a session blob to the embedded Telegram frame for one slot.
+ *
+ * The blob is a decrypted auth key, so the target origin is the exact
+ * configured Telegram Web origin — never `"*"` (2026-12 audit N20): with a
+ * wildcard the credential goes to whatever document currently occupies the
+ * frame. Unconfigured origin fails closed (nothing is posted).
+ */
 export function postSessionToFrame(
   frame: HTMLIFrameElement | null,
   slot: number,
   blob: string,
+  targetOrigin: string = telegramWebOrigin(),
 ): void {
-  if (!frame?.contentWindow) return;
+  if (!frame?.contentWindow || targetOrigin === "") return;
   frame.contentWindow.postMessage(
     {
       type: "mes:telegram:session",
@@ -71,7 +97,7 @@ export function postSessionToFrame(
       blob,
       origin: window.location.origin,
     },
-    "*",
+    targetOrigin,
   );
 }
 
@@ -172,6 +198,17 @@ export interface SessionWatchOptions {
   pollIntervalMs?: number;
   /** When false, no `visibilitychange` catch-up read runs. Default true. */
   finalReadOnHide?: boolean;
+  /**
+   * The only origin whose announcements are accepted. Defaults to the
+   * configured Telegram Web origin; when neither is set the watcher fails
+   * closed and accepts nothing (2026-12 audit N12).
+   */
+  expectedOrigin?: string;
+  /**
+   * When provided, announcements must also come from this exact embedded
+   * frame window (evaluated per message — the frame remounts per slot).
+   */
+  sourceWindow?: () => Window | null;
 }
 
 /**
@@ -196,6 +233,13 @@ export function watchAllSessionSlots(
   const inFlight = new Set<number>();
 
   const handleMessage = (event: MessageEvent) => {
+    // Origin-bound (2026-12 audit N12): any other origin posting this shape
+    // would otherwise bind the attacker's Telegram identity to the victim.
+    const expectedOrigin = options.expectedOrigin ?? telegramWebOrigin();
+    if (expectedOrigin === "" || event.origin !== expectedOrigin) return;
+    if (options.sourceWindow && event.source !== options.sourceWindow()) {
+      return;
+    }
     if (event.data?.type !== "mes:telegram:session") return;
     const { slot, blob } = event.data;
     if (typeof slot !== "number" || typeof blob !== "string") return;

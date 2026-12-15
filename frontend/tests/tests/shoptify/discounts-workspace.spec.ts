@@ -268,9 +268,7 @@ test.describe("discounts workspace", () => {
         bulkInput = body.variables?.input as Record<string, unknown>;
         return reply({
           shoptifyDiscountBulk: {
-            results: [
-              { id: discount().id, ok: true, message: null },
-            ],
+            results: [{ id: discount().id, ok: true, message: null }],
             jobId: "gid://shopify/Job/1",
           },
         });
@@ -295,7 +293,9 @@ test.describe("discounts workspace", () => {
     await page.goto("/shoptify/discounts");
 
     // The board shows the admin columns and both discounts.
-    await expect(page.getByRole("heading", { name: "Discounts" })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Discounts" }),
+    ).toBeVisible();
     await expect(page.getByText("Winter sale")).toBeVisible();
     await expect(page.getByText("Black Friday")).toBeVisible();
     await expect(
@@ -305,7 +305,9 @@ test.describe("discounts workspace", () => {
 
     // One row opens the detail with performance, codes, and MES activity.
     await page.getByRole("button", { name: "Open" }).first().click();
-    await expect(page.getByRole("heading", { name: "Winter sale" })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Winter sale" }),
+    ).toBeVisible();
     await expect(page.getByText("Total sales")).toBeVisible();
     await expect(
       page.getByRole("dialog").getByText("WINTER", { exact: true }),
@@ -313,9 +315,7 @@ test.describe("discounts workspace", () => {
     await expect(page.getByText("shoptify.discount.create")).toBeVisible();
 
     // Codes can be added and removed from the detail.
-    await page
-      .getByPlaceholder("Add codes, comma-separated")
-      .fill("NEWCODE");
+    await page.getByPlaceholder("Add codes, comma-separated").fill("NEWCODE");
     await page.getByRole("button", { name: "Add codes" }).click();
     await expect(
       page.getByRole("dialog").getByText("NEWCODE", { exact: true }),

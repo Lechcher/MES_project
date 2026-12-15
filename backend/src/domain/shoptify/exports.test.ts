@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { existsSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
@@ -211,6 +211,31 @@ describe("shoptify exports", () => {
 		expect(content).toContain("Winter sale");
 		expect(content).toContain("CODE");
 		expect(content).toContain("10%");
+	});
+
+	test("neutralizes spreadsheet formulas in CSV cells (N19)", async () => {
+		const { db, ctx } = await setup();
+		await seedData(db);
+		await ingestProductWebhook(db, {
+			shopDomain: "shop.myshopify.com",
+			payload: {
+				id: 99,
+				title: "=2+2+cmd",
+				variants: [{ id: 100, sku: "EVIL", price: "1.00", inventory_quantity: 1 }],
+			},
+		});
+
+		const result = await exportShoptifyProducts(ctx, {
+			filter: {},
+			format: "CSV",
+		});
+		const [row] = await db
+			.select()
+			.from(exportArtifacts)
+			.where(eq(exportArtifacts.id, result.id));
+		const content = readFileSync(row.storagePath, "utf8");
+		expect(content).toContain("'=2+2+cmd");
+		expect(content).not.toContain("\n=2+2+cmd");
 	});
 
 	test("writes an XLSX artifact for the catalog listing", async () => {

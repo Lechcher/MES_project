@@ -35,6 +35,20 @@ export interface Viewer {
 	 * lists decide.
 	 */
 	roleGrants?: ReadonlyMap<string, ViewerRoleGrant>;
+	/**
+	 * The codes granted to the viewer's own department, folded in between
+	 * the role grants and the personal overrides. Distinguishes a capability
+	 * that arrived through the department layer, which acts at department
+	 * reach, from one added by a personal grant.
+	 */
+	departmentGrants?: ReadonlySet<string>;
+	/**
+	 * The codes granted to this user as personal overrides. Distinguishes a
+	 * capability the department layer supplied (department reach) from one a
+	 * personal grant supplied (the operation's default reach); when both
+	 * supply a code the personal layer wins, as in the effective-set order.
+	 */
+	personalGrants?: ReadonlySet<string>;
 }
 
 /** One held role's granted codes and its own data scope (custom roles). */

@@ -52,6 +52,7 @@ import {
 	printKpiReport,
 	printLeaveRequest,
 	printTaskSlip,
+	neutralizeFormula,
 	printViolationTicket,
 	toCsv,
 } from "./exports";
@@ -1065,6 +1066,11 @@ describe("violation penalty document", () => {
 });
 
 describe("CSV formula neutralization", () => {
+	test("the shared helper is exported for the other CSV writers (N19)", () => {
+		expect(neutralizeFormula("=SUM(A1:A10)")).toBe("'=SUM(A1:A10)");
+		expect(neutralizeFormula("plain")).toBe("plain");
+	});
+
 	test("neutralizes leading equals sign", () => {
 		const csv = toCsv(["title"], [["=SUM(A1:A10)"]]);
 		expect(csv).toContain("'=SUM(A1:A10)");

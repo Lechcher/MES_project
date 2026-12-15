@@ -445,3 +445,32 @@ describe("a duplicate address at confirmation time is a conflict", () => {
 		expect(row.email).toBe(email);
 	});
 });
+
+describe("current-password guessing is throttled (2026-12 audit N8)", () => {
+	test("repeated wrong current passwords from one address are rate limited", async () => {
+		const email = "throttled-email-change@example.test";
+		await createAccount(email);
+		const sender = createRecordingMailSender();
+		const headers = await signedInHeaders(email);
+		const ip = "192.0.2.55";
+
+		for (let i = 0; i < 5; i += 1) {
+			await expect(
+				requestEmailChange(authWith(sender), db, config, headers, {
+					currentPassword: "not-the-password",
+					newEmail: "throttled-new@example.test",
+				}, ip),
+			).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
+		}
+
+		// Even the correct password is refused while locked, and no
+		// verification message is sent.
+		await expect(
+			requestEmailChange(authWith(sender), db, config, headers, {
+				currentPassword: PASSWORD,
+				newEmail: "throttled-new@example.test",
+			}, ip),
+		).rejects.toMatchObject({ code: "RATE_LIMITED" });
+		expect(sender.sent).toHaveLength(0);
+	});
+});

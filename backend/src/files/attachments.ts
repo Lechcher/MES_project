@@ -206,6 +206,76 @@ const MAGIC_BYTES_BY_EXTENSION: Record<string, Array<Uint8Array>> = {
 	xml: [new Uint8Array([])], // text: accept anything
 };
 
+/**
+ * Media/audio signatures that live at a fixed offset rather than at byte 0
+ * (ISO-BMFF `ftyp` box, RIFF `WAVE`/`AVI ` chunk ids). Each alternative is a
+ * set of checks that must all match; EBML-based containers (WebM/Matroska)
+ * share the same header, so their alternatives coincide.
+ */
+const MEDIA_MAGIC_SIGNATURES: Record<
+	string,
+	Array<Array<{ offset: number; bytes: Uint8Array }>>
+> = {
+	mp4: [[{ offset: 4, bytes: new TextEncoder().encode("ftyp") }]],
+	m4v: [[{ offset: 4, bytes: new TextEncoder().encode("ftyp") }]],
+	m4a: [[{ offset: 4, bytes: new TextEncoder().encode("ftyp") }]],
+	mov: [
+		[{ offset: 4, bytes: new TextEncoder().encode("ftyp") }],
+		[{ offset: 4, bytes: new TextEncoder().encode("wide") }],
+		[{ offset: 4, bytes: new TextEncoder().encode("mdat") }],
+		[{ offset: 4, bytes: new TextEncoder().encode("moov") }],
+		[{ offset: 4, bytes: new TextEncoder().encode("free") }],
+		[{ offset: 4, bytes: new TextEncoder().encode("skip") }],
+		[{ offset: 4, bytes: new TextEncoder().encode("pnot") }],
+	],
+	webm: [[{ offset: 0, bytes: new Uint8Array([0x1a, 0x45, 0xdf, 0xa3]) }]],
+	weba: [[{ offset: 0, bytes: new Uint8Array([0x1a, 0x45, 0xdf, 0xa3]) }]],
+	mkv: [[{ offset: 0, bytes: new Uint8Array([0x1a, 0x45, 0xdf, 0xa3]) }]],
+	avi: [
+		[
+			{ offset: 0, bytes: new TextEncoder().encode("RIFF") },
+			{ offset: 8, bytes: new TextEncoder().encode("AVI ") },
+		],
+	],
+	mp3: [
+		[{ offset: 0, bytes: new TextEncoder().encode("ID3") }],
+		[{ offset: 0, bytes: new Uint8Array([0xff, 0xfb]) }],
+		[{ offset: 0, bytes: new Uint8Array([0xff, 0xf3]) }],
+		[{ offset: 0, bytes: new Uint8Array([0xff, 0xf2]) }],
+		[{ offset: 0, bytes: new Uint8Array([0xff, 0xe3]) }],
+	],
+	wav: [
+		[
+			{ offset: 0, bytes: new TextEncoder().encode("RIFF") },
+			{ offset: 8, bytes: new TextEncoder().encode("WAVE") },
+		],
+	],
+	ogg: [[{ offset: 0, bytes: new TextEncoder().encode("OggS") }]],
+	oga: [[{ offset: 0, bytes: new TextEncoder().encode("OggS") }]],
+	aac: [
+		[{ offset: 0, bytes: new Uint8Array([0xff, 0xf1]) }],
+		[{ offset: 0, bytes: new Uint8Array([0xff, 0xf9]) }],
+		[{ offset: 0, bytes: new TextEncoder().encode("ADIF") }],
+	],
+	flac: [[{ offset: 0, bytes: new TextEncoder().encode("fLaC") }]],
+};
+
+/** True when any alternative signature fully matches `bytes`. */
+function hasMediaMagicBytes(
+	bytes: Uint8Array,
+	alternatives: Array<Array<{ offset: number; bytes: Uint8Array }>>,
+): boolean {
+	return alternatives.some((checks) =>
+		checks.every(({ offset, bytes: prefix }) => {
+			if (bytes.length < offset + prefix.length) return false;
+			for (let i = 0; i < prefix.length; i++) {
+				if (bytes[offset + i] !== prefix[i]) return false;
+			}
+			return true;
+		}),
+	);
+}
+
 /** Check whether `bytes` starts with any of the given magic-byte prefixes. */
 function hasMagicBytes(bytes: Uint8Array, prefixes: Uint8Array[]): boolean {
 	return prefixes.some((prefix) => {
@@ -377,6 +447,17 @@ export async function validateUpload(
 			};
 		}
 	}
+	const mediaSignatures = MEDIA_MAGIC_SIGNATURES[extension];
+	if (mediaSignatures !== undefined) {
+		const bytes = new Uint8Array(await file.arrayBuffer());
+		if (!hasMediaMagicBytes(bytes, mediaSignatures)) {
+			return {
+				fileName: name,
+				code: "TYPE_MISMATCH",
+				message: `${name} does not look like a ${extension} file.`,
+			};
+		}
+	}
 
 	return null;
 }
@@ -475,12 +556,21 @@ async function requireViewerAndViolationTicket(
 		.select({
 			departmentId: violationTickets.departmentId,
 			issuedBy: violationTickets.issuedBy,
+			state: violationTickets.state,
 		})
 		.from(violationTickets)
 		.where(eq(violationTickets.id, violationTicketId))
 		.limit(1);
 	if (!row) {
 		throw new DomainError("NOT_FOUND", "Violation ticket not found.");
+	}
+	// A draft is private to its issuer, on the upload path just as on the
+	// ticket read path (`violationTicketById`): nobody else may attach to it.
+	if (row.state === "DRAFT" && row.issuedBy !== viewer.id) {
+		throw new DomainError(
+			"FORBIDDEN",
+			"You do not have access to this violation ticket's records.",
+		);
 	}
 	if (scope === "DEPARTMENT_ONLY" && row.issuedBy !== viewer.id) {
 		throw new DomainError(
@@ -833,11 +923,17 @@ async function mayDownload(
 			.select({
 				departmentId: violationTickets.departmentId,
 				issuedBy: violationTickets.issuedBy,
+				state: violationTickets.state,
 			})
 			.from(violationTickets)
 			.where(eq(violationTickets.id, row.ownerId))
 			.limit(1);
 		if (!ticket) return false;
+		// A draft ticket stays private to its issuer regardless of scope,
+		// mirroring the ticket read path: other viewers see not-available.
+		if (ticket.state === "DRAFT" && ticket.issuedBy !== viewer.id) {
+			return false;
+		}
 		if (scope === "PERSONAL") return false;
 		if (scope === "DEPARTMENT_ONLY" && ticket.issuedBy !== viewer.id) {
 			return false;

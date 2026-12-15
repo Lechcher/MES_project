@@ -2,7 +2,7 @@
 
 import { useTranslations } from "next-intl";
 import { useState } from "react";
-import { UserPermissionsDialog } from "@/components/settings/user-permissions-dialog";
+import { RbacPersonDialog } from "@/components/settings/rbac-person-dialog";
 import { PaginationBar } from "@/components/shared/pagination-bar";
 import {
   EmptyState,
@@ -720,13 +720,18 @@ export function UserDirectory() {
         </DialogContent>
       </Dialog>
 
-      {/* Per-user permission overrides */}
-      <UserPermissionsDialog
-        userId={permissionsFor?.id ?? null}
-        onClose={() => setPermissionsFor(null)}
-        onSaved={(message) => setFeedback({ tone: "success", message })}
-        onFailed={(message) => setFeedback({ tone: "error", message })}
-      />
+      {/* Per-user roles and permission overrides */}
+      {permissionsFor ? (
+        <RbacPersonDialog
+          person={{ id: permissionsFor.id, fullName: permissionsFor.fullName }}
+          onClose={() => setPermissionsFor(null)}
+          onApplied={(message) => {
+            setFeedback({ tone: "success", message });
+            setPermissionsFor(null);
+          }}
+          onFailed={(message) => setFeedback({ tone: "error", message })}
+        />
+      ) : null}
     </section>
   );
 }

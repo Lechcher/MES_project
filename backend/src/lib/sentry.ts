@@ -47,6 +47,16 @@ const SENSITIVE_KEYS = [
 	"session",
 ];
 
+/** Strip query string and fragment from a URL (tokens ride in `?token=`). */
+export function stripUrlQuery(url: string): string {
+	try {
+		const parsed = new URL(url);
+		return `${parsed.origin}${parsed.pathname}`;
+	} catch {
+		return url.split(/[?#]/, 1)[0] ?? url;
+	}
+}
+
 /**
  * Redact a single header value: authorization-ish headers are fully filtered;
  * everything else is kept so operators can still diagnose routing issues.
@@ -72,6 +82,10 @@ export function scrubValue(value: unknown): unknown {
 			);
 			if (isSensitive) {
 				result[key] = "[Filtered]";
+			} else if (key.toLowerCase() === "url" && typeof val === "string") {
+				// Query/hash can carry reset tokens (2026-12 audit N15) in
+				// nested contexts and breadcrumb data alike.
+				result[key] = stripUrlQuery(val);
 			} else if (key === "headers" && val && typeof val === "object") {
 				const headers = val as Record<string, unknown>;
 				const scrubbed: Record<string, unknown> = {};
@@ -112,6 +126,16 @@ export function initSentry(): void {
 		// location where credentials can hide: request headers, nested
 		// contexts, breadcrumbs, extras, and tags.
 		beforeSend(event) {
+			// Query strings can carry reset/verification tokens (2026-12
+			// audit N15): keep only scheme://host/path in the request URL.
+			if (event.request?.url) {
+				event.request.url = stripUrlQuery(event.request.url);
+			}
+			if (event.request) {
+				(event.request as { query_string?: unknown }).query_string =
+					undefined;
+			}
+
 			if (event.request?.headers) {
 				const headers = event.request.headers as Record<string, string>;
 				const scrubbed: Record<string, string> = {};
@@ -122,17 +146,27 @@ export function initSentry(): void {
 			}
 
 			if (event.contexts) {
-				event.contexts = scrubValue(event.contexts) as Record<
-					string,
-					unknown
-				>;
+				event.contexts = scrubValue(
+					event.contexts,
+				) as typeof event.contexts;
 			}
 
 			if (event.breadcrumbs) {
-				event.breadcrumbs = event.breadcrumbs.map((crumb) => ({
-					...crumb,
-					data: crumb.data ? scrubValue(crumb.data) : undefined,
-				}));
+				event.breadcrumbs = event.breadcrumbs.map((crumb) => {
+					const data = crumb.data ? scrubValue(crumb.data) : undefined;
+					const record = data as Record<string, unknown> | undefined;
+					if (record && typeof record.url === "string") {
+						record.url = stripUrlQuery(record.url);
+					}
+					const message =
+						typeof crumb.message === "string"
+							? crumb.message.replace(
+									/https?:\/\/[^\s]+/g,
+									(match) => stripUrlQuery(match),
+								)
+							: crumb.message;
+					return { ...crumb, data: data as typeof crumb.data, message };
+				});
 			}
 
 			if (event.extra) {
@@ -172,13 +206,13 @@ export async function sentryOnRequest(context: SentryRequestContext) {
 
 	Sentry.addBreadcrumb({
 		category: "http",
-		message: `${request.method} ${request.url}`,
+		message: `${request.method} ${stripUrlQuery(request.url)}`,
 		level: "info",
 	});
 
 	Sentry.setContext("request", {
 		method: request.method,
-		url: request.url,
+		url: stripUrlQuery(request.url),
 		// Headers are intentionally omitted: bearer tokens and cookies must
 		// never ride along in Sentry contexts, since beforeSend does not
 		// scrub nested contexts.
@@ -195,7 +229,7 @@ export async function sentryOnError(context: SentryErrorContext) {
 		contexts: {
 			request: {
 				method: request.method,
-				url: request.url,
+				url: stripUrlQuery(request.url),
 				// Headers are intentionally omitted: bearer tokens and cookies
 				// must never ride along in Sentry contexts.
 				status_code: code ?? Number(set.status) ?? 500,

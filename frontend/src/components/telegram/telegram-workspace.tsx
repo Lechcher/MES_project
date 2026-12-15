@@ -192,6 +192,7 @@ export function TelegramWorkspace() {
       postSession={(slot, blob) => {
         postSessionToFrame(frameRef.current?.frame ?? null, slot, blob);
       }}
+      sourceWindow={() => frameRef.current?.frame?.contentWindow ?? null}
     >
       <AppPageHeader
         eyebrow="Telegram"

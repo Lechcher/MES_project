@@ -22,8 +22,11 @@ import {
 	issueTelegramLinkCode,
 	listAppSettings,
 	listDepartments,
+	listDepartmentPermissions,
 	listNotifications,
 	listPermissions,
+	listRbacDepartments,
+	listRbacPeople,
 	listRoleDetails,
 	listSystemAuditLogs,
 	listTelegramLinks,
@@ -34,6 +37,7 @@ import {
 	saveTelegramBotSettings,
 	updateAppSetting,
 	updateDepartment,
+	updateDepartmentPermissions,
 	updateRole,
 	updateRolePermissions,
 	updateTelegramWebhookConfig,
@@ -46,6 +50,7 @@ import {
 } from "../../telegram/ai/catalog";
 import { resolveBotSettings } from "../../telegram/settings";
 import { authorize, scopedDepartmentId, scopedUserId } from "../access";
+import { clampPageArgs } from "../page-size";
 import type { ViewerContext } from "../context";
 import {
 	pagination,
@@ -120,8 +125,7 @@ async function createCredentialAccount(
 const queryResolvers: Record<string, Resolver> = {
 	users: async (_parent, args: any, { ctx }) => {
 		const scope = authorize(ctx, "users");
-		const offset = args.offset ?? 0;
-		const limit = args.limit ?? 20;
+		const { offset, limit } = clampPageArgs(args);
 		const page = await listUsers(ctx, {
 			filter: args.filter ?? null,
 			offset,
@@ -168,6 +172,39 @@ const queryResolvers: Record<string, Resolver> = {
 		return listUserPermissions(ctx, args.userId);
 	},
 
+	rbacDepartments: async (_parent, _args, { ctx }) => {
+		const scope = authorize(ctx, "rbacDepartments");
+		const viewer = ctx.viewer;
+		return listRbacDepartments(ctx, {
+			departmentId:
+				scopedDepartmentId(ctx, scope) ??
+				(scope === "PERSONAL" ? (viewer?.departmentId ?? null) : null),
+		});
+	},
+
+	rbacPeople: async (_parent, args: any, { ctx }) => {
+		const scope = authorize(ctx, "rbacPeople");
+		const { offset, limit } = clampPageArgs(args);
+		const page = await listRbacPeople(ctx, {
+			filter: args.filter ?? null,
+			offset,
+			limit,
+			audience: {
+				departmentId: scopedDepartmentId(ctx, scope),
+				userId: scopedUserId(ctx, scope),
+			},
+		});
+		return {
+			nodes: page.nodes,
+			pageInfo: pagination(offset, limit, page.totalCount),
+		};
+	},
+
+	departmentPermissions: async (_parent, args: any, { ctx }) => {
+		authorize(ctx, "departmentPermissions");
+		return listDepartmentPermissions(ctx, args.departmentId);
+	},
+
 	permissions: async (_parent, _args, { ctx }) => {
 		authorize(ctx, "permissions");
 		const rows = await listPermissions(ctx);
@@ -175,13 +212,16 @@ const queryResolvers: Record<string, Resolver> = {
 	},
 
 	systemAuditLogs: async (_parent, args: any, { ctx }) => {
-		authorize(ctx, "systemAuditLogs");
-		const offset = args.offset ?? 0;
-		const limit = args.limit ?? 20;
+		const scope = authorize(ctx, "systemAuditLogs");
+		const { offset, limit } = clampPageArgs(args);
 		const page = await listSystemAuditLogs(ctx, {
 			filter: args.filter ?? null,
 			offset,
 			limit,
+			audience: {
+				departmentId: scopedDepartmentId(ctx, scope),
+				userId: scopedUserId(ctx, scope),
+			},
 		});
 		return {
 			nodes: page.nodes.map(toSystemAuditLog),
@@ -229,8 +269,7 @@ const queryResolvers: Record<string, Resolver> = {
 
 	notifications: async (_parent, args: any, { ctx }) => {
 		authorize(ctx, "notifications");
-		const offset = args.offset ?? 0;
-		const limit = args.limit ?? 20;
+		const { offset, limit } = clampPageArgs(args);
 		const page = await listNotifications(ctx, {
 			filter: args.filter ?? null,
 			offset,
@@ -321,8 +360,17 @@ const mutationResolvers: Record<string, Resolver> = {
 	},
 
 	updateUserPermissions: async (_parent, args: any, { ctx }) => {
-		authorize(ctx, "updateRolePermissions");
+		authorize(ctx, "updateUserPermissions");
 		return updateUserPermissions(ctx, args.input.userId, args.input);
+	},
+
+	updateDepartmentPermissions: async (_parent, args: any, { ctx }) => {
+		authorize(ctx, "updateDepartmentPermissions");
+		return updateDepartmentPermissions(
+			ctx,
+			args.input.departmentId,
+			args.input.codes,
+		);
 	},
 
 	updateAppSetting: async (_parent, args: any, { ctx }) => {

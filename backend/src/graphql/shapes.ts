@@ -701,6 +701,12 @@ export const objectResolvers = {
 				row ? toUser(row) : null,
 			),
 	},
+	RbacPerson: {
+		department: (parent: AnyShape, _a: unknown, ctx: ViewerContext) =>
+			loadDepartment(ctx, parent.departmentId as string | null).then((row) =>
+				row ? toDepartment(row) : null,
+			),
+	},
 	Role: {
 		permissions: async (parent: AnyShape, _a: unknown, ctx: ViewerContext) => {
 			const { permissions, rolePermissions } = await import("../db/schema");

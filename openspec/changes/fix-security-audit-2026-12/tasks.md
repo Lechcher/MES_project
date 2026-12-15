@@ -1,0 +1,81 @@
+# Tasks
+
+## 1. Sequencing, trusted client identity, and throttling
+
+- [x] 1.1 Confirm the predecessor `refactor-rbac-department-personal` changes are present in the working tree (or merge this work onto that branch), list overlapping shared files (`backend/src/graphql/access.ts`, `backend/src/domain/settings.ts`, `backend/src/graphql/resolvers/settings.ts`), and verify the current baseline unit suites in those areas pass before editing; verification: `git status --short` shows the predecessor and targeted `bun test` files for settings/rbac pass.
+- [x] 1.2Add a trusted-client-IP resolver in the Elysia request handler using `server.requestIP(request)?.address`, honoring `x-forwarded-for` only when the direct peer matches `config.trustedProxies`, and expose it as `ctx.request.ipAddress` for GraphQL resolvers; verification: unit tests cover untrusted spoofed header ignored and trusted proxy header accepted.
+- [x] 1.3Normalize throttle identities (trim/lowercase) and fix expired-lock re-locking in `backend/src/auth/throttle.ts`; verification: tests cover case/whitespace variants sharing one counter and a second lock after expiry.
+- [x] 1.4Wire the resolved client IP and durable throttle into `login`, `requestPasswordReset`, `changePassword`, and `requestEmailChange` in `backend/src/graphql/resolvers/auth.ts` and `backend/src/auth/index.ts` (N1, N8); verification: repeated wrong login and wrong email-change password return `RATE_LIMITED`, no session/email change occurs, and existing throttle tests pass.
+- [x] 1.5Wire Telegram `/login` credential attempts through `checkThrottle`/`recordFailure`/`recordSuccess` with a chat-scoped identity and resolved source, refusing linking once blocked (N2); verification: backend Telegram tests prove repeated guesses are throttled and no `telegram_links` row is written while blocked.
+- [x] 1.6Document `MES_TRUSTED_PROXIES` behavior and direct-connection fallback in `docs/DEPLOYMENT.md` and the tracked example env file; verification: documented value matches `config.ts` parsing and no `.env` file is modified.
+
+## 2. Account recovery, sessions, telemetry, and type-check gate
+
+- [x] 2.1Fix `requestPasswordReset` to pass `ctx.request.ipAddress ?? null` (never dereference `ctx.session`) and return the neutral response for anonymous known/unknown callers (N5); verification: tests call the operation anonymously with `ctx.session === null`, see no crash, and observe neutral success plus a delivery attempt for a known address.
+- [x] 2.2Enable session revocation on password reset (`revokeSessionsOnPasswordReset: true`) and delete all sessions for the target user in `setUserPassword`, also revoking linked Telegram records on reset where applicable (N7/N2); verification: tests show previously issued bearer tokens fail after both self-service and administrative resets and Telegram links are removed.
+- [x] 2.3Restrict the better-auth catch-all `/api/auth/*` endpoint so the library `change-email` endpoint is refused/disabled while the documented password-verified `requestEmailChange`/confirm flow remains usable (N6); verification: an HTTP-level test posts to `/api/auth/change-email` with a valid session, gets refusal and unchanged email, while the GraphQL flow tests still pass.
+- [x] 2.4Make reset delivery failures throw a generic failure with a correlation identifier while recording transport detail only in the server-side delivery record/log (N25); verification: tests assert the response contains no SMTP hostname/port/error text and unknown addresses stay neutral.
+- [x] 2.5Redact URL query/hash token values and HTTP/navigation breadcrumb URLs in backend and frontend Sentry hooks, and call `history.replaceState` on reset/confirm pages after reading the token (N15); verification: `backend/src/lib/sentry.test.ts` and frontend tests capture an event with a dummy token in the query string and assert no token appears in URL/breadcrumbs/extras; page test shows token removed from URL.
+- [x] 2.6Restore the GraphQL `login` contract to accept exactly one of email or user code and keep the frontend session route shape consistent (N29); verification: GraphQL tests prove user-code login returns a session, both identifiers together fail `VALIDATION_FAILED`, and schema/contract tests pass.
+- [x] 2.7Add `typecheck: "tsc --noEmit"` to `frontend/package.json`, add backend and frontend type-check steps to `.github/workflows/e2e.yml` (or a dedicated workflow), and document the commands in `docs/DEVELOPMENT.md`; verification: `cd backend && bun run typecheck`, `cd frontend && bun run typecheck`, and the workflow YAML references both commands.
+
+## 3. Role grants, last-admin guard, self-review, and policy lookup
+
+- [x] 3.1 Extract a shared `assertMayGrantRoles` helper implementing the `SUPER_ADMIN`/`TECH_LEAD` grant restriction and self-role-change ban, and call it from `createUser`, `updateUser`, and `updateUserPermissions` before any write (N3, N4); verification: tests prove HR cannot create a `SUPER_ADMIN`, TECH_LEAD cannot replace its own roles with `SUPER_ADMIN`, and a `SUPER_ADMIN` can grant `TECH_LEAD`.
+- [x] 3.2 Make the last-`SUPER_ADMIN` guard check the target account's roles independent of the actor's role and cover both deactivation and role demotion/replacement (N11); verification: tests show HR deactivating or stripping the sole `SUPER_ADMIN` is refused with no row changed, and a second super admin can be deactivated.
+- [x] 3.3 Deny self-review of a task extension request in `reviewTaskRequest` with `FORBIDDEN` before any transition (N16); verification: test where submitter reviews own request returns `FORBIDDEN` and leaves deadline/state unchanged.
+- [x] 3.4 Correct the `updateUserPermissions` resolver to authorize its own operation policy name instead of `updateRolePermissions` and add a policy lookup test (N30); verification: test edits/reads the policy entry for `updateUserPermissions` and asserts the resolver's authorization uses that entry.
+
+## 4. Department RBAC scope, scoped lists, and surface parity
+
+- [x] 4.1 Track capability grant source in authorization so a capability held only through a department grant resolves to `DEPARTMENT_ONLY` and never falls back to broad/`ALL` scope; reject department permission sets containing administrative codes with no `DEPARTMENT_ONLY` operation, and block a non-admin from moving itself into a grant-bearing department (N10); verification: tests prove department-only read returns only own-department rows, `updateDepartmentPermissions` rejects `settings.rbac.manage`, and HR self department move into a granting department is refused.
+- [x] 4.2 Apply `clampPageArgs` and viewer scope filters to `rbacPeople`, `rbacDepartments`, `listSystemAuditLogs`, `users`, and notification list reads (N10, N23); verification: `backend/src/graphql/page-size.test.ts` plus scoped-list tests prove oversized limits are capped and out-of-department rows are omitted.
+- [x] 4.3 Add `authorize` checks at the start of Telegram AI tools that read KPI data and add a test asserting every AI tool goes through authorization with the viewer's effective permissions including personal denies (N17); verification: a denied viewer receives a refusal from `/ask`/tool call with no KPI data returned.
+
+## 5. Attachments and upload validation
+
+- [x] 5.1Implement a shared `adoptAttachments` helper requiring `uploaded_by = viewer` and source owner in `PENDING` caller slot or the same target owner, make it atomic on mismatch, and replace the unguarded `linkAttachments` calls in tasks/planning/ticket flows (N9); verification: tests show cross-user adoption and foreign-owner adoption are refused with `VALIDATION_FAILED` and original attachment rows unchanged, while own pending adoption succeeds.
+- [x] 5.2Enforce `DRAFT` violation-ticket privacy for downloads and uploads in `mayDownload`/viewer checks so only the issuer may read the attachment (N21); verification: test of another scoped viewer requesting a draft attachment returns the unknown-file response and reads no storage object.
+- [x] 5.3Add magic-byte validation entries for media/audio formats and reject bytes that do not match the allowlisted extension/type before storage (N32); verification: tests upload mismatched audio/video bytes and get rejected without a storage write, while valid media still uploads.
+- [x] 5.4 Align the `viewer.session.token` schema/contract with the resolver that no longer returns a token, and add/adjust schema tests (N32); verification: schema test and `API_CONTACT_SPECIFICATION.md` agree that viewer reads exclude the bearer token.
+
+## 6. Exports, imports, and web request limits
+
+- [x] 6.1Export and reuse the shared `neutralizeFormula`/CSV cell writer from `backend/src/reports/exports.ts` in `backend/src/domain/shoptify/exports.ts` and `backend/src/graphql/resolvers/audit-log.ts`, removing local unsafe writers (N19); verification: tests for both writers export values starting with `=`, `+`, `-`, `@`, tab, or carriage return and observe neutralized cells in CSV while XLSX strings stay typed.
+- [x] 6.2Bound XLSX decompressed size and sheet row count by inspecting the archive central directory/metadata before full `exceljs` load in `backend/src/reports/schedule.ts`, and reject over-bound files while keeping the compressed cap (N28); verification: a test fixture with small compressed size and large expanded content is rejected with a validation error and no task created; normal template still imports.
+- [x] 6.3Reject oversized `content-length` with 413 before `request.formData()`/`request.json()` and enforce JSON body ceilings in `frontend/src/app/api/mes/files/route.ts`, `graphql/route.ts`, and `session/route.ts` (N27); verification: frontend route tests prove an anonymous oversized upload/JSON request is rejected before parsing/auth and a normal request still proxies.
+- [x] 6.4Update `docs/DEPLOYMENT.md` with the configured upload/JSON body ceilings and the relation to `uploadMaxFileBytes`; verification: documented limits match code/config values.
+
+## 7. Shopify webhooks, notification SSRF, and store read-back
+
+- [x] 7.1 Require webhook id and event-time headers on every Shopify webhook, bind HMAC verification to the store and topic through a per-store secret or authenticated payload/claim checks against the stored store record, and keep a tolerant verification/migration path for existing stores (N13); verification: `webhooks.test.ts` cases prove swapped shop-domain/topic headers, missing replay headers, cross-store signatures, and duplicates are rejected or deduped while a valid store-bound event processes; migration preserves existing stores.
+- [x] 7.2 Validate notification `webhookUrl` on save and before fetch with HTTPS-only, no credentials/fragment, public-address resolution rejecting loopback/private/link-local/metadata, and `redirect: "manual"` (N14); verification: tests prove internal/metadata URLs are rejected at save and fetch, redirects are not followed, and a public HTTPS URL delivers.
+- [x] 7.3 Normalize the shop domain for the post-connect read-back in `backend/src/graphql/resolvers/shoptify.ts` so mixed-case input succeeds instead of returning `INTERNAL` (N31); verification: resolver test connects a mixed-case domain and returns the connected store without an internal error.
+- [x] 7.4 Document the webhook secret/migration behavior and `webhookUrl` HTTPS validation in `docs/DEPLOYMENT.md`; verification: migration and operator procedure match the implemented flag/migration and no secret values are written to docs.
+
+## 8. Telegram bot boundary and embedded web client
+
+- [x] 8.1 Guard `/link`, `/login`, `/logout`, and `/clear` handlers to refuse non-private chats before any link/identity change, assert linked chat ids are private, and make push delivery skip non-private linked chats (N18); verification: Telegram tests send each command from a group chat, observe refusal/no link/no user-code disclosure, and assert a group-linked record is skipped by push delivery.
+- [x] 8.2 Make Telegram secret writes fail closed when `TELEGRAM_ENCRYPTION_KEY` is missing by calling `requireTelegramEncryptionKey` on bot-setting/webhook-config writes, encrypt legacy `webhook_config.bot_token`, and remove plaintext fallback reads (N22); verification: tests prove save without key fails with configuration error/no plaintext row, and a legacy plaintext row is migrated before use.
+- [x] 8.3 Bind `session-bridge.ts` inbound messages to exact configured Telegram Web origin and the embedded frame window source, send session blobs only with `targetOrigin = TELEGRAM_WEB_ORIGIN`, and fix theme-sync to target that exact origin (N12, N20); verification: frontend unit tests prove a foreign-origin message does not call `onChange`/save a session, outbound postMessage uses the exact origin, and theme sync uses the configured origin.
+- [x] 8.4 Document that `TELEGRAM_ENCRYPTION_KEY` is required before storing any bot secret and the legacy migration behavior in `docs/DEPLOYMENT.md`; verification: doc matches `requireTelegramEncryptionKey` error text/name and tracked example env remains empty placeholders.
+
+## 9. MCP confirmation, headers/CSP, edge limits, and config hardening
+
+- [x] 9.1Update MCP claim/resolve tool descriptions and docs so the explicit confirmation input is documented as an accidental-call guard, not human approval; rely on API permission checks and ensure audit records identify the principal and target (N24); verification: `mcp/src/tools.test.ts` asserts unconfirmed calls do not mutate, confirmed calls require review permission and produce/relay audited attribution, and docs/descriptions make no human-approval claim.
+- [x] 9.2Add baseline security headers and nonce-based CSP (`script-src` without `unsafe-inline`/`unsafe-eval`, plus `object-src 'none'`, `base-uri 'none'`, `form-action 'self'`) in `frontend/next.config.ts`/middleware so direct `next dev`/`next start` responses inherit them (N26); verification: frontend test or Playwright assertion checks response headers/CSP on a direct-served page and confirms required features (styles, Telegram frame) still work.
+- [x] 9.3Apply baseline security headers to every Caddy site block including the `:80` fallback, add `request_body { max_size ... }` with a limit matching configured upload ceilings, and keep HSTS HTTPS-only (N26, N27); verification: inspect `docker/Caddyfile` and run stack-level/e2e header and oversized-body checks; no empty fallback header set remains.
+- [x] 9.4Add production secret strength checks rejecting trivial/repeated-pattern `BETTER_AUTH_SECRET` values and keep the documented error without echoing the value (N32); verification: `config.test.ts` covers weak/repeated secret rejection and a strong secret acceptance.
+- [x] 9.5Update `docs/DEPLOYMENT.md` with security headers/CSP behavior, reverse-proxy body cap, and HSTS scope; verification: documented values match `docker/Caddyfile` and `next.config.ts`.
+
+## 10. Integration verification
+
+- [x] 10.1 Run the full backend unit suite (`cd backend && bun test`) and confirm all tests pass with no new warnings/failures; verification: command exits 0 and report shows pass count.
+- [x] 10.2Run the frontend unit suite (`cd frontend && bun test src/`) and both package type-checks and lint (`cd backend && bun run typecheck && bun run lint`, `cd frontend && bun run typecheck && bun run lint`); verification: all commands exit 0.
+- [x] 10.3 Run the Chromium e2e suite (`cd frontend && bun run test:e2e` with dev servers) and verify the login, password-reset, security-header, and oversized-body paths pass; verification: Playwright Chromium run exits 0 (note any host WebKit dependency blocker separately as in prior runs).
+- [x] 10.4Trace every audit finding N1–N32 to at least one implemented task and passing test/verification, and record any deployment-only needs-validation items without claiming them fixed; verification: audit table in `docs/bug-hunting/2026-12-15_1202-security-audit.md` or the change notes has all 32 mapped with no gaps.
+
+## Workflow follow-up
+
+- Archive this change after review and required tests pass, together with the predecessor RBAC/test changes when the user approves.
+- Commit and push only when explicitly requested by the user.

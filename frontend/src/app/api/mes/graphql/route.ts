@@ -18,7 +18,29 @@ const BAD_BODY = {
   ],
 };
 
+/** JSON bodies beyond this are refused before parsing (2026-12 audit N27). */
+const MAX_BODY_BYTES = 4 * 1024 * 1024;
+
+function bodyTooLarge(request: Request): boolean {
+  const length = Number(request.headers.get("content-length") ?? "");
+  return Number.isFinite(length) && length > MAX_BODY_BYTES;
+}
+
 export async function POST(request: Request): Promise<Response> {
+  if (bodyTooLarge(request)) {
+    return Response.json(
+      {
+        errors: [
+          {
+            message: "Request body is too large.",
+            extensions: { code: "VALIDATION_FAILED" },
+          },
+        ],
+      },
+      { status: 413 },
+    );
+  }
+
   let payload: unknown;
   try {
     payload = await request.json();

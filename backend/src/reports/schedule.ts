@@ -95,6 +95,18 @@ const IMPORT_HEADERS = [
 ] as const;
 
 const MAX_IMPORT_BYTES = 2 * 1024 * 1024;
+
+/**
+ * Bound on the *decompressed* XLSX size (2026-12 audit N28): the compressed
+ * cap above does not stop a zip bomb, whose entries expand far beyond it.
+ * The central directory declares each entry's uncompressed size up front, so
+ * the check runs before any inflation happens.
+ */
+const MAX_DECOMPRESSED_BYTES = 20 * 1024 * 1024;
+
+/** Rows an import may carry; beyond this the file is not a task import. */
+const MAX_IMPORT_ROWS = 10_000;
+
 const MODULE = "jobs" as const;
 const A4_LANDSCAPE: readonly [number, number] = [841.89, 595.28];
 
@@ -215,6 +227,99 @@ async function decode(file: ImportFile): Promise<Uint8Array> {
 	return bytes;
 }
 
+/**
+ * Reject an XLSX whose decompressed entries exceed the ceiling, by reading
+ * only its zip central directory (and the ZIP64 end record when the classic
+ * directory is saturated) — no entry is inflated before this check.
+ */
+function assertXlsxWithinBounds(bytes: Uint8Array): void {
+	const invalid = () =>
+		new DomainError(
+			"VALIDATION_FAILED",
+			"The uploaded XLSX file is not a readable workbook.",
+		);
+	if (bytes.length < 22) throw invalid();
+	const view = new DataView(
+		bytes.buffer,
+		bytes.byteOffset,
+		bytes.byteLength,
+	);
+
+	// Locate the End Of Central Directory record by scanning backwards.
+	const EOCD_SIGNATURE = 0x06054b50;
+	const EOCD_MIN_SIZE = 22;
+	const searchFrom = Math.max(
+		0,
+		bytes.length - EOCD_MIN_SIZE - 0xffff,
+	);
+	let eocd = -1;
+	for (let offset = bytes.length - EOCD_MIN_SIZE; offset >= searchFrom; offset--) {
+		if (view.getUint32(offset, true) === EOCD_SIGNATURE) {
+			eocd = offset;
+			break;
+		}
+	}
+	if (eocd === -1) throw invalid();
+
+	let entryCount = view.getUint16(eocd + 10, true);
+	let directorySize = view.getUint32(eocd + 12, true);
+	let directoryOffset = view.getUint32(eocd + 16, true);
+
+	if (
+		entryCount === 0xffff ||
+		directorySize === 0xffffffff ||
+		directoryOffset === 0xffffffff
+	) {
+		// ZIP64: the locator sits in the 20 bytes before the classic record.
+		const LOCATOR_SIGNATURE = 0x07064b50;
+		const locator = eocd - 20;
+		if (locator < 0 || view.getUint32(locator, true) !== LOCATOR_SIGNATURE) {
+			throw invalid();
+		}
+		const recordOffset = Number(view.getBigUint64(locator + 8, true));
+		const RECORD_SIGNATURE = 0x06064b50;
+		if (
+			recordOffset < 0 ||
+			recordOffset + 56 > bytes.length ||
+			view.getUint32(recordOffset, true) !== RECORD_SIGNATURE
+		) {
+			throw invalid();
+		}
+		entryCount = Number(view.getBigUint64(recordOffset + 32, true));
+		directorySize = Number(view.getBigUint64(recordOffset + 40, true));
+		directoryOffset = Number(view.getBigUint64(recordOffset + 48, true));
+	}
+
+	const CENTRAL_SIGNATURE = 0x02014b50;
+	const CENTRAL_MIN_SIZE = 46;
+	let cursor = directoryOffset;
+	let totalUncompressed = 0;
+	for (let index = 0; index < entryCount; index++) {
+		if (
+			cursor < 0 ||
+			cursor + CENTRAL_MIN_SIZE > bytes.length ||
+			view.getUint32(cursor, true) !== CENTRAL_SIGNATURE
+		) {
+			throw invalid();
+		}
+		const uncompressed = view.getUint32(cursor + 24, true);
+		totalUncompressed += uncompressed;
+		if (totalUncompressed > MAX_DECOMPRESSED_BYTES) {
+			throw new DomainError(
+				"VALIDATION_FAILED",
+				"The uploaded XLSX file exceeds the decompressed-size limit.",
+			);
+		}
+		const nameLength = view.getUint16(cursor + 28, true);
+		const extraLength = view.getUint16(cursor + 30, true);
+		const commentLength = view.getUint16(cursor + 32, true);
+		cursor += CENTRAL_MIN_SIZE + nameLength + extraLength + commentLength;
+	}
+	if (directorySize > 0 && cursor > directoryOffset + directorySize) {
+		throw invalid();
+	}
+}
+
 async function readRows(file: ImportFile): Promise<string[][]> {
 	const bytes = await decode(file);
 	const name = file.fileName.trim().toLowerCase();
@@ -222,6 +327,7 @@ async function readRows(file: ImportFile): Promise<string[][]> {
 		return parseCsv(new TextDecoder().decode(bytes));
 	}
 
+	assertXlsxWithinBounds(bytes);
 	const workbook = new ExcelJS.Workbook();
 	await workbook.xlsx.load(
 		Buffer.from(bytes) as unknown as Parameters<typeof workbook.xlsx.load>[0],
@@ -230,8 +336,22 @@ async function readRows(file: ImportFile): Promise<string[][]> {
 	if (!sheet) {
 		throw new DomainError("VALIDATION_FAILED", "The uploaded file is empty.");
 	}
+	if (sheet.rowCount > MAX_IMPORT_ROWS) {
+		throw new DomainError(
+			"VALIDATION_FAILED",
+			`The uploaded file exceeds the ${MAX_IMPORT_ROWS.toLocaleString("en-US")} row limit.`,
+		);
+	}
 	const rows: string[][] = [];
 	sheet.eachRow((row) => {
+		if (rows.length > MAX_IMPORT_ROWS) {
+			throw new DomainError(
+				"VALIDATION_FAILED",
+				`The uploaded file exceeds the ${MAX_IMPORT_ROWS.toLocaleString("en-US")} row limit.`,
+			);
+		}
+		if (rows.length >= MAX_IMPORT_ROWS) return;
+
 		// `values` is 1-based with a leading empty slot; cap at the widest row.
 		const values = row.values as unknown[];
 		const cells: string[] = [];

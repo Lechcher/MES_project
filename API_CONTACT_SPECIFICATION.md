@@ -153,11 +153,21 @@ type Session {
   userAgent: String
 }
 
+# Session metadata on viewer reads. The bearer token is issued once in
+# AuthPayload.session at login and is never re-echoed here (2026-12 audit N32).
+type ViewerSession {
+  id: ID!
+  expiresAt: DateTime!
+  ipAddress: String
+  userAgent: String
+}
+
 type Viewer {
   user: User!
-  session: Session!
-  # The caller's effective permission codes — role grants plus per-user
-  # grants minus per-user denies — the same set the server enforces.
+  session: ViewerSession!
+  # The caller's effective permission codes — role grants, plus their
+  # department's grants, plus per-user grants, minus per-user denies — the
+  # same set the server enforces.
   permissionCodes: [String!]!
 }
 ```
@@ -478,14 +488,48 @@ type Permission {
   description: String
 }
 
-# One user's permissions: role grants, per-user overrides, effective set.
+# One user's permissions: role grants, the department's grants, the per-user
+# overrides, and the effective set the server enforces.
 type UserPermissions {
   userId: ID!
   roleCodes: [String!]!
   roleGrants: [String!]!
+  departmentGrants: [String!]!
   grants: [String!]!
   denies: [String!]!
   effective: [String!]!
+}
+
+# One department's granted set, with the dialog's context.
+type DepartmentPermissions {
+  departmentId: ID!
+  codes: [String!]!
+  memberCount: Int!
+}
+
+# A card in the RBAC Department grid.
+type RbacDepartment {
+  id: ID!
+  code: String!
+  name: String!
+  departmentType: DepartmentType!
+  memberCount: Int!
+  grantedCount: Int!
+}
+
+# A card in the RBAC Personal grid.
+type RbacPerson {
+  id: ID!
+  userCode: String!
+  fullName: String!
+  department: Department
+  roleCodes: [String!]!
+  overrideCount: Int!
+}
+
+type RbacPersonConnection {
+  nodes: [RbacPerson!]!
+  pageInfo: OffsetPageInfo!
 }
 
 type UserRole {
@@ -1424,15 +1468,20 @@ The administration center for authorization, organization management, audit logg
 #### Authorization is data
 
 Every protected operation names exactly one permission code, and the server
-resolves each caller's effective permission set per request: the codes their
-roles grant (the permission matrix), plus their per-user grants, minus their
-per-user denies — a deny always wins. Changing the matrix or an override in
-this app therefore changes what the server enforces on the next request,
-without a deployment. The five seeded roles carry the reviewed default
-grants; custom roles are created beside them with their own data scope, and
-the system roles are fixed. Denying oneself the RBAC-manage permission is
-refused so an administrator cannot lock themselves out of this app, and a
-role that is a user's only role cannot be deleted.
+resolves each caller's effective permission set per request in three layers:
+the codes their roles grant (the permission matrix), then the codes granted to
+their own department, then their per-user grants added and their per-user
+denies removed — a deny always wins, and each later layer overrides an earlier
+one. Changing the matrix, a department's set, or an override in this app
+therefore changes what the server enforces on the next request, without a
+deployment. A capability held only through the department layer acts at
+department scope; one added by a personal grant keeps the operation's
+documented scope. The five seeded roles carry the reviewed default grants;
+custom roles are created beside them with their own data scope, and the system
+roles are fixed. Denying oneself the RBAC-manage permission, clearing it from
+one's own department, or removing one's own last role is refused so an
+administrator cannot lock themselves out of this app, and a role that is a
+user's only role cannot be deleted.
 
 #### Types
 
@@ -1562,6 +1611,19 @@ input UpdateRolePermissionsInput {
   permissionCodes: [String!]!
 }
 
+input UpdateUserPermissionsInput {
+  userId: ID!
+  grants: [String!]!
+  denies: [String!]!
+  # Optional: write the person's roles in the same save. Omitted keeps them.
+  roleCodes: [String!]
+}
+
+input UpdateDepartmentPermissionsInput {
+  departmentId: ID!
+  codes: [String!]!
+}
+
 input UpdateAppSettingInput {
   moduleCode: String!
   key: String!
@@ -1602,7 +1664,10 @@ input NotificationFilter {
 | `departments` | query | `: [Department!]!` | SA, TL, HR, DH | org structure; DH `DEPARTMENT_ONLY` |
 | `roles` | query | `: [Role!]!` | SA, TL | RBAC |
 | `permissions` | query | `: [Permission!]!` | SA, TL | RBAC |
-| `userPermissions` | query | `(userId: ID!): UserPermissions!` | SA, TL | one user's role grants, per-user overrides, and effective set |
+| `userPermissions` | query | `(userId: ID!): UserPermissions!` | SA, TL | one user's role grants, department grants, per-user overrides, and effective set |
+| `rbacDepartments` | query | `: [RbacDepartment!]!` | SA, TL | the RBAC Department grid: every department with member and granted counts |
+| `rbacPeople` | query | `(filter: UserFilter, offset, limit): RbacPersonConnection!` | SA, TL | the RBAC Personal grid: people with roles and override counts |
+| `departmentPermissions` | query | `(departmentId: ID!): DepartmentPermissions!` | SA, TL | one department's granted codes and member count |
 | `createUser` | mutation | `(input: CreateUserInput!): User!` | SA, HR | account lifecycle |
 | `updateUser` | mutation | `(input: UpdateUserInput!): User!` | SA, HR | account lifecycle |
 | `resetUserPassword` | mutation | `(userId: ID!, newPassword: String!): Boolean!` | SA, HR | account lifecycle |
@@ -1613,7 +1678,8 @@ input NotificationFilter {
 | `createRole` | mutation | `(input: CreateRoleInput!): Role!` | **SA, TL only** | custom role (code, name, description, data scope) |
 | `updateRole` | mutation | `(input: UpdateRoleInput!): Role!` | **SA, TL only** | custom role edits; system roles are fixed |
 | `deleteRole` | mutation | `(id: ID!): Boolean!` | **SA, TL only** | custom role delete; system roles and sole roles refused |
-| `updateUserPermissions` | mutation | `(input: UpdateUserPermissionsInput!): UserPermissions!` | **SA, TL only** | per-user grants/denies; a deny always wins |
+| `updateUserPermissions` | mutation | `(input: UpdateUserPermissionsInput!): UserPermissions!` | **SA, TL only** | per-user grants/denies and, optionally, the person's roles in one save; a deny always wins |
+| `updateDepartmentPermissions` | mutation | `(input: UpdateDepartmentPermissionsInput!): DepartmentPermissions!` | **SA, TL only** | replaces a department's granted set; members inherit it |
 | `systemAuditLogs` | query | `(filter: AuditLogFilter, offset, limit): SystemAuditLogConnection!` | SA, TL | audit trail |
 | `appSettings` | query | `(moduleCode: String): [AppSetting!]!` | SA, TL | configuration |
 | `updateAppSetting` | mutation | `(input: UpdateAppSettingInput!): AppSetting!` | SA, TL | configuration |
@@ -1635,6 +1701,10 @@ extend type Query {
   departments: [Department!]!
   roles: [Role!]!
   permissions: [Permission!]!
+  userPermissions(userId: ID!): UserPermissions!
+  rbacDepartments: [RbacDepartment!]!
+  rbacPeople(filter: UserFilter, offset: Int = 0, limit: Int = 20): RbacPersonConnection!
+  departmentPermissions(departmentId: ID!): DepartmentPermissions!
   systemAuditLogs(filter: AuditLogFilter, offset: Int = 0, limit: Int = 20): SystemAuditLogConnection!
   appSettings(moduleCode: String): [AppSetting!]!
   telegramWebhookConfig: TelegramWebhookConfig!
@@ -1653,6 +1723,8 @@ extend type Mutation {
   createDepartment(input: CreateDepartmentInput!): Department!
   updateDepartment(input: UpdateDepartmentInput!): Department!
   updateRolePermissions(input: UpdateRolePermissionsInput!): Role!
+  updateUserPermissions(input: UpdateUserPermissionsInput!): UserPermissions!
+  updateDepartmentPermissions(input: UpdateDepartmentPermissionsInput!): DepartmentPermissions!
   updateAppSetting(input: UpdateAppSettingInput!): AppSetting!
   updateTelegramWebhookConfig(input: UpdateTelegramWebhookConfigInput!): TelegramWebhookConfig!
   saveTelegramBotSettings(input: SaveTelegramBotSettingsInput!): TelegramBotSettings!

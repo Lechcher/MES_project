@@ -13,6 +13,22 @@ const SENTRY_ENVIRONMENT =
 
 const isProduction = process.env.NODE_ENV === "production";
 
+/**
+ * Drop the query string and fragment from a URL, keeping origin + path.
+ * Reset/verify links carry one-time tokens in the query (N15); those values
+ * must never reach Sentry. Relative URLs fall back to truncating at `?`/`#`.
+ */
+function stripUrlQuery(url: string): string {
+  try {
+    const parsed = new URL(url);
+    parsed.search = "";
+    parsed.hash = "";
+    return parsed.toString();
+  } catch {
+    return url.split(/[?#]/, 1)[0] ?? url;
+  }
+}
+
 export default Sentry.init({
   dsn: SENTRY_DSN,
   environment: SENTRY_ENVIRONMENT,
@@ -20,8 +36,31 @@ export default Sentry.init({
   replaysSessionSampleRate: isProduction ? 0.01 : 0,
   replaysOnErrorSampleRate: isProduction ? 1.0 : 0,
 
+  // Navigation/HTTP breadcrumbs carry full URLs, query tokens included (N15).
+  beforeBreadcrumb(breadcrumb) {
+    if (breadcrumb.data) {
+      const data = { ...breadcrumb.data };
+      for (const key of ["url", "from", "to"]) {
+        const value = data[key];
+        if (typeof value === "string") {
+          data[key] = stripUrlQuery(value);
+        }
+      }
+      breadcrumb = { ...breadcrumb, data };
+    }
+    return breadcrumb;
+  },
+
   // Filter sensitive data before sending to Sentry
   beforeSend(event) {
+    // Query strings can carry reset/verify tokens — keep origin + path only.
+    if (event.request?.url) {
+      event.request.url = stripUrlQuery(event.request.url);
+    }
+    if (event.request?.query_string) {
+      delete event.request.query_string;
+    }
+
     // Scrub Authorization headers from request data
     if (event.request?.headers) {
       const headers = event.request.headers as Record<string, string>;

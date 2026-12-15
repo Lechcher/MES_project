@@ -140,7 +140,6 @@ export function TaskCompletionReview({
               />
             </div>
             <AttachmentField
-              taskId={request.task.id}
               attachmentIds={attachmentIds}
               onChange={setAttachmentIds}
               disabled={review.loading}

@@ -46,6 +46,7 @@ import type {
 } from "../db/schema";
 import {
 	appSettings,
+	departmentPermissions,
 	departments,
 	notifications,
 	permissions,
@@ -60,7 +61,11 @@ import {
 	userPermissions,
 	userRoles,
 } from "../db/schema";
-import { hasRole, requireViewer } from "../graphql/access";
+import {
+	hasRole,
+	permissionAllowsDepartmentScope,
+	requireViewer,
+} from "../graphql/access";
 import type { ViewerContext } from "../graphql/context";
 import { DomainError } from "../graphql/errors";
 import { ConfigurationError } from "../config";
@@ -71,6 +76,7 @@ import {
 } from "../telegram/encryption";
 import { maskSecret } from "../telegram/settings";
 import { recordAuditEvent } from "./audit";
+import { assertSafeNotificationWebhookUrl } from "./notifications";
 
 /** Stable action labels recorded on the settings audit trail. */
 export const SETTINGS_AUDIT_ACTIONS = {
@@ -84,6 +90,7 @@ export const SETTINGS_AUDIT_ACTIONS = {
 	DEPARTMENT_CREATE: "department.create",
 	DEPARTMENT_UPDATE: "department.update",
 	ROLE_PERMISSIONS_UPDATE: "role.permissions.update",
+	DEPARTMENT_PERMISSIONS_UPDATE: "department.permissions.update",
 	APP_SETTING_UPDATE: "app_setting.update",
 	TELEGRAM_WEBHOOK_UPDATE: "telegram_webhook.update",
 	TELEGRAM_BOT_SETTINGS_UPDATE: "telegram_bot_settings.update",
@@ -295,6 +302,83 @@ async function resolveRoleRows(
 	return rows;
 }
 
+/**
+ * The tenancy guard every role-granting write path shares (2026-12 audit
+ * N3/N4): no actor may change their own roles, and only a `SUPER_ADMIN` may
+ * grant `SUPER_ADMIN` or `TECH_LEAD`. `targetUserId` is `null` when creating
+ * a brand-new account, where the self-change rule cannot apply.
+ */
+function assertMayGrantRoles(
+	ctx: ViewerContext,
+	targetUserId: string | null,
+	roleCodes: readonly string[],
+): void {
+	if (targetUserId !== null && ctx.viewer?.id === targetUserId) {
+		throw new DomainError("FORBIDDEN", "You cannot change your own roles.");
+	}
+	const grantsHighRole = roleCodes.some(
+		(code) => code === "SUPER_ADMIN" || code === "TECH_LEAD",
+	);
+	if (grantsHighRole && !hasRole(ctx, "SUPER_ADMIN")) {
+		throw new DomainError(
+			"FORBIDDEN",
+			"Only a super administrator can grant SUPER_ADMIN or TECH_LEAD.",
+		);
+	}
+}
+
+/** Whether the target account currently holds the given role code. */
+async function targetHoldsRole(
+	ctx: ViewerContext,
+	userId: string,
+	code: string,
+): Promise<boolean> {
+	const [row] = await ctx.db
+		.select({ id: userRoles.id })
+		.from(userRoles)
+		.innerJoin(roles, eq(userRoles.roleId, roles.id))
+		.where(and(eq(userRoles.userId, userId), eq(roles.code, code)))
+		.limit(1);
+	return row !== undefined;
+}
+
+/** How many active accounts hold `SUPER_ADMIN` right now. */
+async function activeSuperAdminCount(ctx: ViewerContext): Promise<number> {
+	const rows = await ctx.db
+		.select({ userId: userRoles.userId })
+		.from(userRoles)
+		.innerJoin(roles, eq(userRoles.roleId, roles.id))
+		.innerJoin(user, eq(userRoles.userId, user.id))
+		.where(and(eq(roles.code, "SUPER_ADMIN"), eq(user.isActive, true)));
+	return rows.length;
+}
+
+/**
+ * Refuse removing the last active `SUPER_ADMIN` — judged on the **target**
+ * account (2026-12 audit N11), whoever the actor is. `nextRoleCodes` is the
+ * replacement set, or `null` when the account is being deactivated.
+ */
+async function assertNotRemovingLastSuperAdmin(
+	ctx: ViewerContext,
+	userId: string,
+	nextRoleCodes: readonly string[] | null,
+): Promise<void> {
+	if (nextRoleCodes?.includes("SUPER_ADMIN")) return;
+	const [target] = await ctx.db
+		.select({ isActive: user.isActive })
+		.from(user)
+		.where(eq(user.id, userId))
+		.limit(1);
+	if (!target?.isActive) return;
+	if (!(await targetHoldsRole(ctx, userId, "SUPER_ADMIN"))) return;
+	if ((await activeSuperAdminCount(ctx)) <= 1) {
+		throw new DomainError(
+			"FORBIDDEN",
+			"The last super administrator cannot be removed.",
+		);
+	}
+}
+
 async function requireDepartmentRow(
 	ctx: ViewerContext,
 	departmentId: string,
@@ -322,16 +406,12 @@ function isUniqueViolation(error: unknown): boolean {
 /* User directory                                                      */
 /* ------------------------------------------------------------------ */
 
-export async function listUsers(
+/** The directory's row conditions, shared by the user and RBAC feeds. */
+function userDirectoryConditions(
 	ctx: ViewerContext,
-	input: {
-		filter?: UserFilterInput | null;
-		offset: number;
-		limit: number;
-		audience?: AudienceRestriction;
-	},
-): Promise<Page<UserRow>> {
-	const { filter, offset, limit, audience } = input;
+	filter: UserFilterInput | null | undefined,
+	audience?: AudienceRestriction,
+) {
 	const conditions = [];
 
 	if (audience?.userId) conditions.push(eq(user.id, audience.userId));
@@ -362,6 +442,20 @@ export async function listUsers(
 			),
 		);
 	}
+	return conditions;
+}
+
+export async function listUsers(
+	ctx: ViewerContext,
+	input: {
+		filter?: UserFilterInput | null;
+		offset: number;
+		limit: number;
+		audience?: AudienceRestriction;
+	},
+): Promise<Page<UserRow>> {
+	const { filter, offset, limit, audience } = input;
+	const conditions = userDirectoryConditions(ctx, filter, audience);
 
 	const where = conditions.length > 0 ? and(...conditions) : undefined;
 
@@ -474,6 +568,7 @@ export async function createUser(
 	}
 	await requireDepartmentRow(ctx, input.departmentId);
 
+	assertMayGrantRoles(ctx, null, input.roleCodes);
 	const roleRows = await resolveRoleRows(ctx, input.roleCodes);
 	const userId = crypto.randomUUID();
 
@@ -563,10 +658,39 @@ export async function updateUser(
 			);
 		}
 		await requireDepartmentRow(ctx, input.departmentId);
+		// Moving your own account into a department that carries grants is a
+		// self-escalation unless a SUPER_ADMIN does it (2026-12 audit N10).
+		if (
+			input.departmentId !== before.departmentId &&
+			ctx.viewer?.id === input.id &&
+			!hasRole(ctx, "SUPER_ADMIN")
+		) {
+			const [grant] = await ctx.db
+				.select({ id: departmentPermissions.id })
+				.from(departmentPermissions)
+				.where(eq(departmentPermissions.departmentId, input.departmentId))
+				.limit(1);
+			if (grant) {
+				throw new DomainError(
+					"FORBIDDEN",
+					"You cannot move your own account into a department with granted permissions.",
+				);
+			}
+		}
 		patch.departmentId = input.departmentId;
 	}
 	if (input.isActive !== undefined && input.isActive !== null) {
 		patch.isActive = input.isActive;
+	}
+	// Deactivating through updateUser must not strip the last SUPER_ADMIN.
+	if (patch.isActive === false) {
+		await assertNotRemovingLastSuperAdmin(ctx, input.id, null);
+	}
+
+	// Role guards run before any write, so a refused edit changes nothing.
+	if (input.roleCodes !== undefined && input.roleCodes !== null) {
+		assertMayGrantRoles(ctx, input.id, input.roleCodes);
+		await assertNotRemovingLastSuperAdmin(ctx, input.id, input.roleCodes);
 	}
 
 	if (Object.keys(patch).length > 0) {
@@ -575,23 +699,6 @@ export async function updateUser(
 
 	let roleCodes: string[] | null = null;
 	if (input.roleCodes !== undefined && input.roleCodes !== null) {
-		// No actor may change their own roles.
-		if (ctx.viewer.id === input.id) {
-			throw new DomainError(
-				"FORBIDDEN",
-				"You cannot change your own roles.",
-			);
-		}
-		// Only SUPER_ADMIN may grant SUPER_ADMIN or TECH_LEAD.
-		const grantsHighRole = input.roleCodes.some(
-			(code) => code === "SUPER_ADMIN" || code === "TECH_LEAD",
-		);
-		if (grantsHighRole && !hasRole(ctx, "SUPER_ADMIN")) {
-			throw new DomainError(
-				"FORBIDDEN",
-				"Only a super administrator can grant SUPER_ADMIN or TECH_LEAD.",
-			);
-		}
 		const roleRows = await resolveRoleRows(ctx, input.roleCodes);
 		await ctx.db.delete(userRoles).where(eq(userRoles.userId, input.id));
 		await ctx.db.insert(userRoles).values(
@@ -686,7 +793,7 @@ export async function deactivateUser(
 	userId: string,
 ): Promise<UserRow> {
 	// No actor may deactivate themselves.
-	if (ctx.viewer.id === userId) {
+	if (ctx.viewer?.id === userId) {
 		throw new DomainError(
 			"FORBIDDEN",
 			"You cannot deactivate your own account.",
@@ -702,18 +809,10 @@ export async function deactivateUser(
 	if (!target) {
 		throw new DomainError("NOT_FOUND", `User ${userId} was not found.`);
 	}
-	if (target.isActive && hasRole(ctx, "SUPER_ADMIN")) {
-		const superAdmins = await ctx.db
-			.select({ userId: userRoles.userId })
-			.from(userRoles)
-			.innerJoin(roles, eq(userRoles.roleId, roles.id))
-			.where(eq(roles.code, "SUPER_ADMIN"));
-		if (superAdmins.length === 1 && superAdmins[0].userId === userId) {
-			throw new DomainError(
-				"FORBIDDEN",
-				"The last super administrator cannot be deactivated.",
-			);
-		}
+	// Judged on the target (2026-12 audit N11): any actor — SUPER_ADMIN or
+	// not — is refused when the target is the only remaining SUPER_ADMIN.
+	if (target.isActive) {
+		await assertNotRemovingLastSuperAdmin(ctx, userId, null);
 	}
 
 	const before = await requireUserRow(ctx, userId);
@@ -926,6 +1025,327 @@ export async function updateRolePermissions(
 }
 
 /* ------------------------------------------------------------------ */
+/* Department permission grants                                        */
+/* ------------------------------------------------------------------ */
+
+/** A department's granted codes, with the context the dialog shows. */
+export interface DepartmentPermissionView {
+	departmentId: string;
+	/** The codes the department grants its members. */
+	codes: string[];
+	/** Active accounts whose department this is. */
+	memberCount: number;
+}
+
+async function requireDepartmentForRbac(
+	ctx: ViewerContext,
+	departmentId: string,
+): Promise<DepartmentRow> {
+	const [row] = await ctx.db
+		.select()
+		.from(departments)
+		.where(eq(departments.id, departmentId))
+		.limit(1);
+	if (!row) {
+		throw new DomainError(
+			"NOT_FOUND",
+			`Department ${departmentId} was not found.`,
+		);
+	}
+	return row;
+}
+
+async function departmentMemberCount(
+	ctx: ViewerContext,
+	departmentId: string,
+): Promise<number> {
+	const [row] = await ctx.db
+		.select({ value: count() })
+		.from(user)
+		.where(and(eq(user.departmentId, departmentId), eq(user.isActive, true)));
+	return row?.value ?? 0;
+}
+
+/** One department's granted codes. */
+export async function listDepartmentPermissionCodes(
+	ctx: ViewerContext,
+	departmentId: string,
+): Promise<string[]> {
+	const rows = await ctx.db
+		.select({ code: permissions.code })
+		.from(departmentPermissions)
+		.innerJoin(
+			permissions,
+			eq(permissions.id, departmentPermissions.permissionId),
+		)
+		.where(eq(departmentPermissions.departmentId, departmentId));
+	return rows.map((row) => row.code).sort();
+}
+
+/** Read one department's set: its codes and the context the dialog shows. */
+export async function listDepartmentPermissions(
+	ctx: ViewerContext,
+	departmentId: string,
+): Promise<DepartmentPermissionView> {
+	await requireDepartmentForRbac(ctx, departmentId);
+	return {
+		departmentId,
+		codes: await listDepartmentPermissionCodes(ctx, departmentId),
+		memberCount: await departmentMemberCount(ctx, departmentId),
+	};
+}
+
+/** A department card in the RBAC Department grid. */
+export interface RbacDepartmentRow {
+	id: string;
+	code: string;
+	name: string;
+	departmentType: string;
+	memberCount: number;
+	grantedCount: number;
+}
+
+/**
+ * Every department and division with its active member count and granted
+ * count, for the RBAC Department grid.
+ */
+export async function listRbacDepartments(
+	ctx: ViewerContext,
+	audience?: { departmentId?: string | null },
+): Promise<RbacDepartmentRow[]> {
+	const rows = await ctx.db
+		.select()
+		.from(departments)
+		.where(
+			audience?.departmentId
+				? eq(departments.id, audience.departmentId)
+				: undefined,
+		)
+		.orderBy(asc(departments.code));
+	if (rows.length === 0) return [];
+
+	const memberRows = await ctx.db
+		.select({ departmentId: user.departmentId })
+		.from(user)
+		.where(eq(user.isActive, true));
+	const grantRows = await ctx.db
+		.select({ departmentId: departmentPermissions.departmentId })
+		.from(departmentPermissions);
+
+	const members = new Map<string, number>();
+	for (const row of memberRows) {
+		if (!row.departmentId) continue;
+		members.set(row.departmentId, (members.get(row.departmentId) ?? 0) + 1);
+	}
+	const granted = new Map<string, number>();
+	for (const row of grantRows) {
+		granted.set(row.departmentId, (granted.get(row.departmentId) ?? 0) + 1);
+	}
+
+	return rows.map((row) => ({
+		id: row.id,
+		code: row.code,
+		name: row.name,
+		departmentType: row.departmentType,
+		memberCount: members.get(row.id) ?? 0,
+		grantedCount: granted.get(row.id) ?? 0,
+	}));
+}
+
+/** A person card in the RBAC Personal grid. */
+export interface RbacPersonRow {
+	id: string;
+	userCode: string;
+	fullName: string;
+	departmentId: string | null;
+	roleCodes: string[];
+	overrideCount: number;
+}
+
+/**
+ * The paged, searchable person feed for the RBAC Personal grid: the same
+ * directory filters as `listUsers`, plus each person's role codes and the
+ * number of personal overrides they hold.
+ */
+export async function listRbacPeople(
+	ctx: ViewerContext,
+	input: {
+		filter?: UserFilterInput | null;
+		offset: number;
+		limit: number;
+		audience?: AudienceRestriction;
+	},
+): Promise<Page<RbacPersonRow>> {
+	const { filter, offset, limit, audience } = input;
+	const conditions = userDirectoryConditions(ctx, filter, audience);
+	const where = conditions.length > 0 ? and(...conditions) : undefined;
+
+	const [{ value: totalCount }] = await ctx.db
+		.select({ value: count() })
+		.from(user)
+		.where(where);
+
+	const rows = await ctx.db
+		.select({
+			id: user.id,
+			userCode: user.userCode,
+			fullName: user.name,
+			departmentId: user.departmentId,
+		})
+		.from(user)
+		.where(where)
+		.orderBy(asc(user.name), asc(user.userCode))
+		.limit(limit)
+		.offset(offset);
+
+	if (rows.length === 0) return { nodes: [], totalCount };
+	const ids = rows.map((row) => row.id);
+
+	const roleRows = await ctx.db
+		.select({ userId: userRoles.userId, code: roles.code })
+		.from(userRoles)
+		.innerJoin(roles, eq(roles.id, userRoles.roleId))
+		.where(inArray(userRoles.userId, ids));
+	const rolesByUser = new Map<string, string[]>();
+	for (const row of roleRows) {
+		const held = rolesByUser.get(row.userId) ?? [];
+		held.push(row.code);
+		rolesByUser.set(row.userId, held);
+	}
+
+	const overrideRows = await ctx.db
+		.select({ userId: userPermissions.userId, value: count() })
+		.from(userPermissions)
+		.where(inArray(userPermissions.userId, ids))
+		.groupBy(userPermissions.userId);
+	const overrides = new Map(
+		overrideRows.map((row) => [row.userId, row.value] as const),
+	);
+
+	return {
+		nodes: rows.map((row) => ({
+			id: row.id,
+			userCode: row.userCode,
+			fullName: row.fullName,
+			departmentId: row.departmentId ?? null,
+			roleCodes: (rolesByUser.get(row.id) ?? []).sort(),
+			overrideCount: overrides.get(row.id) ?? 0,
+		})),
+		totalCount,
+	};
+}
+
+/**
+ * True when clearing this department's grants would leave the actor without
+ * the permission that guards RBAC management — their roles and personal
+ * overrides are the only sources left. Only the actor's own department can
+ * lock them out.
+ */async function departmentUpdateWouldLoseRbac(
+	ctx: ViewerContext,
+	departmentId: string,
+	nextCodes: ReadonlySet<string>,
+): Promise<boolean> {
+	const viewer = requireViewer(ctx);
+	if (viewer.departmentId !== departmentId) return false;
+
+	const codes = new Set<string>(nextCodes);
+	const heldRoles = await ctx.db
+		.select({ roleId: userRoles.roleId })
+		.from(userRoles)
+		.where(eq(userRoles.userId, viewer.id));
+	if (heldRoles.length > 0) {
+		const roleRows = await ctx.db
+			.select({ code: permissions.code })
+			.from(rolePermissions)
+			.innerJoin(permissions, eq(permissions.id, rolePermissions.permissionId))
+			.where(
+				inArray(
+					rolePermissions.roleId,
+					heldRoles.map((row) => row.roleId),
+				),
+			);
+		for (const row of roleRows) codes.add(row.code);
+	}
+	const overrides = await ctx.db
+		.select({ code: permissions.code, effect: userPermissions.effect })
+		.from(userPermissions)
+		.innerJoin(permissions, eq(permissions.id, userPermissions.permissionId))
+		.where(eq(userPermissions.userId, viewer.id));
+	for (const override of overrides) {
+		if (override.effect === "DENY") codes.delete(override.code);
+		else codes.add(override.code);
+	}
+	return !codes.has(RBAC_MANAGE_PERMISSION);
+}
+
+/**
+ * Replace a department's granted set. The whole set is written in one
+ * declarative pass, so the dialog edits a working set and saves once.
+ * Unknown codes and a self-lockout are refused; the change is audited.
+ */
+export async function updateDepartmentPermissions(
+	ctx: ViewerContext,
+	departmentId: string,
+	permissionCodes: readonly string[],
+): Promise<DepartmentPermissionView> {
+	const department = await requireDepartmentForRbac(ctx, departmentId);
+	const permissionRows = await resolvePermissionRows(ctx, permissionCodes);
+	const nextCodes = new Set(permissionRows.map((row) => row.code));
+
+	// Administrative codes (settings / audit-log modules) without a
+	// department-scoped operation are refused (2026-12 audit N10): handing
+	// `settings.rbac.manage` to a whole department would otherwise mint
+	// administrators at department reach.
+	const administrativeOutsideDepartment = [...nextCodes].filter(
+		(code) =>
+			(code.startsWith("settings.") || code.startsWith("auditlog.")) &&
+			!permissionAllowsDepartmentScope(code),
+	);
+	if (administrativeOutsideDepartment.length > 0) {
+		throw new DomainError(
+			"VALIDATION_FAILED",
+			`Permission code(s) cannot be granted to a department: ${administrativeOutsideDepartment.sort().join(", ")}.`,
+		);
+	}
+
+	if (await departmentUpdateWouldLoseRbac(ctx, departmentId, nextCodes)) {
+		throw new DomainError(
+			"RULE_VIOLATION",
+			"You cannot remove your own department's access to RBAC management.",
+		);
+	}
+
+	const before = await listDepartmentPermissionCodes(ctx, departmentId);
+	await ctx.db
+		.delete(departmentPermissions)
+		.where(eq(departmentPermissions.departmentId, departmentId));
+	if (permissionRows.length > 0) {
+		await ctx.db.insert(departmentPermissions).values(
+			permissionRows.map((permission) => ({
+				id: crypto.randomUUID(),
+				departmentId,
+				permissionId: permission.id,
+			})),
+		);
+	}
+
+	const after = await listDepartmentPermissionCodes(ctx, departmentId);
+	await recordAuditEvent(ctx, {
+		moduleCode: "settings",
+		action: SETTINGS_AUDIT_ACTIONS.DEPARTMENT_PERMISSIONS_UPDATE,
+		resourceType: "department",
+		resourceId: departmentId,
+		oldData: { departmentCode: department.code, permissionCodes: before },
+		newData: { departmentCode: department.code, permissionCodes: after },
+	});
+	return {
+		departmentId,
+		codes: after,
+		memberCount: await departmentMemberCount(ctx, departmentId),
+	};
+}
+
+/* ------------------------------------------------------------------ */
 /* Custom roles and per-user permission overrides                      */
 /* ------------------------------------------------------------------ */
 
@@ -985,8 +1405,9 @@ function assertDataScope(dataScope: string): void {
 /**
  * True when writing `nextCodes` onto this role would leave the actor without
  * the permission that guards RBAC management — through any of their other
- * roles or their own overrides. Recomputed from the matrix, so an override
- * that independently grants the code keeps them in.
+ * roles, their department's grants, or their own overrides. Recomputed from
+ * the matrix, so a department grant or an override that independently grants
+ * the code keeps them in.
  */
 async function viewerWouldLoseRbac(
 	ctx: ViewerContext,
@@ -1000,6 +1421,7 @@ async function viewerWouldLoseRbac(
 			for (const held of grant.codes) codes.add(held);
 		}
 	}
+	for (const code of viewer.departmentGrants ?? []) codes.add(code);
 	const overrides = await ctx.db
 		.select({ code: permissions.code, effect: userPermissions.effect })
 		.from(userPermissions)
@@ -1107,6 +1529,7 @@ export async function createRole(
 		throw new DomainError("CONFLICT", `Role ${code} already exists.`);
 	}
 
+	const now = new Date();
 	const row = {
 		id: crypto.randomUUID(),
 		code,
@@ -1114,6 +1537,8 @@ export async function createRole(
 		description: input.description?.trim() ?? null,
 		isSystem: false,
 		dataScope: input.dataScope,
+		createdAt: now,
+		updatedAt: now,
 	};
 	await ctx.db.insert(roles).values(row);
 	await writeRolePermissions(ctx, row, permissionRows);
@@ -1266,6 +1691,8 @@ export interface UserPermissionView {
 	roleCodes: string[];
 	/** Codes the roles grant. */
 	roleGrants: string[];
+	/** Codes the user's department grants. */
+	departmentGrants: string[];
 	/** Codes granted to this user alone. */
 	grants: string[];
 	/** Codes denied to this user alone — a deny beats every role grant. */
@@ -1274,13 +1701,13 @@ export interface UserPermissionView {
 	effective: string[];
 }
 
-/** Read one user's permissions: role grants, overrides, effective set. */
+/** Read one user's permissions: role grants, department grants, overrides. */
 export async function listUserPermissions(
 	ctx: ViewerContext,
 	userId: string,
 ): Promise<UserPermissionView> {
 	const [userRow] = await ctx.db
-		.select({ id: user.id })
+		.select({ id: user.id, departmentId: user.departmentId })
 		.from(user)
 		.where(eq(user.id, userId))
 		.limit(1);
@@ -1327,7 +1754,23 @@ export async function listUserPermissions(
 		else grants.push(row.code);
 	}
 
+	// The department layer sits between the role grants and the overrides,
+	// exactly as `loadViewer` resolves it.
+	const departmentGrants = new Set<string>();
+	if (userRow.departmentId) {
+		const departmentRows = await ctx.db
+			.select({ code: permissions.code })
+			.from(departmentPermissions)
+			.innerJoin(
+				permissions,
+				eq(permissions.id, departmentPermissions.permissionId),
+			)
+			.where(eq(departmentPermissions.departmentId, userRow.departmentId));
+		for (const row of departmentRows) departmentGrants.add(row.code);
+	}
+
 	const effective = new Set(roleGrants);
+	for (const code of departmentGrants) effective.add(code);
 	for (const code of grants) effective.add(code);
 	for (const code of denies) effective.delete(code);
 
@@ -1335,6 +1778,7 @@ export async function listUserPermissions(
 		userId,
 		roleCodes,
 		roleGrants: [...roleGrants].sort(),
+		departmentGrants: [...departmentGrants].sort(),
 		grants: grants.sort(),
 		denies: denies.sort(),
 		effective: [...effective].sort(),
@@ -1346,12 +1790,18 @@ export async function listUserPermissions(
  *
  * The whole set is written in one declarative pass, so the surface edits a
  * working set and saves once. Unknown codes, and a deny that would strip the
- * administrator's own RBAC access, are refused.
+ * administrator's own RBAC access, are refused. An optional `roleCodes` list
+ * writes the person's roles in the same save — omitted leaves them as they
+ * are, and an empty list is refused because every account keeps a role.
  */
 export async function updateUserPermissions(
 	ctx: ViewerContext,
 	userId: string,
-	input: { grants: readonly string[]; denies: readonly string[] },
+	input: {
+		grants: readonly string[];
+		denies: readonly string[];
+		roleCodes?: readonly string[] | null;
+	},
 ): Promise<UserPermissionView> {
 	const [userRow] = await ctx.db
 		.select({ id: user.id })
@@ -1362,8 +1812,22 @@ export async function updateUserPermissions(
 		throw new DomainError("NOT_FOUND", `User ${userId} was not found.`);
 	}
 
+	// Validate everything before the first write, so a refused save leaves the
+	// stored roles and overrides untouched.
 	const grantRows = await resolvePermissionRows(ctx, input.grants);
 	const denyRows = await resolvePermissionRows(ctx, input.denies);
+	let roleRows: RoleRow[] | null = null;
+	if (input.roleCodes !== undefined && input.roleCodes !== null) {
+		if (input.roleCodes.length === 0) {
+			throw new DomainError(
+				"RULE_VIOLATION",
+				"Every account keeps at least one role.",
+			);
+		}
+		assertMayGrantRoles(ctx, userId, input.roleCodes);
+		await assertNotRemovingLastSuperAdmin(ctx, userId, input.roleCodes);
+		roleRows = await resolveRoleRows(ctx, input.roleCodes);
+	}
 	const viewer = requireViewer(ctx);
 	if (viewer.id === userId && input.denies.includes(RBAC_MANAGE_PERMISSION)) {
 		throw new DomainError(
@@ -1392,15 +1856,37 @@ export async function updateUserPermissions(
 	];
 	if (rows.length > 0) await ctx.db.insert(userPermissions).values(rows);
 
+	if (roleRows) {
+		await ctx.db.delete(userRoles).where(eq(userRoles.userId, userId));
+		if (roleRows.length > 0) {
+			await ctx.db.insert(userRoles).values(
+				roleRows.map((role) => ({
+					id: crypto.randomUUID(),
+					userId,
+					roleId: role.id,
+				})),
+			);
+		}
+	}
+
+	const after = await listUserPermissions(ctx, userId);
 	await recordAuditEvent(ctx, {
 		moduleCode: "settings",
 		action: SETTINGS_AUDIT_ACTIONS.USER_PERMISSIONS_UPDATE,
 		resourceType: "user",
 		resourceId: userId,
-		oldData: { grants: before.grants, denies: before.denies },
-		newData: { grants: [...input.grants].sort(), denies: [...input.denies].sort() },
+		oldData: {
+			roleCodes: before.roleCodes,
+			grants: before.grants,
+			denies: before.denies,
+		},
+		newData: {
+			roleCodes: after.roleCodes,
+			grants: [...input.grants].sort(),
+			denies: [...input.denies].sort(),
+		},
 	});
-	return listUserPermissions(ctx, userId);
+	return after;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1413,9 +1899,23 @@ export async function listSystemAuditLogs(
 		filter?: AuditTrailFilter | null;
 		offset: number;
 		limit: number;
+		audience?: AudienceRestriction;
 	},
 ): Promise<Page<SystemAuditLogRow>> {
 	const conditions = buildAuditConditions(input.filter);
+	// The caller's data scope bounds the trail (2026-12 audit N10): a
+	// personal-scope caller sees only their own events, a department-scope
+	// caller only their department members' events.
+	if (input.audience?.userId) {
+		conditions.push(eq(systemAuditLogs.userId, input.audience.userId));
+	}
+	if (input.audience?.departmentId) {
+		const members = ctx.db
+			.select({ id: user.id })
+			.from(user)
+			.where(eq(user.departmentId, input.audience.departmentId));
+		conditions.push(inArray(systemAuditLogs.userId, members));
+	}
 	const where = conditions.length > 0 ? and(...conditions) : undefined;
 
 	const [{ value: totalCount }] = await ctx.db
@@ -1581,9 +2081,9 @@ export async function getTelegramBotSettings(
 ): Promise<TelegramBotSettingsView> {
 	const row = await botSettingsRow(ctx);
 	const [botToken, aiApiKey, aiBotToken] = await Promise.all([
-		decryptMaybe(ctx, row.botToken, "bot_token", row.id),
-		decryptMaybe(ctx, row.aiApiKey, "ai_api_key", row.id),
-		decryptMaybe(ctx, row.aiBotToken, "ai_bot_token", row.id),
+		decryptMaybe(ctx, row.botToken, "botToken", row.id),
+		decryptMaybe(ctx, row.aiApiKey, "aiApiKey", row.id),
+		decryptMaybe(ctx, row.aiBotToken, "aiBotToken", row.id),
 	]);
 	return {
 		isEnabled: row.isEnabled,
@@ -1699,17 +2199,22 @@ export async function saveTelegramBotSettings(
 		},
 	});
 
+	const [botToken, aiApiKey, aiBotToken] = await Promise.all([
+		decryptMaybe(ctx, after.botToken, "botToken", after.id),
+		decryptMaybe(ctx, after.aiApiKey, "aiApiKey", after.id),
+		decryptMaybe(ctx, after.aiBotToken, "aiBotToken", after.id),
+	]);
 	return {
 		isEnabled: after.isEnabled,
-		botToken: maskSecret(after.botToken),
-		botTokenSet: Boolean(after.botToken),
+		botToken: maskSecret(botToken),
+		botTokenSet: Boolean(botToken),
 		aiBaseUrl: after.aiBaseUrl,
-		aiApiKey: maskSecret(after.aiApiKey),
-		aiApiKeySet: Boolean(after.aiApiKey),
+		aiApiKey: maskSecret(aiApiKey),
+		aiApiKeySet: Boolean(aiApiKey),
 		aiDefaultModel: after.aiDefaultModel,
 		pushAlertsEnabled: after.pushAlertsEnabled,
-		aiBotToken: maskSecret(after.aiBotToken),
-		aiBotTokenSet: Boolean(after.aiBotToken),
+		aiBotToken: maskSecret(aiBotToken),
+		aiBotTokenSet: Boolean(aiBotToken),
 		aiBotEnabled: after.aiBotEnabled,
 	};
 }
@@ -1811,11 +2316,27 @@ export async function updateTelegramWebhookConfig(
 ) {
 	const before = await getTelegramWebhookConfig(ctx);
 	const patch: Partial<typeof telegramWebhookConfig.$inferInsert> = {};
-	if (input.botToken !== undefined) patch.botToken = input.botToken;
+	if (input.botToken !== undefined) {
+		// Same fail-closed encryption as the bot settings (N22): the legacy
+		// webhook row must not keep a plaintext token.
+		const trimmed = input.botToken?.trim() ?? "";
+		patch.botToken = trimmed === "" ? null : encryptMaybe(ctx, trimmed);
+	}
 	if (input.alertGroupChatId !== undefined) {
 		patch.alertGroupChatId = input.alertGroupChatId;
 	}
-	if (input.webhookUrl !== undefined) patch.webhookUrl = input.webhookUrl;
+	if (input.webhookUrl !== undefined) {
+		// The destination is fetched server-side (2026-12 audit N14): refuse
+		// anything that is not a public HTTPS URL, before it is stored. An
+		// empty value clears the destination.
+		patch.webhookUrl =
+			input.webhookUrl === null || input.webhookUrl === ""
+				? input.webhookUrl
+				: await assertSafeNotificationWebhookUrl(
+						input.webhookUrl,
+						ctx.config.env === "production" ? "strict" : "literal",
+					);
+	}
 	if (input.isEnabled !== undefined && input.isEnabled !== null) {
 		patch.isEnabled = input.isEnabled;
 	}
@@ -1910,14 +2431,21 @@ function telegramKey(ctx: ViewerContext): Uint8Array | null {
 	}
 }
 
-/** Encrypt a secret for storage, or return it unchanged when no key. */
+/**
+ * Encrypt a secret for storage. Fail-closed (2026-12 audit N22): without a
+ * configured encryption key the write is refused rather than storing the
+ * secret in plaintext.
+ */
 function encryptMaybe(
 	ctx: ViewerContext,
 	value: string | null,
 ): string | null {
 	if (value === null || value === "") return null;
 	const key = telegramKey(ctx);
-	if (!key) return value;
+	if (!key) {
+		requireTelegramEncryptionKey(ctx.config);
+		return null;
+	}
 	const { encryptSecret } = require("../telegram/encryption");
 	return encryptSecret(value, key);
 }
@@ -1930,10 +2458,17 @@ async function decryptMaybe(
 	rowId: string,
 ): Promise<string | null> {
 	if (value === null || value === "") return null;
-	const key = telegramKey(ctx);
-	if (!key) return value;
 
 	const { decryptSecret, encryptSecret, isCiphertext } = require("../telegram/encryption");
+
+	const key = telegramKey(ctx);
+	if (!key) {
+		// Without a key a ciphertext value cannot be read back; report it as
+		// unset instead of leaking the ciphertext as if it were the secret.
+		// Legacy plaintext (written before the fail-closed write) is returned
+		// so operators can still rotate it — saving requires the key now.
+		return isCiphertext(value) ? null : value;
+	}
 
 	if (isCiphertext(value)) {
 		return decryptSecret(value, key);

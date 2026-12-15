@@ -18,7 +18,13 @@ import { bearer } from "better-auth/plugins";
 import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 import type { AppConfig } from "../config";
 import type { DatabaseHandle } from "../db";
-import { account, session, user, verification } from "../db/schema";
+import {
+	account,
+	session,
+	telegramLinks,
+	user,
+	verification,
+} from "../db/schema";
 import type { DataScope } from "../graphql/access";
 import type {
 	ResolvedSession,
@@ -97,6 +103,22 @@ export function createAuth(
 		emailAndPassword: {
 			enabled: true,
 			requireEmailVerification: false,
+			// A completed self-service reset revokes every existing session
+			// (better-auth deletes them in the same step as the password write).
+			revokeSessionsOnPasswordReset: true,
+			/**
+			 * Runs after the new password (and session revocation) lands: a
+			 * Telegram link is a session on that surface, so a reset that
+			 * removes web sessions must remove bot links too — otherwise a
+			 * linked Telegram identity survives the account recovery.
+			 */
+			onPasswordReset: async (data: {
+				user: { id: string };
+			}) => {
+				await db
+					.delete(telegramLinks)
+					.where(eq(telegramLinks.userId, data.user.id));
+			},
 			// Sign-up is disabled in production and development — MES provisions
 			// users through the GraphQL `createUser` mutation. Enabled in tests
 			// so account setup can use the library's own API.
@@ -253,6 +275,7 @@ export async function loadViewer(
 	if (!row?.isActive) return null;
 
 	const {
+		departmentPermissions,
 		permissions,
 		rolePermissions,
 		roles,
@@ -276,7 +299,10 @@ export async function loadViewer(
 	const roleIdToCode = new Map(
 		roleRows.map((role) => [role.roleId, role.code] as const),
 	);
-	const roleGrants = new Map<string, ViewerRoleGrant>();
+	const roleGrants = new Map<
+		string,
+		{ codes: Set<string>; dataScope: DataScope | null }
+	>();
 	for (const role of roleRows) {
 		roleGrants.set(role.code, {
 			codes: new Set<string>(),
@@ -301,20 +327,41 @@ export async function loadViewer(
 		}
 	}
 
-	// The effective set: every role's grants, plus this user's GRANT
-	// overrides, minus their DENY overrides — a deny always wins.
+	// The effective set: every role's grants, the caller's department's
+	// grants, plus this user's GRANT overrides, minus their DENY overrides —
+	// a deny always wins.
 	const permissionCodes = new Set<string>();
 	for (const roleGrant of roleGrants.values()) {
 		for (const code of roleGrant.codes) permissionCodes.add(code);
 	}
+
+	// The department layer: the codes granted to the caller's own
+	// department sit between the role grants and the personal overrides.
+	const departmentGrants = new Set<string>();
+	if (row.departmentId) {
+		const departmentRows = await db
+			.select({ code: permissions.code })
+			.from(departmentPermissions)
+			.innerJoin(
+				permissions,
+				eq(permissions.id, departmentPermissions.permissionId),
+			)
+			.where(eq(departmentPermissions.departmentId, row.departmentId));
+		for (const grant of departmentRows) departmentGrants.add(grant.code);
+	}
+	for (const code of departmentGrants) permissionCodes.add(code);
 	const overrideRows = await db
 		.select({ code: permissions.code, effect: userPermissions.effect })
 		.from(userPermissions)
 		.innerJoin(permissions, eq(permissions.id, userPermissions.permissionId))
 		.where(eq(userPermissions.userId, userId));
+	const personalGrants = new Set<string>();
 	for (const override of overrideRows) {
 		if (override.effect === "DENY") permissionCodes.delete(override.code);
-		else permissionCodes.add(override.code);
+		else {
+			permissionCodes.add(override.code);
+			personalGrants.add(override.code);
+		}
 	}
 
 	return {
@@ -327,6 +374,8 @@ export async function loadViewer(
 		roleCodes,
 		permissions: permissionCodes,
 		roleGrants,
+		departmentGrants,
+		personalGrants,
 	};
 }
 
@@ -473,7 +522,7 @@ export async function signIn(
 	auth: Auth,
 	db: DatabaseHandle,
 	input: { email: string; password: string },
-	ipAddress?: string,
+	ipAddress?: string | null,
 ): Promise<SignInResult> {
 	// Throttle before any credential is verified, so guessing costs nothing
 	// when the budget is already exhausted.
@@ -540,7 +589,7 @@ export async function changePassword(
 	headers: Headers,
 	input: { currentPassword: string; newPassword: string },
 	identity: string,
-	ipAddress?: string,
+	ipAddress?: string | null,
 ): Promise<boolean> {
 	if (ipAddress) {
 		const blocked = await checkThrottle(db, identity, ipAddress);
@@ -588,7 +637,7 @@ export async function requestPasswordReset(
 	db: DatabaseHandle,
 	config: AppConfig,
 	input: { email: string; redirectTo: string },
-	ipAddress?: string,
+	ipAddress?: string | null,
 ): Promise<boolean> {
 	if (ipAddress) {
 		const blocked = await checkThrottle(db, input.email, ipAddress);
@@ -616,9 +665,12 @@ export async function requestPasswordReset(
 
 	if (store.outcome && !store.outcome.delivered) {
 		if (ipAddress) await recordFailure(db, input.email, ipAddress);
+		// Generic to the (anonymous) caller: transport detail — SMTP hosts,
+		// ports, connection errors — stays in the delivery record/log only.
+		// The notification id correlates the two without disclosing either.
 		throw new DomainError(
 			"INTERNAL",
-			`The reset message could not be delivered: ${store.outcome.errorMessage}`,
+			"The reset message could not be delivered.",
 			{ delivery: "FAILED", notificationId: store.outcome.notificationId },
 		);
 	}
@@ -676,6 +728,7 @@ export async function requestEmailChange(
 	config: AppConfig,
 	headers: Headers,
 	input: { currentPassword: string; newEmail: string },
+	ipAddress?: string | null,
 ): Promise<boolean> {
 	if (!config.smtpUrl) {
 		throw new DomainError(
@@ -708,6 +761,18 @@ export async function requestEmailChange(
 		);
 	}
 
+	// Throttle the current-password check (2026-12 audit N8): without it, a
+	// captured session could brute-force the account password here even
+	// though login is throttled.
+	if (ipAddress) {
+		const blocked = await checkThrottle(
+			db,
+			session.viewer.email,
+			ipAddress,
+		);
+		if (blocked) throw blocked;
+	}
+
 	// The library's change-email request carries no password: the caller's
 	// current password is verified against their own credential row here.
 	const [credential] = await db
@@ -734,10 +799,16 @@ export async function requestEmailChange(
 			password: input.currentPassword,
 		}))
 	) {
+		if (ipAddress) {
+			await recordFailure(db, session.viewer.email, ipAddress);
+		}
 		throw new DomainError(
 			"VALIDATION_FAILED",
 			"That is not your current password.",
 		);
+	}
+	if (ipAddress) {
+		await recordSuccess(db, session.viewer.email, ipAddress);
 	}
 
 	const [taken] = await db
@@ -761,9 +832,11 @@ export async function requestEmailChange(
 	});
 
 	if (store.outcome && !store.outcome.delivered) {
+		// Generic failure to the caller (2026-12 audit N25 pattern): the
+		// transport detail stays in the delivery record, not the response.
 		throw new DomainError(
 			"INTERNAL",
-			`The verification message could not be delivered: ${store.outcome.errorMessage}`,
+			"The verification message could not be delivered.",
 			{ delivery: "FAILED", notificationId: store.outcome.notificationId },
 		);
 	}
@@ -967,6 +1040,12 @@ export async function setUserPassword(
 		.update(account)
 		.set({ password: hashed, updatedAt: new Date() })
 		.where(eq(account.id, credential.id));
+
+	// An administrative reset revokes every session and bot link of the
+	// target account (2026-12 audit N7): whoever held a session before the
+	// reset must sign in again with the new password.
+	await db.delete(session).where(eq(session.userId, input.userId));
+	await db.delete(telegramLinks).where(eq(telegramLinks.userId, input.userId));
 
 	return true;
 }

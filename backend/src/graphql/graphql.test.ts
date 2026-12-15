@@ -47,6 +47,28 @@ function execute(body: unknown, bearer?: string) {
 	});
 }
 
+/** The test config with only the production flag flipped: the validation
+ * rules read `isProduction`, so this exercises the production gate without
+ * needing a full production deployment configuration. */
+function productionConfig(): AppConfig {
+	return {
+		...config,
+		env: "production",
+		isProduction: true,
+		isDevelopment: false,
+		isTest: false,
+	};
+}
+
+function executeProduction(body: unknown, bearer?: string) {
+	return executeGraphQL(body as never, {
+		db,
+		config: productionConfig(),
+		request: request(body, bearer),
+		auth,
+	});
+}
+
 beforeAll(async () => {
 	testDb = await createTestDatabase();
 	db = testDb.db;
@@ -250,6 +272,65 @@ describe("request and response envelope", () => {
 			(result.data as { __schema: { queryType: { name: string } } }).__schema
 				.queryType.name,
 		).toBe("Query");
+	});
+
+	test("allows __type introspection outside production", async () => {
+		const result = await execute(
+			{ query: '{ __type(name: "Query") { name } }' },
+			token,
+		);
+		expect(result.errors).toBeUndefined();
+		expect((result.data as { __type: { name: string } }).__type.name).toBe(
+			"Query",
+		);
+	});
+
+	test("production rejects __schema even for an authenticated caller", async () => {
+		const result = await executeProduction(
+			{ query: "{ __schema { queryType { name } } }" },
+			token,
+		);
+		expect(result.data).toBeUndefined();
+		expect(result.errors?.[0]?.extensions?.code).toBe("VALIDATION_FAILED");
+	});
+
+	test("production rejects __type even for an authenticated caller", async () => {
+		const result = await executeProduction(
+			{ query: '{ __type(name: "Query") { name } }' },
+			token,
+		);
+		expect(result.data).toBeUndefined();
+		expect(result.errors?.[0]?.extensions?.code).toBe("VALIDATION_FAILED");
+	});
+
+	test("production still executes ordinary operations", async () => {
+		const result = await executeProduction(
+			{ query: "{ viewer { user { id } } }" },
+			token,
+		);
+		expect(result.errors).toBeUndefined();
+		expect(
+			(result.data as { viewer: { user: { id: string } } }).viewer.user.id,
+		).toBe(VIEWER_ID);
+	});
+
+	test("production validation errors carry no field-name suggestion", async () => {
+		const result = await executeProduction(
+			{ query: "{ viewr { user { id } } }" },
+			token,
+		);
+		expect(result.data).toBeUndefined();
+		expect(result.errors?.[0]?.extensions?.code).toBe("VALIDATION_FAILED");
+		expect(result.errors?.[0]?.message).toContain(
+			'Cannot query field "viewr" on type "Query".',
+		);
+		expect(result.errors?.[0]?.message).not.toContain("Did you mean");
+	});
+
+	test("development validation errors may suggest the field name", async () => {
+		const result = await execute({ query: "{ viewr { user { id } } }" }, token);
+		expect(result.data).toBeUndefined();
+		expect(result.errors?.[0]?.message).toContain("Did you mean");
 	});
 });
 

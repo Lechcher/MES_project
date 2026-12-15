@@ -74,9 +74,9 @@ const ROLE_RANK: Partial<Record<RoleCode, number>> = {
 };
 
 /** The highest violation rank a set of roles carries. */
-function highestRank(roleCodes: readonly RoleCode[]): number {
+function highestRank(roleCodes: readonly string[]): number {
 	return roleCodes.reduce(
-		(best, code) => Math.max(best, ROLE_RANK[code] ?? 0),
+		(best, code) => Math.max(best, ROLE_RANK[code as RoleCode] ?? 0),
 		0,
 	);
 }

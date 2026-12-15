@@ -122,7 +122,7 @@ export function decryptToken(payload: string, key: TokenEncryptionKey): string {
 export const SHOPIFY_OAUTH_CALLBACK_PATH = "/api/v1/shoptify/oauth/callback";
 const SHOPIFY_WEBHOOK_PATH = "/api/v1/shoptify/webhooks";
 
-function isLocalOrPrivateHostname(hostname: string): boolean {
+export function isLocalOrPrivateHostname(hostname: string): boolean {
 	const host = hostname.toLowerCase();
 	if (
 		host === "localhost" ||

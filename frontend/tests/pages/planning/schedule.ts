@@ -101,6 +101,11 @@ export class SchedulePage extends BasePage {
       }
       const before = this.rangeParams();
       await day.first().click();
+      // Picking the day that already bounds the applied range cannot move
+      // the URL params, so there is nothing to wait for; the applied-range
+      // poll at the end of openRange verifies the final outcome instead.
+      const [beforeFrom, beforeTo] = before.split("/");
+      if (toIsoDay(dmy) === beforeFrom || toIsoDay(dmy) === beforeTo) return;
       // Each endpoint click commits through the picker's onChange, which
       // navigates the URL a beat later: waiting for the URL to move keeps
       // the second pick from racing the first pick's commit, which would

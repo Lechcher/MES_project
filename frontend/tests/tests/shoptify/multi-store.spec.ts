@@ -57,7 +57,7 @@ test.describe("shoptify app", () => {
     await expect(nav).toBeVisible();
     await nav.getByRole("link", { name: /^products$/i }).click();
     await expect(
-      page.getByRole("heading", { level: 1, name: /catalog/i }),
+      page.getByRole("heading", { level: 1, name: /products/i }),
     ).toBeVisible();
     await expect(
       page.getByRole("button", { name: /add product/i }),
@@ -93,7 +93,7 @@ test.describe("shoptify app", () => {
 
     const shoptify = new ShoptifyPage(page);
     for (const [navigate, heading] of [
-      [() => shoptify.gotoC(), /catalog/i],
+      [() => shoptify.gotoC(), /products/i],
       [() => shoptify.gotoCustomers(), /customers/i],
       [() => shoptify.gotoFinance(), /finance/i],
       [() => shoptify.gotoAutomation(), /automation/i],
@@ -240,7 +240,8 @@ test.describe("shoptify app", () => {
     // a store must be connected. Neither is an empty chart with no explanation.
     await expect(
       page
-        .getByText(/^revenue$/i)
+        .locator("p")
+        .filter({ hasText: /^revenue$/i })
         .or(page.getByText(/no active shopify store/i)),
     ).toBeVisible();
 

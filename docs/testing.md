@@ -86,9 +86,24 @@ bun run test:e2e:ci
 
 ## Prerequisites
 
-Both the frontend dev server (port 3000) and backend dev server (port 3001)
-must be running. Playwright's `webServer` configuration starts them
-automatically when tests run.
+Playwright's `webServer` configuration starts both dev servers automatically:
+the frontend on port 3000 and the backend on port 3001. The backend is started
+with `MES_SMTP_URL` pointed at the suite's mail sink
+(`tests/fixtures/mail-sink.ts`), so the account flows can read the verification
+links they mail.
+
+The suite therefore owns those two ports by default: stop a running
+`bun run dev` before `bun run test:e2e`, or Playwright reports the port as
+occupied. To drive an already-running stack instead, opt in explicitly:
+
+```bash
+PW_REUSE_SERVER=1 bun run test:e2e
+```
+
+A reused backend does not carry the mail-sink environment, so the email-change
+account spec fails with "no confirmation link" unless that backend is itself
+started with `MES_SMTP_URL=smtp://127.0.0.1:2525`. Prefer the default
+(Playwright-owned servers) when running the account suite.
 
 ## Writing Tests
 
@@ -176,7 +191,8 @@ bunx playwright show-report
 Common causes of a failure:
 
 - The dev server was not ready when the test ran — make sure ports 3000 and
-  3001 are free, or let `webServer` start them.
+  3001 are free so `webServer` can start them (or set `PW_REUSE_SERVER=1` to
+  drive a stack you started yourself).
 - A selector changed — use `data-testid` attributes (see the page objects) so
   the tests do not depend on styling classes.
 - The test ran before an async update settled — prefer `waitFor` on a visible

@@ -52,7 +52,7 @@ import {
 	uploadAttachments,
 } from "./files/attachments";
 import { executeGraphQL } from "./graphql";
-import { hasRole } from "./graphql/access";
+import { hasViewerRole } from "./graphql/access";
 import {
 	initSentry,
 	sentryCaptureStoreFailure,
@@ -147,6 +147,7 @@ export function createService(deps: ServiceDependencies) {
 	return (
 		new Elysia({ name: "mes-backend" })
 			.onRequest(({ request, set }) => {
+				set.headers["x-content-type-options"] = "nosniff";
 				if (request.method === "OPTIONS") {
 					set.status = 204;
 					for (const [key, value] of Object.entries(corsHeaders)) {
@@ -154,7 +155,10 @@ export function createService(deps: ServiceDependencies) {
 					}
 					// Short-circuit the preflight: returning a response stops routing,
 					// otherwise the unmatched OPTIONS request falls through to a 404.
-					return new Response(null, { status: 204, headers: corsHeaders });
+					return new Response(null, {
+						status: 204,
+						headers: { ...corsHeaders, "x-content-type-options": "nosniff" },
+					});
 				}
 			})
 			.onRequest(sentryOnRequest)
@@ -190,13 +194,21 @@ export function createService(deps: ServiceDependencies) {
 			.onAfterHandle(({ request, set, responseValue }) => {
 				recordGraphQLFailure(logger, request, set.status, responseValue);
 			})
+			// Baseline sniffing protection on routed responses, including when
+			// the port is reached directly without the frontend proxy or
+			// reverse proxy in front (2026-12 retest I-2). The not-found
+			// response is covered by the `onRequest` hook above; the preflight
+			// short circuit and the SSE stream return raw Responses that
+			// bypass these hooks, so they set the header themselves.
+			.onAfterHandle(({ set }) => {
+				set.headers["x-content-type-options"] = "nosniff";
+			})
 			.get("/health", () => ({
 				status: "ok",
 				service: "mes-backend",
-				env: config.env,
 				time: new Date().toISOString(),
 			}))
-			.post("/api/v1/graphql", async ({ request, set }) => {
+			.post("/api/v1/graphql", async ({ request, set, server }) => {
 				for (const [key, value] of Object.entries(corsHeaders)) {
 					set.headers[key] = value;
 				}
@@ -235,9 +247,14 @@ export function createService(deps: ServiceDependencies) {
 						auth,
 						events,
 						logger,
-						clientIp:
-							(request as { clientAddress?: string | null }).clientAddress ??
-							null,
+						// Server-derived client IP (2026-12 audit N1): the direct
+						// peer from the socket; `x-forwarded-for` is honored only
+						// when that peer is a configured trusted proxy.
+						clientIp: resolveClientIp(
+							server?.requestIP(request)?.address ?? null,
+							request.headers.get("x-forwarded-for"),
+							config.trustedProxies,
+						),
 					},
 				);
 
@@ -286,10 +303,7 @@ export function createService(deps: ServiceDependencies) {
 				// operate on any artifact. Return 404 either way so the route
 				// never confirms an artifact's existence to another viewer.
 				const isOwner = artifact.userId === viewer.id;
-				const isAdmin = hasRole(
-					{ roleCodes: viewer.roleCodes } as { roleCodes: readonly string[] },
-					"SUPER_ADMIN",
-				);
+				const isAdmin = hasViewerRole(viewer, "SUPER_ADMIN");
 				if (!isOwner && !isAdmin) {
 					set.status = 404;
 					return { error: "Export artifact not found." };
@@ -391,9 +405,22 @@ export function createService(deps: ServiceDependencies) {
 				for (const [key, value] of Object.entries(corsHeaders)) {
 					response.headers.set(key, value);
 				}
+				response.headers.set("x-content-type-options", "nosniff");
 				return response;
 			})
-			.all("/api/auth/*", ({ request }) => auth.handler(request))
+			.all("/api/auth/*", ({ request, set }) => {
+				// The library's change-email endpoint needs only a session and
+				// would bypass the password-verified MES flow (2026-12 audit N6).
+				const pathname = new URL(request.url).pathname;
+				if (
+					pathname === "/api/auth/change-email" ||
+					pathname === "/api/auth/change-email/"
+				) {
+					set.status = 404;
+					return { error: "Not found." };
+				}
+				return auth.handler(request);
+			})
 			// Shopify module raw HTTP surface: the webhook receiver and the
 			// OAuth callback. Both read the request themselves — the receiver
 			// needs the raw body (HMAC over unparsed bytes), so no framework
@@ -412,6 +439,33 @@ export function createService(deps: ServiceDependencies) {
 				if (set.status === undefined) set.status = 200;
 			})
 	);
+}
+
+/**
+ * Resolve the client address for throttling/audit (2026-12 audit N1).
+ *
+ * The direct socket peer is authoritative. `x-forwarded-for` is honored
+ * only when that immediate peer is a configured trusted proxy, in which
+ * case the leftmost forwarded entry is the original client; a forged
+ * header from any other peer is ignored.
+ */
+export function resolveClientIp(
+	directAddress: string | null,
+	forwardedFor: string | null,
+	trustedProxies: readonly string[],
+): string | null {
+	const direct = directAddress?.trim() ?? "";
+	if (direct === "") return null;
+	const unmapped = direct.replace(/^::ffff:/i, "");
+	const trusted = trustedProxies.some((proxy) => {
+		const candidate = proxy.trim().replace(/^::ffff:/i, "");
+		return candidate !== "" && candidate === unmapped;
+	});
+	if (trusted) {
+		const forwarded = forwardedFor?.split(",")[0]?.trim();
+		if (forwarded) return forwarded;
+	}
+	return direct;
 }
 
 /**

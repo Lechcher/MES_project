@@ -11,7 +11,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { type AppConfig, loadConfig } from "../config";
 import type { DatabaseHandle } from "../db";
-import { notifications, user } from "../db/schema";
+import { notifications, telegramLinks, user } from "../db/schema";
 import {
 	createTestDatabase,
 	signUpWithDepartment,
@@ -28,6 +28,7 @@ import {
 	type Auth,
 	createAuth,
 	requestPasswordReset,
+	resolveSession,
 	resetPassword,
 	signIn,
 } from "./index";
@@ -128,6 +129,41 @@ describe("a request whose message was attempted and failed reports failure", () 
 				},
 			),
 		).rejects.toThrow(/could not be delivered/);
+	});
+
+	test("the caller gets a generic failure, transport detail stays server-side (N25)", async () => {
+		const email = "generic-failure@example.test";
+		await createAccount(email);
+
+		const sender = createRecordingMailSender();
+		sender.failNext(new Error("connect ECONNREFUSED smtp.internal:465"));
+
+		let caught: unknown;
+		try {
+			await requestPasswordReset(authWith(sender), db, config, {
+				email,
+				redirectTo: "http://localhost:3000/reset-password",
+			});
+		} catch (error) {
+			caught = error;
+		}
+		expect(caught).toMatchObject({ code: "INTERNAL" });
+		const message =
+			caught instanceof Error ? caught.message : String(caught);
+		expect(message).not.toContain("ECONNREFUSED");
+		expect(message).not.toContain("smtp.internal");
+		expect(message).not.toContain("465");
+		const details = (caught as { details?: { notificationId?: string } })
+			.details;
+		expect(details?.notificationId).toBeTruthy();
+		// The transport detail is in the server-side delivery record.
+		const rows = await db
+			.select()
+			.from(notifications)
+			.where(eq(notifications.recipient, email));
+		const failed = rows.find((row) => row.status === "FAILED");
+		expect(failed?.id).toBe(details?.notificationId);
+		expect(failed?.errorMessage ?? "").toContain("ECONNREFUSED");
 	});
 
 	test("the failure is recorded with a reason and no credential", async () => {
@@ -440,5 +476,43 @@ describe("the delivery outcome is recorded", () => {
 
 		expect(lines).toHaveLength(0);
 		expect(sender.sent).toHaveLength(0);
+	});
+});
+
+describe("a completed reset revokes sessions and Telegram links (N7/N2)", () => {
+	test("previously issued tokens and bot links no longer authenticate", async () => {
+		const email = "revoke-on-reset@example.test";
+		const userId = await createAccount(email);
+		const auth = authWith(createRecordingMailSender());
+		const { token } = await signIn(auth, db, { email, password: PASSWORD });
+		expect(await resolveSession(db, token)).not.toBeNull();
+		await db.insert(telegramLinks).values({
+			id: crypto.randomUUID(),
+			userId,
+			telegramUserId: `tg-reset-${userId}`,
+			telegramChatId: `tg-reset-${userId}`,
+			isActive: true,
+		});
+
+		const sender = createRecordingMailSender();
+		const resetAuth = authWith(sender);
+		await requestPasswordReset(resetAuth, db, config, {
+			email,
+			redirectTo: "http://localhost:3000/reset-password",
+		});
+		const resetToken = tokenFrom(sender.sent[0]);
+		expect(
+			await resetPassword(resetAuth, {
+				token: resetToken,
+				newPassword: NEW_PASSWORD,
+			}),
+		).toBe(true);
+
+		expect(await resolveSession(db, token)).toBeNull();
+		const links = await db
+			.select()
+			.from(telegramLinks)
+			.where(eq(telegramLinks.userId, userId));
+		expect(links).toHaveLength(0);
 	});
 });

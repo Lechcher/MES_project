@@ -19,6 +19,7 @@
 
 import { useEffect } from "react";
 import type { ResolvedTheme } from "@/lib/mes/theme/config";
+import { telegramWebOrigin } from "./session-bridge";
 
 /** The selector for the frames MES mounts for the module. */
 export const FRAME_SELECTOR = "iframe[data-telegram-frame]";
@@ -29,11 +30,13 @@ export function postThemeToFrames(theme: ResolvedTheme): void {
   for (const frame of document.querySelectorAll<HTMLIFrameElement>(
     FRAME_SELECTOR,
   )) {
-    // Same-origin iframes only: the client is served from `/telegram-web/`,
-    // and the message is never broadcast anywhere else.
+    // Bound to the configured Telegram Web origin (2026-12 audit N20) —
+    // the isolated frame's exact origin, never this page's origin and
+    // never a wildcard. Falls back to this origin only when no Telegram
+    // Web origin is configured (same-origin serving).
     frame.contentWindow?.postMessage(
       { source: "mes", type: "theme", theme },
-      window.location.origin,
+      telegramWebOrigin() || window.location.origin,
     );
   }
 }

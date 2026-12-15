@@ -211,7 +211,6 @@ export function TaskCompletionDialog({
           ) : null}
 
           <AttachmentField
-            taskId={task.id}
             attachmentIds={attachmentIds}
             onChange={setAttachmentIds}
             onUnresolvedChange={setUnresolvedAttachment}

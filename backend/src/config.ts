@@ -414,6 +414,22 @@ function resolveTelegramEncryptionKey(env: Env): string | null {
 }
 
 /**
+ * Whether a secret is one short pattern repeated to its full length —
+ * a single repeated character, or a period of at most 8 characters tiled
+ * across the whole value. Such secrets pass a length check while carrying
+ * almost no entropy (N32).
+ */
+function isRepeatedPatternSecret(secret: string): boolean {
+	for (let period = 1; period <= 8; period++) {
+		const pattern = secret.slice(0, period);
+		if (pattern.repeat(Math.ceil(secret.length / period)).startsWith(secret)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/**
  * Build the runtime configuration.
  *
  * @param env - Environment source, injectable for tests.
@@ -463,10 +479,22 @@ export function loadConfig(
 		if (
 			authSecret === "change-me-in-production" ||
 			authSecret === "development-secret" ||
-			authSecret === "mes-dev-secret"
+			authSecret === "mes-dev-secret" ||
+			authSecret === "0123456789abcdef0123456789abcdef" ||
+			authSecret === "12345678901234567890123456789012" ||
+			authSecret === "passwordpasswordpasswordpassword"
 		) {
 			throw new ConfigurationError(
 				"BETTER_AUTH_SECRET must not be a known placeholder in production.",
+				["BETTER_AUTH_SECRET"],
+			);
+		}
+		// A single repeated character ("a" × 32) or a short pattern repeated
+		// to length ("abcabc…") passes the length check but carries almost
+		// no entropy (N32). The secret value itself is never logged.
+		if (isRepeatedPatternSecret(authSecret)) {
+			throw new ConfigurationError(
+				"BETTER_AUTH_SECRET must not be a repeated character or repeated pattern in production.",
 				["BETTER_AUTH_SECRET"],
 			);
 		}

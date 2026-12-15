@@ -104,6 +104,9 @@ describe("shoptify webhook route", () => {
 			post(body, {
 				"content-type": "application/json",
 				"x-shopify-topic": "orders/create",
+				// Replay headers are part of the delivery contract (N13).
+				"x-shopify-webhook-id": `wh-${Math.random()}`,
+				"x-shopify-event-time": String(Date.now()),
 				"x-shopify-shop-domain": SHOP,
 				"x-shopify-hmac-sha256": computeWebhookHmac(body, SECRET),
 			}),
@@ -134,6 +137,9 @@ describe("shoptify webhook route", () => {
 			post(body, {
 				"content-type": "application/json",
 				"x-shopify-topic": "orders/create",
+				// Replay headers are part of the delivery contract (N13).
+				"x-shopify-webhook-id": `wh-${Math.random()}`,
+				"x-shopify-event-time": String(Date.now()),
 				"x-shopify-shop-domain": SHOP,
 				"x-shopify-hmac-sha256": Buffer.from("wrong-sig").toString("base64"),
 			}),
@@ -158,6 +164,9 @@ describe("shoptify webhook route", () => {
 			post(body, {
 				"content-type": "application/json",
 				"x-shopify-topic": "orders/create",
+				// Replay headers are part of the delivery contract (N13).
+				"x-shopify-webhook-id": `wh-${Math.random()}`,
+				"x-shopify-event-time": String(Date.now()),
 				"x-shopify-shop-domain": SHOP,
 				// Signing with the stored value is what a naive receiver would
 				// compare against; it must be rejected.
@@ -183,6 +192,9 @@ describe("shoptify webhook route", () => {
 		const response = await app.handle(
 			post(body, {
 				"x-shopify-topic": "orders/create",
+				// Replay headers are part of the delivery contract (N13).
+				"x-shopify-webhook-id": `wh-${Math.random()}`,
+				"x-shopify-event-time": String(Date.now()),
 				"x-shopify-shop-domain": "unknown.myshopify.com",
 				"x-shopify-hmac-sha256": Buffer.from("x").toString("base64"),
 			}),

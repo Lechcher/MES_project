@@ -49,156 +49,161 @@ export class SettingsPage extends BasePage {
   async openRBAC() {
     await this.rbacTab.click();
     await this.waitForNetworkIdle();
-    // The role columns and the sections below the matrix need the roles
-    // query, which settles after the permission catalog.
-    await expect(this.roleHeader("Super Admin")).toBeVisible();
+    // The Department/Personal grids need the department and catalog queries,
+    // which settle after the tab opens.
+    await expect(this.departmentSectionTab).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await expect(this.departmentCard("Engineering").first()).toBeVisible();
+  }
+
+  /* ───────────────────── RBAC grids and dialogs ───────────────────── */
+
+  /** The two RBAC sections. */
+  readonly departmentSectionTab = this.page.getByRole("tab", {
+    name: /^department$/i,
+  });
+  readonly personalSectionTab = this.page.getByRole("tab", {
+    name: /^personal$/i,
+  });
+
+  /** A department card (its name, type badge, code, and counts). */
+  departmentCard(name: string) {
+    return this.page
+      .getByRole("button")
+      .filter({ has: this.page.getByText(name, { exact: true }) });
+  }
+
+  /** A person card, matched by a name, user code, or substring of either. */
+  personCard(text: string | RegExp) {
+    return this.page
+      .getByRole("tabpanel", { name: /personal/i })
+      .getByRole("button")
+      .filter({ hasText: text });
+  }
+
+  readonly departmentSearch = this.page.getByLabel(/search departments/i);
+  readonly peopleSearch = this.page.getByLabel(/search people/i);
+
+  /** Switch to the Personal section and wait for its cards. */
+  async openPersonalSection() {
+    await this.personalSectionTab.click();
+    await this.waitForNetworkIdle();
+    await expect(this.peopleSearch).toBeVisible();
+  }
+
+  /** Open one department's permission dialog. */
+  async openDepartment(name: string) {
+    await this.departmentCard(name).first().click();
+    await this.waitForNetworkIdle();
+    await expect(this.rbacDialog).toBeVisible();
+  }
+
+  /** Open one person's dialog from the Personal grid. */
+  async openPerson(text: string) {
+    await this.peopleSearch.fill(text);
+    await this.waitForNetworkIdle();
+    await this.personCard(/V\d{7}/)
+      .first()
+      .click();
+    await this.waitForNetworkIdle();
+    await expect(this.rbacDialog).toBeVisible();
+  }
+
+  /** The RBAC detail dialog currently open (department or person). */
+  get rbacDialog() {
+    return this.page.getByRole("dialog");
+  }
+
+  /** The dialog's Apply button. */
+  get applyButton() {
+    return this.rbacDialog.getByRole("button", { name: /^apply$/i });
+  }
+
+  /** One permission's checkbox in the open dialog. */
+  dialogPermissionCheckbox(code: string) {
+    return this.rbacDialog
+      .locator("li")
+      .filter({ hasText: code })
+      .first()
+      .getByRole("checkbox")
+      .first();
+  }
+
+  /** Tick or clear one permission in a department dialog and apply. */
+  async applyDepartmentPermission(code: string, granted: boolean) {
+    const checkbox = this.dialogPermissionCheckbox(code);
+    if ((await checkbox.isChecked()) !== granted) {
+      await checkbox.click();
+      await this.applyButton.click();
+      await this.waitForNetworkIdle();
+    } else {
+      // Nothing to change: Apply stays disabled, so close without a write.
+      await this.rbacDialog.getByRole("button", { name: /cancel/i }).click();
+    }
+    await expect(this.rbacDialog).toHaveCount(0);
+  }
+
+  /** Set one permission's state in a person dialog (allow or deny). */
+  async setPersonPermission(code: string, effect: "allow" | "deny" | "clear") {
+    const row = this.rbacDialog.locator("li").filter({ hasText: code }).first();
+    const allow = row.getByRole("checkbox", { name: /^allow$/i });
+    const deny = row.getByRole("checkbox", { name: /^deny$/i });
+    if (effect === "clear") {
+      if (await allow.isChecked()) await allow.click();
+      if (await deny.isChecked()) await deny.click();
+      return;
+    }
+    await (effect === "allow" ? allow : deny).click();
+  }
+
+  /** Save the open dialog's working set. */
+  async applyDialog() {
+    await this.applyButton.click();
+    await this.waitForNetworkIdle();
+    await expect(this.rbacDialog).toHaveCount(0);
+  }
+
+  /** Create a custom role from a person dialog, granting one code. */
+  async createRoleFromPerson(
+    code: string,
+    name: string,
+    permissionCode: string,
+  ) {
+    await this.rbacDialog
+      .getByRole("button", { name: /new custom role/i })
+      .click();
+    const roleDialog = this.page
+      .getByRole("dialog")
+      .filter({ hasText: /new role/i })
+      .last();
+    await roleDialog.getByLabel(/role code/i).fill(code);
+    await roleDialog.getByLabel(/^name$/i).fill(name);
+    await roleDialog
+      .locator("li")
+      .filter({ hasText: permissionCode })
+      .first()
+      .getByRole("checkbox")
+      .click();
+    await roleDialog.getByRole("button", { name: /save role/i }).click();
+    await this.waitForNetworkIdle();
     await expect(
-      this.page.getByRole("heading", { name: /custom roles/i }),
+      this.rbacDialog.locator("li").filter({ hasText: code }).first(),
     ).toBeVisible();
   }
 
-  /* ───────────────── RBAC matrix panel ───────────────── */
-
-  /** The matrix table's permission-code rows. */
-  get permissionRows() {
-    return this.page.locator("table tbody tr");
-  }
-
-  /** One permission row, by its code. */
-  permissionRow(code: string) {
-    return this.page
-      .locator("table tbody tr")
-      .filter({ hasText: code })
-      .first();
-  }
-
-  /**
-   * The column a role sits at, read off the header row.
-   *
-   * The server lists roles by code, so a custom role shifts the system
-   * columns; reading the header keeps the locator honest either way.
-   */
-  private async columnOf(roleName: string): Promise<number> {
-    const headers = this.page.locator("table thead th");
-    const count = await headers.count();
-    for (let index = 1; index < count; index += 1) {
-      const text = (await headers.nth(index).textContent()) ?? "";
-      if (text.includes(roleName)) return index;
-    }
-    throw new Error(`No matrix column for ${roleName}`);
-  }
-
-  /** The cell holding one role's checkbox for one permission code. */
-  async cell(roleName: string, code: string) {
-    return this.permissionRow(code)
-      .locator("td")
-      .nth(await this.columnOf(roleName));
-  }
-
-  /** A column header, for the granted-count and bulk controls. */
-  roleHeader(roleName: string) {
-    return this.page
-      .locator("table thead th")
-      .filter({ hasText: roleName })
-      .first();
-  }
-
-  /** The checkbox for one role × permission cell. */
-  async cellCheckbox(roleName: string, code: string) {
-    return (await this.cell(roleName, code)).getByRole("checkbox");
-  }
-
-  /**
-   * Toggle one matrix cell and wait for the write to land.
-   *
-   * The write refetches the roles, which is slower than a default poll, so
-   * the state is asserted after the network settles rather than by the
-   * checkbox action itself.
-   */
-  async toggleCell(roleName: string, code: string, granted: boolean) {
-    const checkbox = await this.cellCheckbox(roleName, code);
-    await checkbox.click();
-    await this.waitForNetworkIdle();
-    await expect
-      .poll(async () => (await checkbox.isChecked()) === granted, {
-        timeout: 15000,
-      })
-      .toBe(true);
-  }
-
-  /** The granted-count line in a role's column header. */
-  grantedCount(roleName: string) {
-    return this.roleHeader(roleName).getByText(/\d+ permission/);
-  }
-
-  /** The matrix's search field. */
-  get searchInput() {
-    return this.page.getByLabel(/search the permission matrix/i);
-  }
-
-  /**
-   * The bulk "Grant" control in a role's column header.
-   *
-   * The header controls act on the currently visible permission rows: with
-   * no search filter that is every permission, which is how the specs grant
-   * a scratch role's whole set in one confirmed action.
-   */
-  bulkGrantButton(roleName: string) {
-    return this.roleHeader(roleName).getByRole("button", { name: /^grant$/i });
-  }
-
-  /** The bulk "Revoke" control in a role's column header. */
-  bulkRevokeButton(roleName: string) {
-    return this.roleHeader(roleName).getByRole("button", {
-      name: /^revoke$/i,
-    });
-  }
-
-  /** The confirmation dialog's apply button. */
-  get confirmApplyButton() {
-    return this.page.getByRole("button", { name: /^apply$/i });
-  }
-
-  /** The "New custom role" button (the toolbar's, first of the section's). */
-  get createRoleButton() {
-    return this.page.getByRole("button", { name: /new custom role/i }).first();
-  }
-
-  /**
-   * Create a custom role, removing a leftover with the same code first so
-   * the spec is re-runnable against a dev database that kept earlier runs.
-   */
-  async createCustomRole(code: string, name: string) {
-    const leftover = this.customRoleRow(code);
-    if (await leftover.count()) {
-      await leftover.getByRole("button", { name: /^delete$/i }).click();
-      await expect(leftover).toHaveCount(0);
-    }
-    await this.createRoleButton.click();
-    await this.page.getByLabel(/role code/i).fill(code);
-    await this.page.getByLabel(/^name/i).fill(name);
-    await this.page.getByRole("button", { name: /save role/i }).click();
-    await expect(this.customRoleRow(code)).toBeVisible();
-  }
-
-  /** A role row inside the custom-roles section. */
-  customRoleRow(code: string) {
-    return this.page
+  /** Remove one role from the open person dialog. */
+  async removePersonRole(code: string) {
+    await this.rbacDialog
       .locator("li")
       .filter({ hasText: code })
-      .filter({ has: this.page.getByRole("button", { name: /^delete$/i }) })
-      .first();
-  }
-
-  /** Delete one custom role from the custom-roles section. */
-  async deleteCustomRole(code: string) {
-    await this.customRoleRow(code)
-      .getByRole("button", { name: /^delete$/i })
+      .first()
+      .getByRole("button", { name: /^remove$/i })
       .click();
-    await this.waitForNetworkIdle();
   }
 
-  /** Open a user's per-user override editor from their directory row. */
+  /** Open a user's dialog from the user directory (the shared person editor). */
   async openUserPermissions(email: string) {
     // The directory paginates, so search first — the row is on page one.
     await this.page.locator("#dir-search").fill(email);
@@ -207,19 +212,7 @@ export class SettingsPage extends BasePage {
     const row = this.page.locator("tr").filter({ hasText: email }).first();
     await row.getByRole("button", { name: /^permissions$/i }).click();
     await this.waitForNetworkIdle();
-  }
-
-  /** Toggle one code's grant or deny in the override editor. */
-  async toggleOverride(code: string, effect: "grant" | "deny") {
-    const row = this.page.locator("li").filter({ hasText: code }).first();
-    const label = effect === "grant" ? /^grant$/i : /^deny$/i;
-    await row.getByText(label, { exact: true }).click();
-  }
-
-  /** Save the override editor's working set. */
-  async saveOverrides() {
-    await this.page.getByRole("button", { name: /save overrides/i }).click();
-    await this.waitForNetworkIdle();
+    await expect(this.rbacDialog).toBeVisible();
   }
 
   /** Switch to the user directory tab. */

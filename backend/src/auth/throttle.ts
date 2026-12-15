@@ -27,6 +27,14 @@ const LOCK_WINDOW_MS = 15 * 60 * 1000; // 15 minutes
 const STALE_AFTER_MS = 24 * 60 * 60 * 1000; // 24 hours
 
 /**
+ * Normalize a throttle identity so case/whitespace variants of the same
+ * account share one counter (2026-12 audit N1).
+ */
+function normalizeIdentity(identity: string): string {
+	return identity.trim().toLowerCase();
+}
+
+/**
  * Check whether `identity` from `ipAddress` is currently throttled.
  *
  * Returns `null` when the caller may proceed, or a `DomainError` with
@@ -37,13 +45,14 @@ export async function checkThrottle(
 	identity: string,
 	ipAddress: string,
 ): Promise<DomainError | null> {
+	const normalized = normalizeIdentity(identity);
 	const now = Date.now();
 	const [row] = await db
 		.select()
 		.from(authAttempts)
 		.where(
 			and(
-				eq(authAttempts.identity, identity),
+				eq(authAttempts.identity, normalized),
 				eq(authAttempts.ipAddress, ipAddress),
 			),
 		)
@@ -65,6 +74,22 @@ export async function checkThrottle(
 			"RATE_LIMITED",
 			"Too many failed attempts. Try again later.",
 		);
+	}
+
+	// An expired lock (`lockedUntil <= now`) is over: reset the counter so
+	// fresh failures can lock the identity again instead of the stale
+	// `lockedUntil` leaving it permanently unlocked (or permanently locked).
+	if (row.lockedUntil && row.lockedUntil.getTime() <= now) {
+		await db
+			.update(authAttempts)
+			.set({
+				failureCount: 0,
+				lockedUntil: null,
+				firstFailureAt: null,
+				updatedAt: new Date(now),
+			})
+			.where(eq(authAttempts.id, row.id));
+		return null;
 	}
 
 	// If we've reached the budget but are not yet locked, lock now.
@@ -93,23 +118,32 @@ export async function recordFailure(
 	identity: string,
 	ipAddress: string,
 ): Promise<void> {
+	const normalized = normalizeIdentity(identity);
 	const now = Date.now();
 	const [row] = await db
 		.select()
 		.from(authAttempts)
 		.where(
 			and(
-				eq(authAttempts.identity, identity),
+				eq(authAttempts.identity, normalized),
 				eq(authAttempts.ipAddress, ipAddress),
 			),
 		)
 		.limit(1);
 
 	if (row) {
+		// A failure after an expired lock starts a fresh window, so the
+		// identity can be locked again once the budget is spent anew.
+		const lockExpired =
+			row.lockedUntil !== null && row.lockedUntil.getTime() <= now;
 		await db
 			.update(authAttempts)
 			.set({
-				failureCount: row.failureCount + 1,
+				failureCount: (lockExpired ? 0 : row.failureCount) + 1,
+				lockedUntil: lockExpired ? null : row.lockedUntil,
+				firstFailureAt: lockExpired
+					? new Date(now)
+					: (row.firstFailureAt ?? new Date(now)),
 				lastAttemptAt: new Date(now),
 				updatedAt: new Date(now),
 			})
@@ -117,7 +151,7 @@ export async function recordFailure(
 	} else {
 		await db.insert(authAttempts).values({
 			id: crypto.randomUUID(),
-			identity,
+			identity: normalized,
 			ipAddress,
 			failureCount: 1,
 			firstFailureAt: new Date(now),
@@ -141,7 +175,7 @@ export async function recordSuccess(
 		.delete(authAttempts)
 		.where(
 			and(
-				eq(authAttempts.identity, identity),
+				eq(authAttempts.identity, normalizeIdentity(identity)),
 				eq(authAttempts.ipAddress, ipAddress),
 			),
 		);

@@ -16,6 +16,7 @@ import {
 	requestEmailChange,
 	requestPasswordReset,
 	resetPassword,
+	resolveSignInEmail,
 	signIn,
 	signOut,
 } from "../../auth";
@@ -25,6 +26,7 @@ import {
 	SETTINGS_AUDIT_ACTIONS,
 } from "../../domain/settings";
 import { requireViewer } from "../access";
+import { DomainError } from "../errors";
 import type { ViewerContext } from "../context";
 import { loadUser, toUser } from "../shapes";
 
@@ -95,17 +97,34 @@ const queryResolvers: Record<string, Resolver> = {
 const mutationResolvers: Record<string, Resolver> = {
 	login: async (
 		_parent,
-		args: { input: { email: string; password: string } },
+		args: {
+			input: { email?: string | null; userCode?: string | null; password: string };
+		},
 		{ ctx, auth }: AuthContextValue,
 	) => {
+		// Exactly one identifier (2026-12 audit N29): email or user code. An
+		// unknown user code resolves to no email and fails exactly like a
+		// wrong password, so the screen cannot probe which codes exist.
+		const email = args.input.email?.trim() ?? "";
+		const userCode = args.input.userCode?.trim() ?? "";
+		if ((email !== "") === (userCode !== "")) {
+			throw new DomainError(
+				"VALIDATION_FAILED",
+				"Provide exactly one of email or userCode.",
+			);
+		}
+		const resolvedEmail =
+			email !== ""
+				? email.toLowerCase()
+				: ((await resolveSignInEmail(ctx.db, userCode)) ?? userCode);
 		const result = await signIn(
 			auth,
 			ctx.db,
 			{
-				email: args.input.email,
+				email: resolvedEmail,
 				password: args.input.password,
 			},
-			ctx.session?.ipAddress ?? null,
+			ctx.request.ipAddress ?? undefined,
 		);
 
 		const [userRow] = await ctx.db
@@ -136,7 +155,14 @@ const mutationResolvers: Record<string, Resolver> = {
 			session: sessionShape,
 			viewer: {
 				user: toUser(userRow),
-				session: sessionShape,
+				// Viewer reads never re-echo the bearer token (N32); it is
+				// issued once via AuthPayload.session above.
+				session: {
+					id: sessionShape.id,
+					expiresAt: sessionShape.expiresAt,
+					ipAddress: sessionShape.ipAddress,
+					userAgent: sessionShape.userAgent,
+				},
 				permissionCodes: [...(result.viewer.permissions ?? [])],
 			},
 		};
@@ -160,7 +186,7 @@ const mutationResolvers: Record<string, Resolver> = {
 				email: args.email,
 				redirectTo: `${ctx.config.webOrigin}/reset-password`,
 			},
-			ctx.session.ipAddress,
+			ctx.request.ipAddress ?? undefined,
 		);
 	},
 
@@ -190,7 +216,7 @@ const mutationResolvers: Record<string, Resolver> = {
 				newPassword: args.input.newPassword,
 			},
 			viewer.email,
-			ctx.session.ipAddress,
+			ctx.request.ipAddress ?? undefined,
 		);
 		await recordCredentialChangeAudit(ctx, {
 			action: SETTINGS_AUDIT_ACTIONS.USER_PASSWORD_CHANGE,
@@ -212,6 +238,7 @@ const mutationResolvers: Record<string, Resolver> = {
 			ctx.config,
 			headersFrom(ctx),
 			args.input,
+			ctx.request.ipAddress ?? undefined,
 		);
 	},
 

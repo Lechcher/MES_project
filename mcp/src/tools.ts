@@ -145,13 +145,13 @@ export function createBugReportTools(api: BugReportApi): BugReportTool[] {
       name: "claim_bug_report",
       title: "Claim a bug report for fixing",
       description:
-        "Claim an OPEN bug report, moving it to IN_PROGRESS with your principal recorded as its claimant. Requires review permissions. A report that is already claimed or fixed fails with STATE_TRANSITION_INVALID. The `confirm` field is required: it must be the string `claim:<reportId>` and represents the human's explicit approval of this mutation — protocol receipt alone is not proof of human approval.",
+        "Claim an OPEN bug report, moving it to IN_PROGRESS with your principal recorded as its claimant. Requires review permissions. A report that is already claimed or fixed fails with STATE_TRANSITION_INVALID. The `confirm` field must equal `claim:<reportId>`: it is only an accidental-call guard derived from the target id, not human approval — authorization comes from the caller's review permissions on the API, which records the acting principal and target in its audit log.",
       inputSchema: z.object({
         id: z.string().describe("The report's id."),
         confirm: z
           .string()
           .describe(
-            'Explicit human-approval token: must equal `claim:<reportId>` (e.g. `claim:abc-123`).',
+            'Accidental-call guard, not human approval: must equal `claim:<reportId>` (e.g. `claim:abc-123`). Authorization is the API permission check plus its audit record.',
           ),
       }),
       handler: async (args: { id: string; confirm: string }) => {
@@ -159,7 +159,10 @@ export function createBugReportTools(api: BugReportApi): BugReportTool[] {
         if (args.confirm !== expected) {
           return toolError({
             code: "VALIDATION_FAILED",
-            message: `Confirmation token mismatch: expected ${expected}.`,
+            message:
+              "`confirm` must equal the action-and-target guard string " +
+              `(expected ${expected}); it guards against accidental calls only — ` +
+              "authorization is enforced by the API permission check and audit log.",
           });
         }
         try {
@@ -174,7 +177,7 @@ export function createBugReportTools(api: BugReportApi): BugReportTool[] {
       name: "resolve_bug_report",
       title: "Resolve a bug report with its fix record",
       description:
-        "Resolve a bug report, recording the fix's title, what was fixed, and the attachment ids of the after-fix images. Requires review permissions. The after-fix images must already be uploaded to the caller's pending slot on the files route; a report already fixed fails with STATE_TRANSITION_INVALID, and an incomplete fix record with VALIDATION_FAILED. The `confirm` field is required: it must be the string `resolve:<reportId>` and represents the human's explicit approval of this mutation.",
+        "Resolve a bug report, recording the fix's title, what was fixed, and the attachment ids of the after-fix images. Requires review permissions. The after-fix images must already be uploaded to the caller's pending slot on the files route; a report already fixed fails with STATE_TRANSITION_INVALID, and an incomplete fix record with VALIDATION_FAILED. The `confirm` field must equal `resolve:<reportId>`: it is only an accidental-call guard derived from the target id, not human approval — authorization comes from the caller's review permissions on the API, which records the acting principal and target in its audit log.",
       inputSchema: z.object({
         id: z.string().describe("The report's id."),
         fixedTitle: z.string().describe("The fix record's title."),
@@ -185,7 +188,7 @@ export function createBugReportTools(api: BugReportApi): BugReportTool[] {
         confirm: z
           .string()
           .describe(
-            'Explicit human-approval token: must equal `resolve:<reportId>` (e.g. `resolve:abc-123`).',
+            'Accidental-call guard, not human approval: must equal `resolve:<reportId>` (e.g. `resolve:abc-123`). Authorization is the API permission check plus its audit record.',
           ),
       }),
       handler: async (args: {
@@ -199,7 +202,10 @@ export function createBugReportTools(api: BugReportApi): BugReportTool[] {
         if (args.confirm !== expected) {
           return toolError({
             code: "VALIDATION_FAILED",
-            message: `Confirmation token mismatch: expected ${expected}.`,
+            message:
+              "`confirm` must equal the action-and-target guard string " +
+              `(expected ${expected}); it guards against accidental calls only — ` +
+              "authorization is enforced by the API permission check and audit log.",
           });
         }
         try {

@@ -7,7 +7,7 @@ Provides the versioned GraphQL boundary through which authenticated clients use 
 ## Requirements
 
 ### Requirement: Versioned GraphQL transport
-The system SHALL expose the MES GraphQL contract at `POST /api/v1/graphql` using JSON request and response envelopes and GraphQL partial-result semantics. Introspection SHALL be available to authorized development and test clients and SHALL be rejected in production without affecting ordinary operations.
+The system SHALL expose the MES GraphQL contract at `POST /api/v1/graphql` using JSON request and response envelopes and GraphQL partial-result semantics. Introspection SHALL be available to development and test clients and SHALL be rejected in production for every caller — authenticated or not — without affecting ordinary operations.
 
 #### Scenario: Execute a query with variables
 - **WHEN** a client posts a valid GraphQL document and variables to the endpoint
@@ -20,6 +20,14 @@ The system SHALL expose the MES GraphQL contract at `POST /api/v1/graphql` using
 #### Scenario: Production introspection is rejected
 - **WHEN** any caller submits an introspection-only document to the production endpoint
 - **THEN** validation rejects it before execution while non-introspection operations continue to work
+
+#### Scenario: Authenticated production introspection is rejected
+- **WHEN** a caller holding a valid session submits `__schema` or `__type` to the production endpoint
+- **THEN** validation rejects the document before execution and ordinary operations by the same session continue to work
+
+#### Scenario: Development introspection remains available
+- **WHEN** a development or test client submits an introspection document to a non-production endpoint
+- **THEN** the schema is returned as before, for tooling and code generation
 
 ### Requirement: Authenticated API sessions
 The system SHALL provide `login`, `logout`, `viewer`, password reset, password change, and self-service email change operations — a request naming the new address and a confirmation applying it — and SHALL require a valid unexpired session for protected operations. The `login` operation SHALL accept either an email address or a user code as the identifier — exactly one of the two — and SHALL report an unknown identifier with the same `UNAUTHENTICATED` failure a wrong password produces.
@@ -478,7 +486,7 @@ The versioned endpoint SHALL execute every operation declared in the contract fr
 
 ### Requirement: Specification validation runs with the endpoint's own rules
 
-The endpoint SHALL validate every document against the GraphQL specification's rules as well as its own extra rules before resolving any field, SHALL report a rejected document as a `VALIDATION_FAILED` error, and SHALL still deny introspection when running in production.
+The endpoint SHALL validate every document against the GraphQL specification's rules as well as its own extra rules before resolving any field, SHALL report a rejected document as a `VALIDATION_FAILED` error, and SHALL still deny introspection when running in production. In production, validation errors SHALL NOT suggest field, type, or argument names.
 
 #### Scenario: Unknown field is rejected before execution
 
@@ -494,3 +502,19 @@ The endpoint SHALL validate every document against the GraphQL specification's r
 
 - **WHEN** a production deployment receives an introspection field
 - **THEN** the document is rejected with `VALIDATION_FAILED`
+
+#### Scenario: Production validation errors name no candidates
+
+- **WHEN** a production request selects a misspelled field name
+- **THEN** the `VALIDATION_FAILED` error does not suggest the correct field name, while a development request may include the suggestion
+
+### Requirement: Direct backend responses resist content sniffing
+Every response served directly by the backend SHALL include `X-Content-Type-Options: nosniff`, so a backend port exposed without the frontend proxy or reverse proxy still prevents MIME sniffing beyond the declared content type.
+
+#### Scenario: Direct backend JSON response
+- **WHEN** a client requests a JSON response directly from the backend port
+- **THEN** the response includes `X-Content-Type-Options: nosniff`
+
+#### Scenario: No framework banner from the backend
+- **WHEN** a client requests any backend response directly
+- **THEN** the response carries no `X-Powered-By` header identifying the framework

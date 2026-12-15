@@ -50,7 +50,9 @@ async function expectDownload(page: Page, name: string) {
   await expect(image).toBeVisible();
 
   const src = await image.getAttribute("src");
-  expect(src).toMatch(/^\/api\/mes\/files\/tasks\//);
+  // Seeded evidence is task-owned; a fresh completion upload starts in the
+  // uploader's pending slot and keeps that storage key after adoption (N9).
+  expect(src).toMatch(/^\/api\/mes\/files\/(tasks|pending)\//);
 
   // The Download control is the same object with the forced-download flag.
   await expect(
@@ -121,8 +123,8 @@ test.describe("ticket evidence", () => {
     await completionPage.submit();
     await detailPage.waitForState("PEN");
 
-    // The submission re-owns the upload from the ticket to the completion
-    // request, so this preview exercises the completion-owner path.
+    // The submission re-owns the upload from the pending slot to the
+    // completion request, so this preview exercises the completion-owner path.
     await expectPreviewLoaded(page, "evidence.png");
     await expectDownload(page, "evidence.png");
   });

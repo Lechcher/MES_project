@@ -129,7 +129,10 @@ describe("bug report tools", () => {
   });
 
   test("claim_bug_report reports the claimed report", async () => {
-    const result = await call(fakeApi(), "claim_bug_report", { id: "br-open-1" });
+    const result = await call(fakeApi(), "claim_bug_report", {
+      id: "br-open-1",
+      confirm: "claim:br-open-1",
+    });
     const payload = payloadOf(result);
     expect((payload.report as BugReportRow).state).toBe("IN_PROGRESS");
   });
@@ -147,6 +150,7 @@ describe("bug report tools", () => {
       fixedTitle: "Empty export",
       fixedContent: "The export ignored the date filter; it now applies it.",
       afterFixAttachmentIds: ["attachment-after-fix-1"],
+      confirm: "resolve:br-open-1",
     });
     expect(seen).toEqual({
       id: "br-open-1",
@@ -164,7 +168,7 @@ describe("bug report tools", () => {
     const result = await call(
       fakeApi({ claimReport: async () => Promise.reject(forbidden) }),
       "claim_bug_report",
-      { id: "br-open-1" },
+      { id: "br-open-1", confirm: "claim:br-open-1" },
     );
     expect(result.isError).toBe(true);
     expect(payloadOf(result).code).toBe("FORBIDDEN");
@@ -178,9 +182,63 @@ describe("bug report tools", () => {
     const result = await call(
       fakeApi({ claimReport: async () => Promise.reject(invalid) }),
       "claim_bug_report",
-      { id: "br-fixed-1" },
+      { id: "br-fixed-1", confirm: "claim:br-fixed-1" },
     );
     expect(payloadOf(result).code).toBe("STATE_TRANSITION_INVALID");
+  });
+
+  test("an unconfirmed claim or resolve does not mutate anything", async () => {
+    let mutations = 0;
+    const api = fakeApi({
+      claimReport: async () => {
+        mutations++;
+        return { ...REPORT, state: "IN_PROGRESS" };
+      },
+      resolveReport: async () => {
+        mutations++;
+        return { ...REPORT, state: "FIXED" };
+      },
+    });
+
+    for (const args of [
+      { id: "br-open-1" },
+      { id: "br-open-1", confirm: "" },
+      { id: "br-open-1", confirm: "claim:other-report" },
+      { id: "br-open-1", confirm: "resolve:br-open-1" },
+    ]) {
+      const result = await call(api, "claim_bug_report", args);
+      expect(result.isError).toBe(true);
+      expect(payloadOf(result).code).toBe("VALIDATION_FAILED");
+    }
+
+    const resolved = await call(api, "resolve_bug_report", {
+      id: "br-open-1",
+      fixedTitle: "Empty export",
+      fixedContent: "The export ignored the date filter.",
+      afterFixAttachmentIds: ["attachment-after-fix-1"],
+      confirm: "claim:br-open-1",
+    });
+    expect(resolved.isError).toBe(true);
+    expect(payloadOf(resolved).code).toBe("VALIDATION_FAILED");
+    expect(mutations).toBe(0);
+  });
+
+  test("confirm is described as an accidental-call guard, not human approval", () => {
+    const tools = createBugReportTools(fakeApi());
+    for (const name of ["claim_bug_report", "resolve_bug_report"]) {
+      const tool = tools.find((item) => item.name === name);
+      if (!tool) throw new Error(`No tool named ${name}`);
+      expect(tool.description).not.toContain("human's explicit approval");
+      expect(tool.description).toContain("not human approval");
+      expect(tool.description).toContain("audit log");
+      const confirmSchema = (
+        tool.inputSchema as unknown as {
+          shape: Record<string, { description?: string }>;
+        }
+      ).shape.confirm;
+      expect(confirmSchema?.description).toContain("not human approval");
+      expect(confirmSchema?.description).not.toContain("human-approval token");
+    }
   });
 
   test("an unreachable backend reports BACKEND_UNAVAILABLE", async () => {

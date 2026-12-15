@@ -3,6 +3,7 @@ import { and, asc, eq } from "drizzle-orm";
 import { loadConfig } from "../config";
 import type { DatabaseHandle } from "../db";
 import {
+	attachments,
 	attendanceRecords,
 	kpiPointRules,
 	kpiScoreEvents,
@@ -455,6 +456,53 @@ describe("leave notification recipients", () => {
 		// so the company-wide approver roles are the waiting reviewers — and
 		// the employee who filed the request is not among them.
 		expect(await recipientsOf(fixture.db, row.id)).toEqual(["u-hr", "u-tech"]);
+	});
+
+	test("refuses another user's attachment without creating the request (N9)", async () => {
+		const fixture = await createFixture();
+		const attachmentId = crypto.randomUUID();
+		await fixture.db.insert(attachments).values({
+			id: attachmentId,
+			ownerType: "PENDING",
+			ownerId: "u-hr",
+			url: `pending/u-hr/${attachmentId}-note.pdf`,
+			fileName: "note.pdf",
+			mimeType: "application/pdf",
+			sizeBytes: 12,
+			uploadedBy: "u-hr",
+		});
+
+		const requestsBefore = await fixture.db
+			.select()
+			.from(leaveRequests)
+			.where(eq(leaveRequests.userId, "u-employee"));
+
+		let error: unknown = null;
+		try {
+			await registerLeave(fixture.ctx(fixture.employee), {
+				leaveCode: "AL",
+				startDate: "2026-10-20",
+				endDate: "2026-10-21",
+				reason: "Family matter.",
+				attachmentIds: [attachmentId],
+			});
+		} catch (cause) {
+			error = cause;
+		}
+		expect(error).toMatchObject({ code: "VALIDATION_FAILED" });
+
+		// The transaction rolled back: no leave request, attachment unmoved.
+		const requests = await fixture.db
+			.select()
+			.from(leaveRequests)
+			.where(eq(leaveRequests.userId, "u-employee"));
+		expect(requests).toHaveLength(requestsBefore.length);
+		const [stored] = await fixture.db
+			.select()
+			.from(attachments)
+			.where(eq(attachments.id, attachmentId));
+		expect(stored?.ownerType).toBe("PENDING");
+		expect(stored?.ownerId).toBe("u-hr");
 	});
 
 	test("a reviewed request notifies its requester", async () => {

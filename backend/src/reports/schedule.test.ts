@@ -400,6 +400,40 @@ describe("task import", () => {
 		expect(task?.endDate?.toISOString()).toBe("2026-11-12T00:00:00.000Z");
 	});
 
+	test("rejects an XLSX whose decompressed size exceeds the bound (N28)", async () => {
+		// Minimal zip: one central-directory entry claiming 60 MB uncompressed
+		// plus its End Of Central Directory record. The bound check reads only
+		// the directory, so no valid workbook bytes are needed.
+		const name = new TextEncoder().encode("xl/worksheets/sheet1.xml");
+		const central = new Uint8Array(46 + name.length);
+		const centralView = new DataView(central.buffer);
+		centralView.setUint32(0, 0x02014b50, true);
+		centralView.setUint32(24, 60 * 1024 * 1024, true);
+		centralView.setUint16(28, name.length, true);
+		central.set(name, 46);
+		const eocd = new Uint8Array(22);
+		const eocdView = new DataView(eocd.buffer);
+		eocdView.setUint32(0, 0x06054b50, true);
+		eocdView.setUint16(10, 1, true);
+		eocdView.setUint32(12, central.length, true);
+		eocdView.setUint32(16, 0, true);
+		const all = new Uint8Array(central.length + eocd.length);
+		all.set(central);
+		all.set(eocd, central.length);
+		const file: ImportFile = {
+			fileName: "import.xlsx",
+			contentBase64: Buffer.from(all).toString("base64"),
+		};
+
+		const before = await taskCount();
+		const error = await captureError(() =>
+			previewTaskImport(hr, "COMPANY_WIDE", file),
+		);
+		expect(codeOf(error)).toBe("VALIDATION_FAILED");
+		expect(String(error)).toMatch(/decompressed/i);
+		expect(await taskCount()).toBe(before);
+	});
+
 	test("rejects files over the 2 MB cap", async () => {
 		const file: ImportFile = {
 			fileName: "import.csv",

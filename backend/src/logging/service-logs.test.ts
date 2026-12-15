@@ -111,7 +111,14 @@ describe("a run of the service", () => {
 			expect(line).not.toContain(config.authSecret);
 			expect(line).not.toContain(config.databaseUrl);
 			if (databasePassword !== "") {
-				expect(line).not.toContain(databasePassword);
+				// Token-wise, not substring: the default local test password
+				// ("mes") is a substring of the test database name
+				// (`mes_test_…`) that a startup line legitimately prints,
+				// while a real leak exposes the password as its own token
+				// (`postgres://user:pass@host`, `password=pass`, …).
+				const tokens = line.split(/[^A-Za-z0-9_]+/);
+				expect(tokens).not.toContain(databasePassword);
+				expect(line).not.toContain(`:${databasePassword}@`);
 			}
 		}
 	});

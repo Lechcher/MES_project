@@ -19,6 +19,8 @@ import {
 	moduleActivity,
 } from "../../domain/audit-log";
 import { authorize } from "../access";
+import { clampPageArgs } from "../page-size";
+import { neutralizeFormula, toCsv } from "../../reports/exports";
 import type { ViewerContext } from "../context";
 import { DomainError } from "../errors";
 import { pagination, toExportResult, toSystemAuditLog } from "../shapes";
@@ -69,18 +71,22 @@ function buildWorkbook(rows: SystemAuditLogRow[]): ExcelJS.Workbook {
 		{ header: "New Data", key: "newData", width: 40 },
 	];
 	for (const row of rows) {
+		// Neutralize formula-leading cells (2026-12 audit N19): audit fields
+		// carry attacker-influenced text (user agents, JSON payloads) that a
+		// spreadsheet would otherwise evaluate when the export is opened.
+		const cell = (value: string): string => neutralizeFormula(value);
 		sheet.addRow({
-			id: row.id,
-			createdAt: isoOf(row.createdAt),
-			userId: row.userId ?? "",
-			moduleCode: row.moduleCode ?? "",
-			action: row.action,
-			resourceType: row.resourceType,
-			resourceId: row.resourceId ?? "",
-			ipAddress: row.ipAddress ?? "",
-			userAgent: row.userAgent ?? "",
-			oldData: jsonText(row.oldData),
-			newData: jsonText(row.newData),
+			id: cell(row.id),
+			createdAt: cell(isoOf(row.createdAt)),
+			userId: cell(row.userId ?? ""),
+			moduleCode: cell(row.moduleCode ?? ""),
+			action: cell(row.action),
+			resourceType: cell(row.resourceType),
+			resourceId: cell(row.resourceId ?? ""),
+			ipAddress: cell(row.ipAddress ?? ""),
+			userAgent: cell(row.userAgent ?? ""),
+			oldData: cell(jsonText(row.oldData)),
+			newData: cell(jsonText(row.newData)),
 		});
 	}
 	return workbook;
@@ -89,8 +95,7 @@ function buildWorkbook(rows: SystemAuditLogRow[]): ExcelJS.Workbook {
 const queryResolvers: Record<string, Resolver> = {
 	auditLogs: async (_parent, args: any, { ctx }) => {
 		authorize(ctx, "auditLogs");
-		const offset = args.offset ?? 0;
-		const limit = args.limit ?? 20;
+		const { offset, limit } = clampPageArgs(args);
 		const page = await listAuditLogs(ctx, {
 			filter: (args.filter ?? null) as ModuleAuditFilterInput | null,
 			offset,
@@ -135,17 +140,48 @@ const mutationResolvers: Record<string, Resolver> = {
 			limit: Math.max(probe.totalCount, 1),
 		});
 
-		const workbook = buildWorkbook(page.nodes);
 		const extension = format === "CSV" ? "csv" : "xlsx";
 		const mimeType = format === "CSV" ? CSV_MIME : XLSX_MIME;
 		const fileName = `audit-logs-${Date.now()}.${extension}`;
 		const storagePath = join(ctx.config.exportDir, fileName);
 
-		const raw =
-			format === "CSV"
-				? await workbook.csv.writeBuffer()
-				: await workbook.xlsx.writeBuffer();
-		const bytes = Buffer.isBuffer(raw) ? raw : Buffer.from(raw as ArrayBuffer);
+		let bytes: Buffer;
+		if (format === "CSV") {
+			// Shared writer so user-controlled cells (e.g. User Agent) are
+			// formula-neutralized before quoting, like every other CSV export.
+			const csv = toCsv(
+				[
+					"ID",
+					"Created At (UTC)",
+					"User ID",
+					"Module",
+					"Action",
+					"Resource Type",
+					"Resource ID",
+					"IP Address",
+					"User Agent",
+					"Old Data",
+					"New Data",
+				],
+				page.nodes.map((row) => [
+					row.id,
+					isoOf(row.createdAt),
+					row.userId ?? "",
+					row.moduleCode ?? "",
+					row.action,
+					row.resourceType,
+					row.resourceId ?? "",
+					row.ipAddress ?? "",
+					row.userAgent ?? "",
+					jsonText(row.oldData),
+					jsonText(row.newData),
+				]),
+			);
+			bytes = Buffer.from(csv, "utf8");
+		} else {
+			const raw = await buildWorkbook(page.nodes).xlsx.writeBuffer();
+			bytes = Buffer.isBuffer(raw) ? raw : Buffer.from(raw as ArrayBuffer);
+		}
 
 		await mkdir(ctx.config.exportDir, { recursive: true });
 		await writeFile(storagePath, new Uint8Array(bytes));

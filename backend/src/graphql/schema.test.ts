@@ -102,6 +102,9 @@ const DOCUMENTED_QUERIES = [
 	"shoptifyProductImportStatus",
 	"shoptifyCommerceAnalytics",
 	"userPermissions",
+	"rbacDepartments",
+	"rbacPeople",
+	"departmentPermissions",
 ] as const;
 
 const DOCUMENTED_MUTATIONS = [
@@ -150,6 +153,7 @@ const DOCUMENTED_MUTATIONS = [
 	"updateRole",
 	"deleteRole",
 	"updateUserPermissions",
+	"updateDepartmentPermissions",
 	"updateAppSetting",
 	"updateTelegramWebhookConfig",
 	"saveTelegramBotSettings",
@@ -555,6 +559,43 @@ describe("telegram bot settings shapes", () => {
 		expect(fields).toContain("aiBotToken");
 		expect(fields).toContain("clearAiBotToken");
 		expect(fields).toContain("aiBotEnabled");
+	});
+});
+
+describe("viewer and session shapes", () => {
+	function typeFields(name: string): string[] {
+		const type = schema.getType(name);
+		return type && "getFields" in type ? Object.keys(type.getFields()) : [];
+	}
+
+	// The bearer token is issued once at login; viewer reads must not be
+	// able to request it a second time (2026-12 audit N32).
+	test("viewer reads expose ViewerSession without the bearer token", () => {
+		const viewerType = schema.getType("Viewer");
+		if (!(viewerType instanceof GraphQLObjectType)) {
+			throw new Error("Viewer is not an object type");
+		}
+		expect(String(viewerType.getFields().session?.type)).toBe("ViewerSession!");
+		expect(typeFields("ViewerSession").sort()).toEqual([
+			"expiresAt",
+			"id",
+			"ipAddress",
+			"userAgent",
+		]);
+		expect(typeFields("ViewerSession")).not.toContain("token");
+
+		const authPayloadType = schema.getType("AuthPayload");
+		if (!(authPayloadType instanceof GraphQLObjectType)) {
+			throw new Error("AuthPayload is not an object type");
+		}
+		expect(String(authPayloadType.getFields().session?.type)).toBe("Session!");
+		expect(typeFields("Session").sort()).toEqual([
+			"expiresAt",
+			"id",
+			"ipAddress",
+			"token",
+			"userAgent",
+		]);
 	});
 });
 

@@ -25,6 +25,13 @@ const MANAGER = {
   password: "MES-dev-seed-2026!",
 };
 
+// A second approver: nobody may review their own completion request
+// (2026-12 audit N16), so queue decisions are made as the super admin.
+const SUPER_ADMIN = {
+  email: "super.admin@mes.local",
+  password: "MES-dev-seed-2026!",
+};
+
 /** An active assignee other than the signed-in approver, so the direct approve is legitimate. */
 async function otherAssigneeId(page: Page): Promise<string> {
   const response = await page.request.post("/api/mes/graphql", {
@@ -89,6 +96,7 @@ test.describe("work approval queue", () => {
 
   test("approves a completion request awaiting review from the queue", async ({
     page,
+    loginPage,
     createTicket,
   }) => {
     const { ticket, board } = await submitForApproval(
@@ -97,6 +105,11 @@ test.describe("work approval queue", () => {
       "Board approve stage",
       "Board whole job",
     );
+
+    // Decide as a different approver than the submitter (2026-12 audit N16).
+    await page.context().clearCookies();
+    await loginPage.goto();
+    await loginPage.login(SUPER_ADMIN.email, SUPER_ADMIN.password);
 
     const calendar = new PlanningCalendarPage(page);
     await calendar.goto();
@@ -124,6 +137,7 @@ test.describe("work approval queue", () => {
 
   test("returns a completion request awaiting review from the queue", async ({
     page,
+    loginPage,
     createTicket,
   }) => {
     const { ticket, board } = await submitForApproval(
@@ -132,6 +146,11 @@ test.describe("work approval queue", () => {
       "Board reject stage",
       "Board returned job",
     );
+
+    // Decide as a different approver than the submitter (2026-12 audit N16).
+    await page.context().clearCookies();
+    await loginPage.goto();
+    await loginPage.login(SUPER_ADMIN.email, SUPER_ADMIN.password);
 
     const calendar = new PlanningCalendarPage(page);
     await calendar.goto();

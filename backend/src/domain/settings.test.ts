@@ -14,6 +14,7 @@ import type { DatabaseHandle } from "../db";
 import type { RoleCode } from "../db/enums";
 import {
 	departments,
+	departmentPermissions,
 	permissions,
 	rolePermissions,
 	roles,
@@ -25,7 +26,8 @@ import {
 	userRoles,
 } from "../db/schema";
 import { createTestDatabase, type TestDatabase } from "../db/test-db";
-import { authorize } from "../graphql/access";
+import { loadViewer } from "../auth";
+import { authorize, resolveScope } from "../graphql/access";
 import {
 	createContext,
 	type Viewer,
@@ -50,9 +52,12 @@ import {
 	listRoleDetails,
 	listTelegramLinks,
 	listUserPermissions,
+	listDepartmentPermissions,
+	listDepartmentPermissionCodes,
 	revokeTelegramLinkById,
 	saveTelegramBotSettings,
 	updateAppSetting,
+	updateDepartmentPermissions,
 	updateRole,
 	updateUser,
 	updateRolePermissions,
@@ -77,7 +82,11 @@ async function freshDatabase(_name: string): Promise<DatabaseHandle> {
 function context(db: DatabaseHandle, who: Viewer): ViewerContext {
 	return createContext({
 		db,
-		config: loadConfig({ NODE_ENV: "test" }),
+		config: loadConfig({
+			NODE_ENV: "test",
+			TELEGRAM_ENCRYPTION_KEY:
+				"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+		}),
 		request: { ipAddress: "10.0.0.1", userAgent: "bun-test" },
 		viewer: who,
 	});
@@ -127,7 +136,7 @@ async function seedUser(
 		name: `User ${id}`,
 		email: `${id}@mes.local`,
 		userCode: `U-${id}`,
-		departmentId,
+		departmentId: departmentId as string,
 	});
 	for (const code of roleCodes) {
 		await db
@@ -257,6 +266,219 @@ describe("account lifecycle", () => {
 		expect(before?.isActive).toBe(true);
 		expect(after?.isActive).toBe(false);
 		expect(after?.deletedAt).not.toBeNull();
+	});
+});
+
+/**
+ * Role-grant guards (2026-12 audit N3/N4/N10/N11): the same protection on
+ * every write path — creation, edit, RBAC person save, deactivation — judged
+ * on the target account, with department grants confined to department scope.
+ */
+describe("role-grant guards (2026-12 audit)", () => {
+	test("HR cannot create a SUPER_ADMIN account", async () => {
+		const db = await freshDatabase("guard-create-sa");
+		await seedBase(db);
+		const hr = context(db, viewer("u-hr", ["HR_MANAGER"], "d1"));
+
+		await expect(
+			createUser(
+				hr,
+				{
+					userCode: "U-EVIL",
+					fullName: "Evil",
+					email: "evil@mes.local",
+					password: "supersecret",
+					departmentId: "d1",
+					roleCodes: ["SUPER_ADMIN"],
+				},
+				async () => {},
+			),
+		).rejects.toThrow(/Only a super administrator/);
+
+		const rows = await db.select().from(user).where(eq(user.userCode, "U-EVIL"));
+		expect(rows).toHaveLength(0);
+	});
+
+	test("a SUPER_ADMIN can create a TECH_LEAD account", async () => {
+		const db = await freshDatabase("guard-create-tech");
+		await seedBase(db);
+		await seedUser(db, "u-admin", ["SUPER_ADMIN"], "d1");
+		const admin = context(db, viewer("u-admin", ["SUPER_ADMIN"], "d1"));
+
+		const row = await createUser(
+			admin,
+			{
+				userCode: "U-TECH2",
+				fullName: "Second Tech",
+				email: "tech2@mes.local",
+				password: "supersecret",
+				departmentId: "d1",
+				roleCodes: ["TECH_LEAD"],
+			},
+			async () => {},
+		);
+		const links = await db
+			.select()
+			.from(userRoles)
+			.where(eq(userRoles.userId, row.id));
+		expect(links[0]?.roleId).toBe("role-TECH_LEAD");
+	});
+
+	test("TECH_LEAD cannot replace its own roles with SUPER_ADMIN via RBAC save", async () => {
+		const db = await freshDatabase("guard-self-roles");
+		await seedBase(db);
+		const tech = context(db, viewer("u-tech", ["TECH_LEAD"], "d1"));
+
+		await expect(
+			updateUserPermissions(tech, "u-tech", {
+				grants: [],
+				denies: [],
+				roleCodes: ["SUPER_ADMIN"],
+			}),
+		).rejects.toThrow(/own roles/);
+
+		const links = await db
+			.select()
+			.from(userRoles)
+			.where(eq(userRoles.userId, "u-tech"));
+		expect(links.map((l) => l.roleId)).toEqual(["role-TECH_LEAD"]);
+	});
+
+	test("HR cannot deactivate the only SUPER_ADMIN, whoever asks", async () => {
+		const db = await freshDatabase("guard-last-admin");
+		await seedBase(db);
+		await seedUser(db, "u-admin", ["SUPER_ADMIN"], "d1");
+		const hr = context(db, viewer("u-hr", ["HR_MANAGER"], "d1"));
+
+		await expect(deactivateUser(hr, "u-admin")).rejects.toThrow(
+			/last super administrator/,
+		);
+		const [stored] = await db
+			.select()
+			.from(user)
+			.where(eq(user.id, "u-admin"))
+			.limit(1);
+		expect(stored?.isActive).toBe(true);
+
+		// With a second SUPER_ADMIN active, deactivation proceeds.
+		await seedUser(db, "u-admin2", ["SUPER_ADMIN"], "d1");
+		const row = await deactivateUser(hr, "u-admin");
+		expect(row.isActive).toBe(false);
+	});
+
+	test("stripping the last SUPER_ADMIN's roles via RBAC save is refused", async () => {
+		const db = await freshDatabase("guard-strip-admin");
+		await seedBase(db);
+		await seedUser(db, "u-admin", ["SUPER_ADMIN"], "d1");
+		const hr = context(db, viewer("u-hr", ["HR_MANAGER"], "d1"));
+
+		await expect(
+			updateUserPermissions(hr, "u-admin", {
+				grants: [],
+				denies: [],
+				roleCodes: ["EMPLOYEE"],
+			}),
+		).rejects.toThrow(/last super administrator/);
+
+		const links = await db
+			.select()
+			.from(userRoles)
+			.where(eq(userRoles.userId, "u-admin"));
+		expect(links.map((l) => l.roleId)).toEqual(["role-SUPER_ADMIN"]);
+	});
+
+	test("department grants refuse administrative codes without a department-scoped operation", async () => {
+		const db = await freshDatabase("guard-dept-admin-code");
+		await seedBase(db);
+		await db.insert(permissions).values({
+			id: "perm-rbac-manage",
+			code: "settings.rbac.manage",
+			moduleCode: "settings",
+			description: "Manage RBAC",
+		});
+		const tech = context(db, viewer("u-tech", ["TECH_LEAD"], "d1"));
+
+		await expect(
+			updateDepartmentPermissions(tech, "d1", ["settings.rbac.manage"]),
+		).rejects.toThrow(/cannot be granted to a department/);
+
+		const rows = await db
+			.select()
+			.from(departmentPermissions)
+			.where(eq(departmentPermissions.departmentId, "d1"));
+		expect(rows).toHaveLength(0);
+	});
+
+	test("updateUserPermissions is authorized by its own policy (2026-12 audit N30)", async () => {
+		const db = await freshDatabase("guard-op-policy");
+		await seedBase(db);
+		const tech = context(db, viewer("u-tech", ["TECH_LEAD"], "d1"));
+		const emp = context(db, viewer("u-emp", ["EMPLOYEE"], "d1"));
+		expect(() => authorize(tech, "updateUserPermissions")).not.toThrow();
+		expectForbidden(() => authorize(emp, "updateUserPermissions"));
+	});
+
+	test("HR cannot move itself into a department carrying grants (N10)", async () => {
+		const db = await freshDatabase("guard-self-dept");
+		await seedBase(db);
+		await db
+			.insert(departments)
+			.values({ id: "d2", code: "OPS", name: "Operations" });
+		await db
+			.insert(permissions)
+			.values({
+				id: "perm-jobs-view",
+				code: "jobs.ticket.view",
+				moduleCode: "jobs",
+				description: "View tickets",
+			})
+			.onConflictDoNothing();
+		const [jobsView] = await db
+			.select({ id: permissions.id })
+			.from(permissions)
+			.where(eq(permissions.code, "jobs.ticket.view"))
+			.limit(1);
+		await db.insert(departmentPermissions).values({
+			id: "dp-d2-view",
+			departmentId: "d2",
+			permissionId: jobsView?.id ?? "perm-jobs-view",
+		});
+		const hr = context(db, viewer("u-hr", ["HR_MANAGER"], "d1"));
+
+		await expect(
+			updateUser(hr, { id: "u-hr", departmentId: "d2" }),
+		).rejects.toThrow(/move your own account/);
+
+		const [stored] = await db
+			.select()
+			.from(user)
+			.where(eq(user.id, "u-hr"))
+			.limit(1);
+		expect(stored?.departmentId).toBe("d1");
+	});
+
+	test("a department-only capability resolves to department scope, never ALL", async () => {
+		const db = await freshDatabase("guard-dept-scope");
+		await seedBase(db);
+		const deptViewer: Viewer = {
+			...viewer("u-emp", ["EMPLOYEE"], "d1"),
+			permissions: new Set(["settings.users.manage"]),
+			roleGrants: new Map([
+				["EMPLOYEE", { codes: new Set<string>(), dataScope: null }],
+			]),
+			departmentGrants: new Set(["settings.users.manage"]),
+		};
+		const deptCtx = context(db, deptViewer);
+		expect(resolveScope(deptCtx, "createUser")).toBe("DEPARTMENT_ONLY");
+
+		// A personal grant for the same code keeps the operation's reach.
+		const personalCtx = context(db, {
+			...deptViewer,
+			personalGrants: new Set(["settings.users.manage"]),
+		});
+		expect(resolveScope(personalCtx, "createUser")).not.toBe(
+			"DEPARTMENT_ONLY",
+		);
 	});
 });
 
@@ -535,6 +757,22 @@ describe("inbound telegram bot settings", () => {
 		const reRead = await getTelegramBotSettings(tech);
 		expect(reRead.botToken).toBe("****oken");
 		expect(reRead.aiApiKey).toBe("****-key");
+	});
+
+	test("refuses to store secrets without an encryption key (2026-12 audit N22)", async () => {
+		const db = await freshDatabase("bot-nokey");
+		await seedBase(db);
+		const keyless = createContext({
+			db,
+			config: loadConfig({ NODE_ENV: "test" }),
+			request: { ipAddress: "10.0.0.1", userAgent: "bun-test" },
+			viewer: viewer("u-tech", ["TECH_LEAD"], "d1"),
+		});
+		await expect(
+			saveTelegramBotSettings(keyless, { botToken: "111:secret" }),
+		).rejects.toThrow(/TELEGRAM_ENCRYPTION_KEY/);
+		const view = await getTelegramBotSettings(keyless);
+		expect(view.botTokenSet).toBe(false);
 	});
 
 	test("clears secrets explicitly and re-applies the environment afterwards", async () => {
@@ -943,5 +1181,157 @@ describe("custom roles and per-user overrides", () => {
 		// The target still holds EMPLOYEE — the empty role adds nothing.
 		expect(view.effective).toContain("jobs.ticket.view");
 		expect(view.roleCodes).toContain("EMPTY_ROLE");
+	});
+
+	test("a department's set is replaced as a whole and audited", async () => {
+		const db = await freshDatabase("rbac-department-set");
+		await seedBase(db);
+		await seedCatalog(db);
+		// The actor keeps RBAC through their role, so the department edit is
+		// allowed even though the new set does not grant it.
+		await seedRoleGrants(db, "TECH_LEAD");
+		const ctx = context(db, viewer("u-tech", ["TECH_LEAD"], "d1"));
+
+		const applied = await updateDepartmentPermissions(ctx, "d1", [
+			"planning.calendar.view",
+			"settings.department.view",
+		]);
+		expect(applied.departmentId).toBe("d1");
+		expect(applied.codes).toEqual([
+			"planning.calendar.view",
+			"settings.department.view",
+		]);
+		expect(applied.memberCount).toBe(4);
+
+		const read = await listDepartmentPermissions(ctx, "d1");
+		expect(read.codes).toEqual(applied.codes);
+
+		// A second apply replaces the set rather than adding to it.
+		const replaced = await updateDepartmentPermissions(ctx, "d1", [
+			"jobs.ticket.view",
+		]);
+		expect(replaced.codes).toEqual(["jobs.ticket.view"]);
+
+		const events = await db.select().from(systemAuditLogs);
+		const updates = events.filter(
+			(e) => e.action === "department.permissions.update",
+		);
+		expect(updates).toHaveLength(2);
+		expect(JSON.parse(updates[0]?.oldData ?? "null")).toMatchObject({
+			permissionCodes: [],
+		});
+		expect(JSON.parse(updates[0]?.newData ?? "null")).toMatchObject({
+			permissionCodes: [
+				"planning.calendar.view",
+				"settings.department.view",
+			],
+		});
+	});
+
+	test("an unknown department or code is refused before writing", async () => {
+		const db = await freshDatabase("rbac-department-validation");
+		await seedBase(db);
+		await seedCatalog(db);
+		await seedRoleGrants(db, "TECH_LEAD");
+		const ctx = context(db, viewer("u-tech", ["TECH_LEAD"], "d1"));
+
+		await expect(
+			updateDepartmentPermissions(ctx, "no-such-department", []),
+		).rejects.toMatchObject({ code: "NOT_FOUND" });
+		await expect(
+			updateDepartmentPermissions(ctx, "d1", ["nope.nope"]),
+		).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
+		expect(await listDepartmentPermissionCodes(ctx, "d1")).toEqual([]);
+	});
+
+	test("a department grant keeps the actor inside the RBAC guard", async () => {
+		// The actor's role loses RBAC management, but their department grants
+		// it, so the role edit is allowed: the guard reads all three layers.
+		const db = await freshDatabase("rbac-department-keeps-actor");
+		await seedBase(db);
+		await seedCatalog(db);
+		const roleCodes = new Set<string>(
+			[...defaultPermissionsFor(["TECH_LEAD"])].filter(
+				(code) => code !== "settings.rbac.manage",
+			),
+		);
+		const actor: Viewer = {
+			id: "u-tech",
+			userCode: "U-u-tech",
+			fullName: "User u-tech",
+			email: "u-tech@mes.local",
+			departmentId: "d1",
+			isActive: true,
+			roleCodes: ["TECH_LEAD"],
+			permissions: new Set([...roleCodes, "settings.rbac.manage"]),
+			roleGrants: new Map([["TECH_LEAD", { codes: roleCodes, dataScope: null }]]),
+			departmentGrants: new Set(["settings.rbac.manage"]),
+		};
+		const ctx = context(db, actor);
+		await expect(
+			updateRolePermissions(ctx, "role-TECH_LEAD", [...roleCodes]),
+		).resolves.toBeDefined();
+	});
+
+	test("stripping the actor's own department of RBAC management is refused", async () => {
+		const db = await freshDatabase("rbac-department-self-strip");
+		await seedBase(db);
+		await seedCatalog(db);
+		// The actor is a TECH_LEAD with no role grants: the department's
+		// grant is their only source of RBAC management.
+		await db.insert(departmentPermissions).values({
+			id: "dp-self",
+			departmentId: "d1",
+			permissionId: "perm-settings.rbac.manage",
+		});
+		const ctx = context(db, viewer("u-tech", ["TECH_LEAD"], "d1"));
+
+		await expect(
+			updateDepartmentPermissions(ctx, "d1", []),
+		).rejects.toMatchObject({ code: "RULE_VIOLATION" });
+		const rows = await db
+			.select()
+			.from(departmentPermissions)
+			.where(eq(departmentPermissions.departmentId, "d1"));
+		expect(rows).toHaveLength(1);
+	});
+
+	test("the surface's effective set matches what the server enforces", async () => {
+		const db = await freshDatabase("rbac-effective-parity");
+		await seedBase(db);
+		await seedCatalog(db);
+		await seedRoleGrants(db, "EMPLOYEE");
+		await db.insert(departmentPermissions).values({
+			id: "dp-parity",
+			departmentId: "d1",
+			permissionId: "perm-settings.department.view",
+		});
+		await db.insert(userPermissions).values([
+			{
+				id: "up-grant",
+				userId: "u-target",
+				permissionId: "perm-bug-reports.review.read",
+				effect: "GRANT",
+				setBy: "u-tech",
+			},
+			{
+				id: "up-deny",
+				userId: "u-target",
+				permissionId: "perm-jobs.ticket.cancel",
+				effect: "DENY",
+				setBy: "u-tech",
+			},
+		]);
+		const ctx = context(db, viewer("u-tech", ["TECH_LEAD"], "d1"));
+
+		const view = await listUserPermissions(ctx, "u-target");
+		expect(view.departmentGrants).toEqual(["settings.department.view"]);
+		expect(view.effective).toContain("settings.department.view");
+		expect(view.effective).toContain("bug-reports.review.read");
+		expect(view.effective).not.toContain("jobs.ticket.cancel");
+
+		const loaded = await loadViewer(db, "u-target");
+		expect(view.effective).toEqual([...(loaded?.permissions ?? [])].sort());
+		expect(loaded?.departmentGrants?.has("settings.department.view")).toBe(true);
 	});
 });

@@ -15,6 +15,7 @@ import {
   clearSlotCaches,
   hasStoredSession,
   isPasscodeLocked,
+  postSessionToFrame,
   readAllSessionBlobs,
   readSessionBlob,
   sessionKey,
@@ -56,14 +57,26 @@ function runTimers(): void {
   for (const timer of [...liveTimers.values()]) timer();
 }
 
+/** The isolated frame's origin in tests (2026-12 audit N12). */
+const FRAME_ORIGIN = "https://telegram.test";
+
 /** A session announcement from the isolated frame, as postMessage delivers it. */
-function announceFrameSession(slot: number, blob: string): void {
+function announceFrameSession(
+  slot: number,
+  blob: string,
+  extras: { origin?: string; source?: unknown } = {},
+): void {
   for (const listener of listeners.get("message") ?? []) {
-    listener({ data: { type: "mes:telegram:session", slot, blob } });
+    listener({
+      data: { type: "mes:telegram:session", slot, blob },
+      origin: extras.origin ?? FRAME_ORIGIN,
+      source: extras.source ?? null,
+    });
   }
 }
 
 beforeEach(() => {
+  process.env.NEXT_PUBLIC_TELEGRAM_WEB_ORIGIN = FRAME_ORIGIN;
   store = new FakeStorage();
   listeners = new Map();
   liveTimers = new Map();
@@ -85,6 +98,7 @@ beforeEach(() => {
   // biome-ignore lint/suspicious/noExplicitAny: minimal window stub
   (globalThis as any).window = {
     localStorage: store,
+    location: { origin: "https://mes.test" },
     addEventListener,
     removeEventListener,
     setInterval: (handler: () => void) => {
@@ -106,6 +120,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  delete process.env.NEXT_PUBLIC_TELEGRAM_WEB_ORIGIN;
   // biome-ignore lint/suspicious/noExplicitAny: resetting the stub
   (globalThis as any).window = undefined;
   // biome-ignore lint/suspicious/noExplicitAny: resetting the stub
@@ -170,6 +185,36 @@ describe("watchAllSessionSlots", () => {
     announceFrameSession(5, "login-blob");
 
     expect(seen).toEqual([[5, "login-blob"]]);
+    stop();
+  });
+
+  test("ignores announcements from a foreign origin (2026-12 audit N12)", () => {
+    const seen: Array<[number, string]> = [];
+    const stop = watchAllSessionSlots((slot, blob) => seen.push([slot, blob]));
+
+    announceFrameSession(5, "attacker-blob", {
+      origin: "https://evil.example",
+    });
+
+    expect(seen).toEqual([]);
+    stop();
+  });
+
+  test("ignores announcements from a different window than the frame (N12)", () => {
+    const seen: Array<[number, string]> = [];
+    const frameWindow = { name: "frame" };
+    const stop = watchAllSessionSlots((slot, blob) => seen.push([slot, blob]), {
+      // biome-ignore lint/suspicious/noExplicitAny: stub window
+      sourceWindow: () => frameWindow as any,
+    });
+
+    announceFrameSession(5, "foreign-window-blob", {
+      source: { name: "other" },
+    });
+    expect(seen).toEqual([]);
+
+    announceFrameSession(5, "frame-blob", { source: frameWindow });
+    expect(seen).toEqual([[5, "frame-blob"]]);
     stop();
   });
 
@@ -264,6 +309,38 @@ describe("watchAllSessionSlots", () => {
 function settle(): Promise<void> {
   return new Promise((resolve) => queueMicrotask(resolve));
 }
+
+describe("postSessionToFrame (2026-12 audit N20)", () => {
+  test("targets the exact configured Telegram Web origin, never a wildcard", () => {
+    const posts: Array<{ message: unknown; targetOrigin: string }> = [];
+    const frame = {
+      contentWindow: {
+        postMessage: (message: unknown, targetOrigin: string) => {
+          posts.push({ message, targetOrigin });
+        },
+      },
+      // biome-ignore lint/suspicious/noExplicitAny: stub frame
+    } as any;
+    postSessionToFrame(frame, 3, "blob-3");
+    expect(posts).toHaveLength(1);
+    expect(posts[0]?.targetOrigin).toBe(FRAME_ORIGIN);
+  });
+
+  test("posts nothing when no Telegram Web origin is configured", () => {
+    delete process.env.NEXT_PUBLIC_TELEGRAM_WEB_ORIGIN;
+    const posts: unknown[] = [];
+    const frame = {
+      contentWindow: {
+        postMessage: (message: unknown) => {
+          posts.push(message);
+        },
+      },
+      // biome-ignore lint/suspicious/noExplicitAny: stub frame
+    } as any;
+    postSessionToFrame(frame, 3, "blob-3");
+    expect(posts).toEqual([]);
+  });
+});
 
 describe("clearSlot", () => {
   test("drops the session material", async () => {

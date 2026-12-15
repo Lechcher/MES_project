@@ -17,7 +17,7 @@ const IV_BYTES = 12;
 const TAG_BYTES = 16;
 
 function concatBytes(parts: readonly Uint8Array[]): Uint8Array {
-	const total = parts.reduce((sum, part) => sum + part.length);
+	const total = parts.reduce((sum, part) => sum + part.length, 0);
 	const out = new Uint8Array(total);
 	let offset = 0;
 	for (const part of parts) {

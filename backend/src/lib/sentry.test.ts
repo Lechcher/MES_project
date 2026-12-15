@@ -7,7 +7,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { redactHeader, scrubValue } from "./sentry";
+import { redactHeader, scrubValue, stripUrlQuery } from "./sentry";
 
 describe("scrubValue redacts credentials", () => {
 	test("redacts authorization header", () => {
@@ -113,5 +113,40 @@ describe("redactHeader", () => {
 		expect(redactHeader("accept", "application/json")).toBe(
 			"application/json",
 		);
+	});
+});
+
+describe("stripUrlQuery (2026-12 audit N15)", () => {
+	test("drops query and hash that can carry reset tokens", () => {
+		expect(
+			stripUrlQuery(
+				"https://mes.example/reset-password?token=secret-token#frag",
+			),
+		).toBe("https://mes.example/reset-password");
+		expect(stripUrlQuery("https://mes.example/a?x=1")).toBe(
+			"https://mes.example/a",
+		);
+	});
+
+	test("scrubValue strips url fields in nested contexts and breadcrumbs", () => {
+		const result = scrubValue({
+			contexts: {
+				request: { url: "https://mes.example/confirm?token=abc" },
+			},
+			breadcrumbs: [
+				{
+					category: "navigation",
+					data: { url: "https://mes.example/r?token=xyz" },
+				},
+			],
+		}) as {
+			contexts: { request: { url: string } };
+			breadcrumbs: Array<{ data: { url: string } }>;
+		};
+		expect(result.contexts.request.url).toBe("https://mes.example/confirm");
+		expect(result.breadcrumbs[0].data.url).toBe("https://mes.example/r");
+		expect(JSON.stringify(result)).not.toContain("secret-token");
+		expect(JSON.stringify(result)).not.toContain("token=abc");
+		expect(JSON.stringify(result)).not.toContain("token=xyz");
 	});
 });

@@ -26,18 +26,23 @@ export default defineConfig({
   webServer: [
     {
       name: "frontend",
+      // The config lives in `frontend/`, so the frontend server runs here and
+      // the API one directory up.
       command: "bun run dev",
-      cwd: "./frontend",
+      cwd: ".",
       url: "http://localhost:3000",
-      reuseExistingServer: !process.env.CI,
+      // The suite owns its servers unless a developer opts into driving an
+      // already-running stack (`PW_REUSE_SERVER=1`). A reused backend would
+      // not carry the mail-sink env below, so the account flows would fail.
+      reuseExistingServer: process.env.PW_REUSE_SERVER === "1",
       timeout: 120_000,
     },
     {
       name: "backend",
       command: "bun run dev",
-      cwd: "./backend",
+      cwd: "../backend",
       url: "http://localhost:3001/health",
-      reuseExistingServer: !process.env.CI,
+      reuseExistingServer: process.env.PW_REUSE_SERVER === "1",
       timeout: 120_000,
       env: {
         // The mail sink from tests/fixtures/mail-sink.ts catches the

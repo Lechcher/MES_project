@@ -44,12 +44,13 @@ function request(body: unknown, bearer?: string): Request {
 	});
 }
 
-async function execute(body: unknown, bearer?: string) {
+async function execute(body: unknown, bearer?: string, clientIp?: string) {
 	return executeGraphQL(body as never, {
 		db,
 		config,
 		request: request(body, bearer),
 		auth,
+		clientIp: clientIp ?? null,
 	});
 }
 
@@ -330,5 +331,123 @@ describe("confirmEmailChange through the contract", () => {
 		});
 
 		expect(result.errors?.[0]?.extensions?.code).toBe("VALIDATION_FAILED");
+	});
+});
+
+describe("login by user code (2026-12 audit N29)", () => {
+	const LOGIN = /* GraphQL */ `
+		mutation Login($input: LoginInput!) {
+			login(input: $input) {
+				session { token }
+				viewer { user { email userCode } }
+			}
+		}
+	`;
+
+	test("a user code signs in like an email", async () => {
+		const email = "gql-usercode-login@example.test";
+		const userId = await createAccount(email);
+		const [row] = await db.select().from(user).where(eq(user.id, userId));
+
+		const result = await execute({
+			query: LOGIN,
+			variables: { input: { userCode: row.userCode, password: PASSWORD } },
+		});
+
+		expect(result.errors).toBeUndefined();
+		const login = (
+			result.data as {
+				login: { session: { token: string }; viewer: { user: { email: string } } };
+			}
+		).login;
+		expect(login.session.token.length).toBeGreaterThan(0);
+		expect(login.viewer.user.email).toBe(email);
+	});
+
+	test("both identifiers together, or neither, fail validation", async () => {
+		const email = "gql-both-identifiers@example.test";
+		const userId = await createAccount(email);
+		const [row] = await db.select().from(user).where(eq(user.id, userId));
+
+		for (const input of [
+			{ email, userCode: row.userCode, password: PASSWORD },
+			{ password: PASSWORD },
+		]) {
+			const result = await execute({
+				query: LOGIN,
+				variables: { input },
+			});
+			expect(result.errors?.[0]?.extensions?.code).toBe("VALIDATION_FAILED");
+			expect(result.data).toBeNull();
+		}
+	});
+
+	test("an unknown user code fails like a wrong password", async () => {
+		const result = await execute({
+			query: LOGIN,
+			variables: { input: { userCode: "U-NOPE", password: PASSWORD } },
+		});
+		expect(result.errors?.[0]?.extensions?.code).toBe("UNAUTHENTICATED");
+	});
+});
+
+describe("anonymous password reset (2026-12 audit N5) and login throttle (N1)", () => {
+	test("a reset request without a session does not crash and stays neutral", async () => {
+		const email = "gql-anon-reset@example.test";
+		await createAccount(email);
+		const before = sender.sent.length;
+
+		const known = await execute({
+			query: /* GraphQL */ `
+				mutation RequestReset($email: String!) {
+					requestPasswordReset(email: $email)
+				}
+			`,
+			variables: { email },
+		});
+		expect(known.errors).toBeUndefined();
+		expect(known.data).toEqual({ requestPasswordReset: true });
+		expect(sender.sent.length).toBe(before + 1);
+
+		const unknown = await execute({
+			query: /* GraphQL */ `
+				mutation RequestReset($email: String!) {
+					requestPasswordReset(email: $email)
+				}
+			`,
+			variables: { email: "gql-anon-unknown@example.test" },
+		});
+		expect(unknown.errors).toBeUndefined();
+		expect(unknown.data).toEqual({ requestPasswordReset: true });
+		expect(sender.sent.length).toBe(before + 1);
+	});
+
+	test("repeated wrong logins from the resolved client IP are rate limited", async () => {
+		const email = "gql-throttled-login@example.test";
+		await createAccount(email);
+		const ip = "203.0.113.99";
+		const LOGIN = /* GraphQL */ `
+			mutation Login($input: LoginInput!) {
+				login(input: $input) { session { token } }
+			}
+		`;
+
+		for (let i = 0; i < 5; i += 1) {
+			const failed = await execute(
+				{ query: LOGIN, variables: { input: { email, password: "wrong" } } },
+				undefined,
+				ip,
+			);
+			expect(failed.errors?.[0]?.extensions?.code).toBe("UNAUTHENTICATED");
+		}
+		const blocked = await execute(
+			{
+				query: LOGIN,
+				variables: { input: { email, password: PASSWORD } },
+			},
+			undefined,
+			ip,
+		);
+		expect(blocked.errors?.[0]?.extensions?.code).toBe("RATE_LIMITED");
 	});
 });

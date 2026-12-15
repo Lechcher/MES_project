@@ -261,6 +261,7 @@ describe("webhook notification wiring", () => {
 					shopDomain: SHOP,
 					hmacHeader: hmac,
 					webhookId: "wh-1",
+					timestamp: String(Date.now()),
 				});
 			}
 		} finally {

@@ -461,6 +461,26 @@ export const OPERATIONS = {
 		scope: TECHNICAL_SCOPE,
 		permission: "settings.rbac.manage",
 	},
+	rbacDepartments: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "settings.rbac.manage",
+	},
+	rbacPeople: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "settings.rbac.manage",
+	},
+	departmentPermissions: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "settings.rbac.manage",
+	},
+	updateDepartmentPermissions: {
+		roles: TECHNICAL,
+		scope: TECHNICAL_SCOPE,
+		permission: "settings.rbac.manage",
+	},
 	systemAuditLogs: {
 		roles: TECHNICAL,
 		scope: TECHNICAL_SCOPE,
@@ -1402,6 +1422,20 @@ export function operationPolicy(operation: OperationName): OperationPolicy {
 	return OPERATIONS[operation];
 }
 
+/**
+ * Whether some operation gated by `code` documents department reach. The
+ * department grant surface refuses administrative codes without one, so a
+ * department can never be handed a capability whose only documented reach
+ * is company-wide (2026-12 audit N10).
+ */
+export function permissionAllowsDepartmentScope(code: string): boolean {
+	return Object.values(OPERATIONS).some(
+		(policy) =>
+			policy.permission === code &&
+			Object.values(policy.scope).includes("DEPARTMENT_ONLY"),
+	);
+}
+
 /** Require an authenticated viewer. */
 export function requireViewer(
 	ctx: ViewerContext,
@@ -1462,8 +1496,10 @@ function scopeFor(
  *   own scope map (or the operation's default privileged scope when the
  *   matrix grants it outside that map), a custom role through its own
  *   selected scope, narrowest by default,
- * - otherwise — the capability arrived as a per-user override, not from any
- *   role — the operation's default privileged scope, so the grant can act,
+ * - otherwise — the capability arrived as a per-user override or through the
+ *   department layer — a department grant acts at `DEPARTMENT_ONLY` when the
+ *   operation documents that reach, and a personal override keeps the
+ *   operation's default privileged scope, so the grant can act,
  * - the carve-out operations and viewers built without the matrix fall back
  *   to the documented role lists.
  */
@@ -1483,7 +1519,20 @@ export function resolveScope(
 			const scope = scopeFor(viewer, roleCode, policy, roleGrant.dataScope);
 			if (scope) best = broader(best, scope);
 		}
-		return best ?? broadestScope(policy.scope) ?? "PERSONAL";
+		if (best) return best;
+		// No held role carries the code: it arrived through the department
+		// layer or a personal override. A capability supplied only by the
+		// department layer acts at department reach — never broader — even
+		// when the operation documents no department scope (2026-12 audit
+		// N10). A personal grant outranks the department layer and keeps the
+		// operation's default reach, so the grant can act.
+		if (
+			viewer.departmentGrants?.has(policy.permission) &&
+			!viewer.personalGrants?.has(policy.permission)
+		) {
+			return "DEPARTMENT_ONLY";
+		}
+		return broadestScope(policy.scope) ?? "PERSONAL";
 	}
 
 	const matchedRole = viewer.roleCodes.find((role) =>
@@ -1554,10 +1603,22 @@ export function viewerRoles(ctx: ViewerContext): readonly RoleCode[] {
 	return requireViewer(ctx).roleCodes as readonly RoleCode[];
 }
 
+/**
+ * True when a resolved viewer holds any of the given roles, without needing a
+ * full request context — used by raw HTTP routes that resolve the session
+ * themselves.
+ */
+export function hasViewerRole(
+	viewer: Pick<NonNullable<ViewerContext["viewer"]>, "roleCodes">,
+	...roles: RoleCode[]
+): boolean {
+	const held = viewer?.roleCodes ?? [];
+	return roles.some((role) => held.includes(role));
+}
+
 /** True when the viewer holds any of the given roles. */
 export function hasRole(ctx: ViewerContext, ...roles: RoleCode[]): boolean {
-	const held = requireViewer(ctx).roleCodes;
-	return roles.some((role) => held.includes(role));
+	return hasViewerRole(requireViewer(ctx), ...roles);
 }
 
 /**

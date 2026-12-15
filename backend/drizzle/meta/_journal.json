@@ -183,6 +183,13 @@
       "when": 1797242265981,
       "tag": "0025_fine_mathemanic",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1797283586188,
+      "tag": "0026_past_callisto",
+      "breakpoints": true
     }
   ]
 }

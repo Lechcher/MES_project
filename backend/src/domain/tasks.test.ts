@@ -468,6 +468,33 @@ describe("extension requests", () => {
 		expect(refreshed.extendedDeadline).toBeNull();
 		expect(refreshed.isExtensionRequested).toBe(false);
 	});
+
+	test("the requester cannot review their own extension (2026-12 audit N16)", async () => {
+		const created = await createTaskFor(techLead, {
+			assignedToIds: ["u-tl"],
+			endDate: new Date(Date.now() + 2 * DAY_MS).toISOString(),
+		});
+		const request = (await run(jobsMutation.requestExtension, techLead, {
+			input: {
+				taskId: created.id,
+				requestedDeadline: new Date(Date.now() + 9 * DAY_MS).toISOString(),
+				reason: "My own extension.",
+			},
+		})) as TaskRequestShape;
+
+		const error = await captureError(() =>
+			run(jobsMutation.reviewTaskRequest, techLead, {
+				input: { requestId: request.id, decision: "APPROVED" },
+			}),
+		);
+		expect(codeOf(error)).toBe("FORBIDDEN");
+
+		const refreshed = (await run(jobsQuery.task, techLead, {
+			id: created.id,
+		})) as TaskShape;
+		expect(refreshed.extendedDeadline).toBeNull();
+		expect(refreshed.isExtensionRequested).toBe(true);
+	});
 });
 
 describe("overdue handling", () => {
@@ -718,16 +745,14 @@ async function activeMultiDayTask(
 	})) as TaskShape;
 }
 
-async function attachUpload(
-	ctx: ViewerContext,
-	ownerId: string,
-): Promise<string> {
+async function attachUpload(ctx: ViewerContext): Promise<string> {
 	const id = crypto.randomUUID();
+	const uploaderId = ctx.viewer?.id ?? "";
 	await db.insert(attachments).values({
 		id,
-		ownerType: "TASK",
-		ownerId,
-		url: `tasks/${ownerId}/${id}-photo.png`,
+		ownerType: "PENDING",
+		ownerId: uploaderId,
+		url: `pending/${uploaderId}/${id}-photo.png`,
 		fileName: "photo.png",
 		mimeType: "image/png",
 		sizeBytes: 2048,
@@ -906,7 +931,7 @@ describe("completion request submission", () => {
 
 	test("evidence attachments are re-parented to the request", async () => {
 		const task = await activeMultiDayTask();
-		const attachmentId = await attachUpload(employeeOne, task.id);
+		const attachmentId = await attachUpload(employeeOne);
 
 		await run(jobsMutation.submitTaskCompletionRequest, employeeOne, {
 			input: {
@@ -922,6 +947,29 @@ describe("completion request submission", () => {
 		const stored = rows.find((row) => row.id === attachmentId);
 		expect(stored?.ownerType).toBe("TASK_COMPLETION_REQUEST");
 		expect(stored?.ownerId).toBe(entry?.id);
+	});
+
+	test("refuses another user's upload and changes nothing (2026-12 audit N9)", async () => {
+		const task = await activeMultiDayTask();
+		const foreignId = await attachUpload(techLead);
+
+		const error = await captureError(() =>
+			run(jobsMutation.submitTaskCompletionRequest, employeeOne, {
+				input: {
+					taskId: task.id,
+					scope: "FULL_JOB",
+					title: "Delivered",
+					attachmentIds: [foreignId],
+				},
+			}),
+		);
+		expect(codeOf(error)).toBe("VALIDATION_FAILED");
+
+		const rows = await db.select().from(attachments);
+		const stored = rows.find((row) => row.id === foreignId);
+		expect(stored?.ownerType).toBe("PENDING");
+		expect(stored?.ownerId).toBe("u-tl");
+		expect(await journeyRows(task.id)).toHaveLength(0);
 	});
 });
 
@@ -1092,7 +1140,7 @@ describe("completion request review", () => {
 	test("a rejection returns the ticket and keeps the reason and files", async () => {
 		const task = await activeMultiDayTask();
 		const kpiBefore = await kpiRuleCounts("u-e1");
-		const attachmentId = await attachUpload(techLead, task.id);
+		const attachmentId = await attachUpload(techLead);
 		await run(jobsMutation.submitTaskCompletionRequest, employeeOne, {
 			input: { taskId: task.id, scope: "FULL_JOB", title: "Delivered" },
 		});

@@ -24,6 +24,7 @@ import {
 } from "../db/test-db";
 import { createContext, type ViewerContext } from "../graphql/context";
 import {
+	assertSafeNotificationWebhookUrl,
 	dispatchNotification,
 	NOTIFICATION_TEMPLATES,
 	notify,
@@ -427,6 +428,33 @@ describe("in-app inbox items", () => {
 			recipientUserIds: [otherId],
 		});
 		expect(await readInbox(otherId)).toHaveLength(1);
+	});
+});
+
+describe("notification webhook URL validation (2026-12 audit N14)", () => {
+	test("refuses internal, non-HTTPS, and credentialed destinations", async () => {
+		for (const bad of [
+			"http://169.254.169.254/latest/meta-data",
+			"https://10.0.0.5/hook",
+			"https://192.168.1.20/hook",
+			"https://user:pass@hooks.example.com/hook",
+			"https://hooks.example.com/hook#fragment",
+			"http://hooks.example.com/hook",
+			"not a url",
+		]) {
+			await expect(
+				assertSafeNotificationWebhookUrl(bad, "literal"),
+			).rejects.toThrow(/webhookUrl/);
+		}
+	});
+
+	test("accepts a public HTTPS destination", async () => {
+		await expect(
+			assertSafeNotificationWebhookUrl(
+				"https://hooks.example.com/notify",
+				"literal",
+			),
+		).resolves.toContain("https://hooks.example.com/notify");
 	});
 });
 

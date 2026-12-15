@@ -26,6 +26,7 @@ import {
 	listDiscounts,
 } from "./discounts-surface";
 import { listOrders, type OrderFilter } from "./orders";
+import { toCsv } from "../../reports/exports";
 import { toMinorUnits } from "./shapes";
 
 export type ShoptifyExportFormat = "XLSX" | "CSV";
@@ -440,18 +441,6 @@ async function persistListing(
 		format,
 		url: `/api/v1/exports/${id}`,
 	};
-}
-
-/** Minimal RFC-4180 CSV writer (quotes, embedded quotes and newlines). */
-function toCsv(headers: string[], rows: (string | number)[][]): string {
-	const escapeCell = (value: string | number): string => {
-		const text = String(value);
-		return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
-	};
-	return [
-		headers.map(escapeCell).join(","),
-		...rows.map((row) => row.map(escapeCell).join(",")),
-	].join("\r\n");
 }
 
 /** Exported for the money-formatting convention the listings share. */

@@ -16,13 +16,22 @@
 # hostname address would bind :443, which the local bring-up never publishes.
 http://{$MES_PUBLIC_DOMAIN:localhost} {
 
-	# Security headers on every response.
+	# Bound request bodies at the edge before they reach the web tier (N27):
+	# 130MB covers the backend's default body ceiling (128MB) with headroom.
+	request_body {
+		max_size 130MB
+	}
+
+	# Security headers on every response. The Content Security Policy is
+	# emitted by the web client itself (next.config.ts headers()) with the
+	# runtime Telegram/Sentry origins substituted; setting a static CSP here
+	# would replace it, so this block carries only the static baseline
+	# headers (N26).
 	header {
 		Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
 		X-Content-Type-Options "nosniff"
 		X-Frame-Options "DENY"
 		Referrer-Policy "same-origin"
-		Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' https: wss:; frame-ancestors 'none'; frame-src 'self' {$TELEGRAM_WEB_ORIGIN:-https://telegram-web.mes.local};"
 	}
 
 	# Monitoring: Grafana at /grafana behind HTTP basic auth.
@@ -52,6 +61,11 @@ http://{$MES_PUBLIC_DOMAIN:localhost} {
 # :443, which this stack never publishes (auto_https is off), leaving the
 # origin unreachable on the port operators actually use.
 http://{$TELEGRAM_WEB_HOST:telegram-web.mes.local} {
+	# Same edge body bound as every other site (N27).
+	request_body {
+		max_size 130MB
+	}
+
 	header {
 		# Only the configured MES origin may embed this client; the client's
 		# session material lives in this origin's storage, never on MES's.
@@ -65,7 +79,20 @@ http://{$TELEGRAM_WEB_HOST:telegram-web.mes.local} {
 }
 
 # Development HTTP fallback: plain :80 when no public domain is configured.
+# Same baseline security headers and body bound as the named site, minus
+# HSTS (HTTPS-only) and minus a static CSP (the web client emits the policy
+# itself; see the named site above) (N26/N27).
 :80 {
+	request_body {
+		max_size 130MB
+	}
+
+	header {
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "same-origin"
+	}
+
 	reverse_proxy {$MES_FRONTEND_UPSTREAM:-frontend:3000} {
 		header_up Host {host}
 	}

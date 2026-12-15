@@ -10,11 +10,13 @@
  */
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { hashPassword } from "better-auth/crypto";
 import { eq } from "drizzle-orm";
 import type { AppConfig } from "../../config";
 import { loadConfig } from "../../config";
 import type { DatabaseHandle } from "../../db";
 import {
+	account as accountTable,
 	telegramLinkCodes,
 	telegramLinks,
 	user as userTable,
@@ -71,7 +73,7 @@ function fakeContext(who: { id: number; username?: string }): {
 	const ctx = {
 		viewer: null,
 		viewerContext: null,
-		chat: { id: String(who.id) },
+		chat: { id: String(who.id), type: "private" },
 		from: { id: who.id, username: who.username ?? null },
 		match: "",
 		message: { text: "" },
@@ -267,6 +269,54 @@ describe("post-login dashboard", () => {
 		const text = replies.join("\n");
 		expect(text).toContain("Creds User");
 		expect(text).not.toContain("✅ Signed in as");
+	});
+});
+
+describe("credential guessing over /login is throttled (2026-12 audit N2)", () => {
+	test("repeated wrong passwords lock the chat and no link is written", async () => {
+		// Insert the credential directly: sign-up would allocate a generated
+		// user code from existing codes in this database, which the earlier
+		// fixtures have already made non-numeric.
+		const userId = "tg-throttled-user";
+		await db.insert(userTable).values({
+			id: userId,
+			name: "TG Throttled",
+			email: "tg-throttled@mes.local",
+			emailVerified: true,
+			userCode: "U-TGTHR",
+			departmentId: TEST_DEPARTMENT_ID,
+			isActive: true,
+		});
+		await db.insert(accountTable).values({
+			id: crypto.randomUUID(),
+			accountId: userId,
+			providerId: "credential",
+			userId,
+			password: await hashPassword("dev-password-2026!"),
+			createdAt: new Date(),
+			updatedAt: new Date(),
+		});
+		const chatId = 9201;
+
+		for (let i = 0; i < 5; i += 1) {
+			const { replies } = await runText(
+				"/login tg-throttled@mes.local wrong-password",
+				{ id: chatId },
+			);
+			expect(replies.join("\n")).toContain("Sign-in failed");
+		}
+
+		// Even the correct password is refused while locked, generically.
+		const { replies } = await runText(
+			"/login tg-throttled@mes.local dev-password-2026!",
+			{ id: chatId },
+		);
+		expect(replies.join("\n")).toContain("Sign-in failed");
+		const links = await db
+			.select()
+			.from(telegramLinks)
+			.where(eq(telegramLinks.telegramUserId, String(chatId)));
+		expect(links).toHaveLength(0);
 	});
 });
 

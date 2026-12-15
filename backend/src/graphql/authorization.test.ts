@@ -321,6 +321,7 @@ function ctxFor(
 		string,
 		{ codes: ReadonlySet<string>; dataScope: DataScope | null }
 	>,
+	departmentGrants?: ReadonlySet<string>,
 ): ViewerContext {
 	const viewer: Viewer = {
 		id: "viewer-1",
@@ -332,6 +333,7 @@ function ctxFor(
 		roleCodes,
 		...(permissions ? { permissions } : {}),
 		...(roleGrants ? { roleGrants } : {}),
+		...(departmentGrants ? { departmentGrants } : {}),
 	};
 	return {
 		viewer,
@@ -452,5 +454,40 @@ describe("scope resolution", () => {
 	test("carve-out operations keep their role-list scope", () => {
 		const ctx = ctxFor(["DEPT_HEAD"]);
 		expect(authorize(ctx, "ticketStates")).toBe("DEPARTMENT_ONLY");
+	});
+
+	test("a department-sourced capability acts at department reach", () => {
+		const employee = new Set(defaultPermissionsFor(["EMPLOYEE"]));
+		employee.add("settings.department.view");
+		const ctx = ctxFor(
+			["EMPLOYEE"],
+			employee,
+			new Map([
+				[
+					"EMPLOYEE",
+					{ codes: defaultPermissionsFor(["EMPLOYEE"]), dataScope: null },
+				],
+			]),
+			new Set(["settings.department.view"]),
+		);
+		// APP_SCOPE documents DEPARTMENT_ONLY, so the department's grant
+		// returns that department's records only.
+		expect(authorize(ctx, "departments")).toBe("DEPARTMENT_ONLY");
+	});
+
+	test("a personal grant keeps the operation's documented reach", () => {
+		const employee = new Set(defaultPermissionsFor(["EMPLOYEE"]));
+		employee.add("settings.department.view");
+		const ctx = ctxFor(
+			["EMPLOYEE"],
+			employee,
+			new Map([
+				[
+					"EMPLOYEE",
+					{ codes: defaultPermissionsFor(["EMPLOYEE"]), dataScope: null },
+				],
+			]),
+		);
+		expect(authorize(ctx, "departments")).toBe("ALL");
 	});
 });

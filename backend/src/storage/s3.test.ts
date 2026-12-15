@@ -10,7 +10,8 @@
 
 import { describe, expect, test } from "bun:test";
 import { sanitizeFileName, validateUpload } from "../files/attachments";
-import type { AttachmentStore, UploadedFile } from "./s3";
+import { fakeFile } from "../files/upload-fixtures";
+import type { AttachmentStore } from "./s3";
 import { createMemoryStore } from "./s3";
 
 const settings = {
@@ -131,30 +132,30 @@ describe("upload rejection", () => {
 		index: 0,
 	};
 
-	const file = (name: string, type: string, size: number): UploadedFile => ({
-		name,
-		type,
-		size,
-		arrayBuffer: async () => new ArrayBuffer(size),
-	});
+	const file = fakeFile;
 
-	test("rejects an executable and an oversized file with distinct codes", () => {
+	test("rejects an executable and an oversized file with distinct codes", async () => {
 		expect(
-			validateUpload(file("payload.exe", "application/octet-stream", 1), limits)
-				?.code,
+			(await validateUpload(
+				file("payload.exe", "application/octet-stream", 1),
+				limits,
+			))?.code,
 		).toBe("BLOCKED_FORMAT");
 		expect(
-			validateUpload(file("huge.zip", "application/zip", 2048), limits)?.code,
+			(await validateUpload(file("huge.zip", "application/zip", 2048), limits))
+				?.code,
 		).toBe("FILE_TOO_LARGE");
 		expect(
-			validateUpload(file("extra.pdf", "application/pdf", 4), {
-				...limits,
-				index: 3,
-			})?.code,
+			(
+				await validateUpload(file("extra.pdf", "application/pdf", 4), {
+					...limits,
+					index: 3,
+				})
+			)?.code,
 		).toBe("TOO_MANY_FILES");
 	});
 
-	test("accepts a mixed-format batch inside the limits", () => {
+	test("accepts a mixed-format batch inside the limits", async () => {
 		for (const candidate of [
 			file("photo.png", "image/png", 10),
 			file("notes.csv", "text/csv", 10),
@@ -165,7 +166,7 @@ describe("upload rejection", () => {
 				10,
 			),
 		]) {
-			expect(validateUpload(candidate, limits)).toBeNull();
+			expect(await validateUpload(candidate, limits)).toBeNull();
 		}
 	});
 });

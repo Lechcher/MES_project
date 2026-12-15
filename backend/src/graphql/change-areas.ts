@@ -92,6 +92,7 @@ export const MUTATION_AREAS: Record<string, readonly ChangeArea[] | null> = {
 	updateRole: ["users"],
 	deleteRole: ["users"],
 	updateUserPermissions: ["users"],
+	updateDepartmentPermissions: ["users"],
 	updateAppSetting: ["users"],
 	updateTelegramWebhookConfig: ["users"],
 	// The bot configuration is settings-editor data: a change invalidates the

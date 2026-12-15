@@ -28,6 +28,14 @@ jobs:
         run: bun install
         working-directory: ./backend
 
+      - name: Type-check backend
+        run: bun run typecheck
+        working-directory: ./backend
+
+      - name: Type-check frontend
+        run: bun run typecheck
+        working-directory: ./frontend
+
       - name: Cache Playwright browsers
         uses: actions/cache@v4
         with:

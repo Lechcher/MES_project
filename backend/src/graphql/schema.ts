@@ -175,16 +175,26 @@ export const typeDefs = /* GraphQL */ `
     userAgent: String
   }
 
+  # Session metadata on viewer reads. The bearer token is issued once in
+  # AuthPayload.session at login and is never re-echoed here (2026-12 audit N32).
+  type ViewerSession {
+    id: ID!
+    expiresAt: DateTime!
+    ipAddress: String
+    userAgent: String
+  }
+
   type Viewer {
     user: User!
-    session: Session!
+    session: ViewerSession!
     # The caller's effective permission codes — role grants plus per-user
     # grants minus per-user denies — the same set the server enforces.
     permissionCodes: [String!]!
   }
 
   input LoginInput {
-    email: String!
+    email: String
+    userCode: String
     password: String!
   }
 
@@ -313,15 +323,48 @@ export const typeDefs = /* GraphQL */ `
     grantedAt: DateTime!
   }
 
-  # One user's permissions: what their roles grant, the per-user overrides,
-  # and the effective set the server enforces.
+  # One user's permissions: what their roles grant, what their department
+  # grants, the per-user overrides, and the effective set the server enforces.
   type UserPermissions {
     userId: ID!
     roleCodes: [String!]!
     roleGrants: [String!]!
+    departmentGrants: [String!]!
     grants: [String!]!
     denies: [String!]!
     effective: [String!]!
+  }
+
+  # One department's granted set, with the dialog's context.
+  type DepartmentPermissions {
+    departmentId: ID!
+    codes: [String!]!
+    memberCount: Int!
+  }
+
+  # A card in the RBAC Department grid.
+  type RbacDepartment {
+    id: ID!
+    code: String!
+    name: String!
+    departmentType: DepartmentType!
+    memberCount: Int!
+    grantedCount: Int!
+  }
+
+  # A card in the RBAC Personal grid.
+  type RbacPerson {
+    id: ID!
+    userCode: String!
+    fullName: String!
+    department: Department
+    roleCodes: [String!]!
+    overrideCount: Int!
+  }
+
+  type RbacPersonConnection {
+    nodes: [RbacPerson!]!
+    pageInfo: OffsetPageInfo!
   }
 
   input CreateRoleInput {
@@ -344,6 +387,13 @@ export const typeDefs = /* GraphQL */ `
     userId: ID!
     grants: [String!]!
     denies: [String!]!
+    # Optional: write the person's roles in the same save. Omitted keeps them.
+    roleCodes: [String!]
+  }
+
+  input UpdateDepartmentPermissionsInput {
+    departmentId: ID!
+    codes: [String!]!
   }
 
   # ---------------------------------------------------------------- #
@@ -3427,6 +3477,13 @@ export const typeDefs = /* GraphQL */ `
     roles: [Role!]!
     permissions: [Permission!]!
     userPermissions(userId: ID!): UserPermissions!
+    rbacDepartments: [RbacDepartment!]!
+    rbacPeople(
+      filter: UserFilter
+      offset: Int = 0
+      limit: Int = 20
+    ): RbacPersonConnection!
+    departmentPermissions(departmentId: ID!): DepartmentPermissions!
     systemAuditLogs(
       filter: AuditLogFilter
       offset: Int = 0
@@ -3688,6 +3745,9 @@ export const typeDefs = /* GraphQL */ `
     updateRole(input: UpdateRoleInput!): Role!
     deleteRole(id: ID!): Boolean!
     updateUserPermissions(input: UpdateUserPermissionsInput!): UserPermissions!
+    updateDepartmentPermissions(
+      input: UpdateDepartmentPermissionsInput!
+    ): DepartmentPermissions!
     updateAppSetting(input: UpdateAppSettingInput!): AppSetting!
     updateTelegramWebhookConfig(
       input: UpdateTelegramWebhookConfigInput!

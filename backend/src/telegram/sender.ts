@@ -100,6 +100,15 @@ export async function deliverTelegramPush(
 	const reasons: string[] = [];
 	let delivered = false;
 	for (const link of links) {
+		// Private chats only (2026-12 audit N18): a link recorded from a
+		// group chat must never receive personal pushes. In a private chat
+		// the chat id is the user id; anything else is not private.
+		if (link.telegramChatId !== link.telegramUserId) {
+			reasons.push(
+				`${link.telegramChatId}: skipped non-private linked chat.`,
+			);
+			continue;
+		}
 		try {
 			const language = await pushWrapperLanguage(db, link.telegramUserId);
 			await sender(

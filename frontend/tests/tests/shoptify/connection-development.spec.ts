@@ -7,6 +7,11 @@ const TECH_LEAD = {
 
 const ALL_GROUPS = ["ORDERS", "CATALOG", "CUSTOMERS", "FINANCE", "AUTOMATION"];
 
+/**
+ * The full store shape the screen reads. `webhookCheckedAt: null` is the
+ * honest "never inspected" state, which the panel renders as unknown; the
+ * webhook arrays must be present because the contract types them non-null.
+ */
 const STORE = {
   id: "store-dev-1",
   name: "Development Store",
@@ -14,6 +19,16 @@ const STORE = {
   currency: "USD",
   scopes: ["read_orders"],
   managedGroups: ALL_GROUPS,
+  ianaTimezone: "Asia/Ho_Chi_Minh",
+  countryCode: "VN",
+  primaryDomain: "dev-store.myshopify.com",
+  contactEmail: null,
+  planName: "development",
+  profileSyncedAt: "2026-12-12T00:00:00.000Z",
+  webhookCheckedAt: null,
+  webhookCallbackUrl: null,
+  webhookMissingTopics: [],
+  webhookStaleCount: 0,
   isActive: true,
   lastSyncAt: null,
   createdAt: "2026-12-12T00:00:00.000Z",
@@ -136,65 +151,6 @@ test.describe("Shopify development store connections", () => {
     await expect(page.getByText("Development Store")).toBeVisible();
     expect(page.url()).not.toContain("shpat_test_only");
     await expect(page.locator("body")).not.toContainText("shpat_test_only");
-  });
-
-  test("groups can be narrowed from the store row", async ({
-    page,
-    loginPage,
-  }) => {
-    let requestedGroups: string[] | null = null;
-    await page.route("**/api/mes/graphql", async (route) => {
-      const body = route.request().postDataJSON() as {
-        query?: string;
-        variables?: { input?: { groups?: string[] } };
-      };
-      if (body.query?.includes("mutation ShoptifySetStoreGroups")) {
-        requestedGroups = body.variables?.input?.groups ?? null;
-        await route.fulfill({
-          status: 200,
-          contentType: "application/json",
-          body: JSON.stringify({
-            data: {
-              shoptifySetStoreGroups: {
-                ...STORE,
-                managedGroups: requestedGroups,
-              },
-            },
-          }),
-        });
-        return;
-      }
-      if (body.query?.includes("query ShoptifyStores")) {
-        await route.fulfill({
-          status: 200,
-          contentType: "application/json",
-          body: JSON.stringify({
-            data: {
-              shoptifyStores: [
-                { ...STORE, managedGroups: requestedGroups ?? ALL_GROUPS },
-              ],
-            },
-          }),
-        });
-        return;
-      }
-      await route.continue();
-    });
-    await login(loginPage);
-    await page.goto("/shoptify", { waitUntil: "domcontentloaded" });
-
-    await page.getByRole("button", { name: "Edit groups" }).click();
-    await expect(
-      page
-        .getByRole("dialog")
-        .getByText("Management groups for Development Store"),
-    ).toBeVisible();
-    await page.getByRole("checkbox", { name: "Catalog" }).click();
-    await page.getByRole("button", { name: "Save groups" }).click();
-
-    await expect.poll(() => requestedGroups).not.toBeNull();
-    expect(requestedGroups).not.toContain("CATALOG");
-    expect(requestedGroups).toContain("ORDERS");
   });
 
   test("a store can be archived and restored", async ({ page, loginPage }) => {

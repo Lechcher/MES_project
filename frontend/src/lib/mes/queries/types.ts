@@ -118,14 +118,43 @@ export interface RoleDetail {
   permissions: PermissionRef[];
 }
 
-/** One user's permissions: role grants, per-user overrides, effective set. */
+/** One user's permissions: role, department, and personal layers. */
 export interface UserPermissionsView {
   userId: ID;
   roleCodes: string[];
   roleGrants: string[];
+  /** Codes granted by the person's own department. */
+  departmentGrants: string[];
   grants: string[];
   denies: string[];
   effective: string[];
+}
+
+/** One department's granted set, with the dialog's context. */
+export interface DepartmentPermissionsView {
+  departmentId: ID;
+  codes: string[];
+  memberCount: number;
+}
+
+/** A card in the RBAC Department grid. */
+export interface RbacDepartmentView {
+  id: ID;
+  code: string;
+  name: string;
+  departmentType: DepartmentType;
+  memberCount: number;
+  grantedCount: number;
+}
+
+/** A card in the RBAC Personal grid. */
+export interface RbacPersonView {
+  id: ID;
+  userCode: string;
+  fullName: string;
+  department: DepartmentRef | null;
+  roleCodes: string[];
+  overrideCount: number;
 }
 
 export interface DepartmentDetail {

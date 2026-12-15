@@ -96,7 +96,9 @@ async function link(chatId: string, userId: string): Promise<void> {
 	await import("../db/schema").then(({ telegramLinks }) =>
 		db.insert(telegramLinks).values({
 			id: crypto.randomUUID(),
-			telegramUserId: `tg-${chatId}`,
+			// A private chat's id is the user id (2026-12 audit N18) — the
+			// push path refuses links where the two differ.
+			telegramUserId: chatId,
 			telegramChatId: chatId,
 			userId,
 			isActive: true,
@@ -129,6 +131,33 @@ describe("Telegram push channel", () => {
 		expect(row.status).toBe("SENT");
 		expect(row.sentAt).not.toBeNull();
 		expect(sent.sort()).toEqual(["chat-a", "chat-b"]);
+	});
+
+	test("skips a link recorded from a group chat (2026-12 audit N18)", async () => {
+		const sent: string[] = [];
+		setTelegramSender(async (chatId) => {
+			sent.push(chatId);
+		});
+		await pushEnabled(true);
+		await link("chat-a", "user-a");
+		// A group-recorded link: chat id differs from the user id.
+		const { telegramLinks } = await import("../db/schema");
+		await db.insert(telegramLinks).values({
+			id: crypto.randomUUID(),
+			telegramUserId: "group-user",
+			telegramChatId: "-100999",
+			userId: "user-a",
+			isActive: true,
+		});
+
+		const { status } = await dispatchNotification(outboundCtx, {
+			template: "TASK_APPROVED",
+		});
+
+		expect(status).toBe("SENT");
+		expect(sent).toEqual(["chat-a"]);
+		const row = await lastNotification();
+		expect(row.errorMessage).toContain("skipped non-private");
 	});
 
 	test("a disabled push channel records the reason, not a success", async () => {
@@ -216,7 +245,7 @@ describe("Telegram push channel", () => {
 		// One recipient picked Vietnamese through /language; the other never
 		// did, so its wrapper stays English.
 		const { setStoredLanguage } = await import("../telegram/language/prefs");
-		await setStoredLanguage(db, "tg-chat-vi", "vi");
+		await setStoredLanguage(db, "chat-vi", "vi");
 
 		const { status } = await dispatchNotification(outboundCtx, {
 			template: "TASK_APPROVED",

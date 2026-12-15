@@ -228,6 +228,34 @@ export const rolePermissions = pgTable(
 );
 
 /**
+ * Department permission grants: the permission set a department (or
+ * division) holds on top of its members' roles. One record per department
+ * and permission; the set acts as a base layer and a member's personal
+ * `DENY` still removes the capability. Grants cascade from both the
+ * department and the permission so no orphan can resolve.
+ */
+export const departmentPermissions = pgTable(
+	"department_permissions",
+	{
+		id: text("id").primaryKey(),
+		departmentId: text("department_id")
+			.notNull()
+			.references(() => departments.id, { onDelete: "cascade" }),
+		permissionId: text("permission_id")
+			.notNull()
+			.references(() => permissions.id, { onDelete: "cascade" }),
+		grantedAt: timestampMs("granted_at").defaultNow().notNull(),
+	},
+	(table) => [
+		uniqueIndex("uq_department_permissions").on(
+			table.departmentId,
+			table.permissionId,
+		),
+		index("idx_department_permissions_permission").on(table.permissionId),
+	],
+);
+
+/**
  * Per-user permission overrides: one grant or deny per viewer and
  * permission. A `DENY` removes a capability the roles grant and a `GRANT`
  * adds one they do not — the deny always wins. Overrides cascade from the

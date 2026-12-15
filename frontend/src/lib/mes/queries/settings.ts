@@ -46,9 +46,56 @@ export const USER_PERMISSIONS_QUERY = /* GraphQL */ `
       userId
       roleCodes
       roleGrants
+      departmentGrants
       grants
       denies
       effective
+    }
+  }
+`;
+
+export const RBAC_DEPARTMENTS_QUERY = /* GraphQL */ `
+  query RbacDepartments {
+    rbacDepartments {
+      id
+      code
+      name
+      departmentType
+      memberCount
+      grantedCount
+    }
+  }
+`;
+
+export const RBAC_PEOPLE_QUERY = /* GraphQL */ `
+  query RbacPeople($filter: UserFilter, $offset: Int, $limit: Int) {
+    rbacPeople(filter: $filter, offset: $offset, limit: $limit) {
+      nodes {
+        id
+        userCode
+        fullName
+        department {
+          ${DEPARTMENT_BRIEF}
+        }
+        roleCodes
+        overrideCount
+      }
+      pageInfo {
+        offset
+        limit
+        totalCount
+        hasNextPage
+      }
+    }
+  }
+`;
+
+export const DEPARTMENT_PERMISSIONS_QUERY = /* GraphQL */ `
+  query DepartmentPermissions($departmentId: ID!) {
+    departmentPermissions(departmentId: $departmentId) {
+      departmentId
+      codes
+      memberCount
     }
   }
 `;
@@ -277,9 +324,22 @@ export const UPDATE_USER_PERMISSIONS_MUTATION = /* GraphQL */ `
       userId
       roleCodes
       roleGrants
+      departmentGrants
       grants
       denies
       effective
+    }
+  }
+`;
+
+export const UPDATE_DEPARTMENT_PERMISSIONS_MUTATION = /* GraphQL */ `
+  mutation UpdateDepartmentPermissions(
+    $input: UpdateDepartmentPermissionsInput!
+  ) {
+    updateDepartmentPermissions(input: $input) {
+      departmentId
+      codes
+      memberCount
     }
   }
 `;

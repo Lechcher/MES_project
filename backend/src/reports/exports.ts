@@ -601,7 +601,7 @@ export async function excelBytes(
 const FORMULA_PREFIXES = new Set(["=", "+", "-", "@", "\t", "\r"]);
 
 /** Neutralize a cell that could be evaluated as a spreadsheet formula. */
-function neutralizeFormula(text: string): string {
+export function neutralizeFormula(text: string): string {
 	const first = text.charAt(0);
 	if (FORMULA_PREFIXES.has(first)) {
 		return `'${text}`;

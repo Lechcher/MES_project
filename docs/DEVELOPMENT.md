@@ -336,9 +336,11 @@ in plain and percent-encoded form.
 ## 7. Test and check
 
 ```bash
-cd backend  && bun test && bunx tsc --noEmit && bunx biome check
-cd frontend && bun test && bunx tsc --noEmit && bunx biome check && bun run build
+cd backend  && bun test && bun run typecheck && bunx biome check
+cd frontend && bun test && bun run typecheck && bunx biome check && bun run build
 ```
+
+Both packages expose `bun run typecheck` (`tsc --noEmit`); CI runs both before the Playwright suite and fails on any type error, so compile-visible defects cannot ship behind a green lint/test run.
 
 Biome formats and lints both packages; do not add Prettier or ESLint configuration.
 

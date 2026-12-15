@@ -34,6 +34,12 @@ test("the DAY scale fits the window and scrolls its timeline inside the grid", a
   await schedule.goto();
   await page.getByRole("button", { name: /^day$/i }).first().click();
   await schedule.waitForGridToSettle();
+  // The scale switch refetches the columns, and bar count is unchanged
+  // across scales, so settle alone can return while WEEK columns are still
+  // mounted. Wait for the DAY hour headers before measuring overflow.
+  await expect(page.locator("div.sticky.top-0.grid > div").last()).toHaveText(
+    "23:00",
+  );
 
   // The page itself does not scroll horizontally.
   const pageOverflow = await page.evaluate(() => ({

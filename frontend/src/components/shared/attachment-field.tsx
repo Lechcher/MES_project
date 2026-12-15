@@ -51,13 +51,11 @@ function extensionOf(name: string): string {
  * the stored files are what the caller submits with the completion request.
  */
 export function AttachmentField({
-  taskId,
   attachmentIds,
   onChange,
   onUnresolvedChange,
   disabled = false,
 }: {
-  taskId: string;
   attachmentIds: string[];
   onChange: (ids: string[]) => void;
   /**
@@ -142,7 +140,10 @@ export function AttachmentField({
     );
 
     const form = new FormData();
-    form.set("taskId", taskId);
+    // Upload into the viewer's own pending slot (2026-12 audit N9): the
+    // completion submit/review adopts pending files into their target owner,
+    // while a task-owned file would be refused as a foreign owner.
+    form.set("pending", "true");
     for (const entry of queue) form.append("files", entry.file);
 
     try {

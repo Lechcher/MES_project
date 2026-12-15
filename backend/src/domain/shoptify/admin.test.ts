@@ -280,6 +280,8 @@ describe("webhook invalidation", () => {
 				topic: "discounts/update",
 				shopDomain: SHOP,
 				hmacHeader: computeWebhookHmac(rawBody, "secret"),
+				webhookId: "wh-invalidation-1",
+				timestamp: String(Date.now()),
 			},
 		);
 

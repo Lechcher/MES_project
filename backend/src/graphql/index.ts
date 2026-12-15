@@ -77,6 +77,17 @@ function extraValidationRules(config: AppConfig) {
 	return [noIntrospectionInProduction(config)];
 }
 
+/**
+ * Drop the "Did you mean …?" clause graphql-js appends to some validation
+ * messages. Suggestions let an unauthenticated caller enumerate schema names
+ * one character at a time even with introspection disabled (2026-12 retest
+ * I-3), so production errors keep the offending name but name no candidates.
+ */
+function withoutNameSuggestions(message: string): string {
+	const stripped = message.replace(/\s*Did you mean\b[\s\S]*$/, "").trimEnd();
+	return stripped.endsWith(".") ? stripped : `${stripped}.`;
+}
+
 export interface ExecuteOptions {
 	db: DatabaseHandle;
 	config: AppConfig;
@@ -155,16 +166,23 @@ export async function executeGraphQL(
 	if (validationErrors.length > 0) {
 		// A document the schema cannot satisfy is a client input problem.
 		return {
-			errors: validationErrors.map((error) =>
-				error.extensions?.code
-					? error
-					: new GraphQLError(error.message, {
-							nodes: error.nodes,
-							source: error.source,
-							positions: error.positions,
-							extensions: { code: "VALIDATION_FAILED" },
-						}),
-			),
+			errors: validationErrors.map((error) => {
+				const message = options.config.isProduction
+					? withoutNameSuggestions(error.message)
+					: error.message;
+				if (error.extensions?.code && message === error.message) {
+					return error;
+				}
+				return new GraphQLError(message, {
+					nodes: error.nodes,
+					source: error.source,
+					positions: error.positions,
+					extensions: {
+						...error.extensions,
+						code: error.extensions?.code ?? "VALIDATION_FAILED",
+					},
+				});
+			}),
 		};
 	}
 

@@ -26,7 +26,8 @@ import {
 	insertRoleWithDefaultGrants,
 	type TestDatabase,
 } from "../db/test-db";
-import { createMemoryStore, type UploadedFile } from "../storage/s3";
+import { createMemoryStore } from "../storage/s3";
+import { fakeFile } from "./upload-fixtures";
 import type { FileRouteDependencies } from "./attachments";
 import { downloadAttachment, uploadAttachments } from "./attachments";
 
@@ -35,16 +36,6 @@ const config: AppConfig = loadConfig({ NODE_ENV: "test" });
 const STORE = createMemoryStore();
 
 let db: DatabaseHandle;
-
-function fakeFile(name: string, type: string, size: number): UploadedFile {
-	const bytes = new Uint8Array(size);
-	return {
-		name,
-		type,
-		size,
-		arrayBuffer: async () => bytes.buffer as ArrayBuffer,
-	};
-}
 
 function deps(): FileRouteDependencies {
 	return {

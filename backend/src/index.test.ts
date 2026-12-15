@@ -14,7 +14,14 @@ import { eq } from "drizzle-orm";
 import { type Auth, createAuth } from "./auth";
 import { type AppConfig, loadConfig } from "./config";
 import type { DatabaseHandle } from "./db";
-import { exportArtifacts, roles, session, tasks, user } from "./db/schema";
+import {
+	exportArtifacts,
+	roles,
+	session,
+	tasks,
+	user,
+	userRoles,
+} from "./db/schema";
 import {
 	createTestDatabase,
 	insertRoleWithDefaultGrants,
@@ -22,8 +29,9 @@ import {
 	type TestDatabase,
 } from "./db/test-db";
 import { type ChangeBus, createChangeBus } from "./events/event-bus";
-import { createService } from "./index";
+import { createService, resolveClientIp } from "./index";
 import { createMemoryStore } from "./storage/s3";
+import { fixtureBytes } from "./files/upload-fixtures";
 
 const TMP_ROOT = join(tmpdir(), "mes-service-tests");
 let testDb: TestDatabase;
@@ -80,11 +88,46 @@ describe("health check", () => {
 		const body = (await response.json()) as {
 			status: string;
 			service: string;
-			env: string;
+			env?: string;
 		};
 		expect(body.status).toBe("ok");
 		expect(body.service).toBe("mes-backend");
-		expect(body.env).toBe("test");
+		// The health body names no runtime environment (2026-12 retest I-3).
+		expect(body.env).toBeUndefined();
+	});
+});
+
+describe("baseline response headers", () => {
+	test("health responses carry nosniff and no framework banner", async () => {
+		const response = await app.handle(
+			new Request("http://localhost:3001/health"),
+		);
+		expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+		expect(response.headers.get("x-powered-by")).toBeNull();
+	});
+
+	test("graphql responses carry nosniff", async () => {
+		const response = await post(
+			"/api/v1/graphql",
+			JSON.stringify({ query: "{ viewer { user { id } } }" }),
+		);
+		expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+		expect(response.headers.get("x-powered-by")).toBeNull();
+	});
+
+	test("file route responses carry nosniff", async () => {
+		const response = await app.handle(
+			new Request("http://localhost:3001/api/v1/files/tasks/bogus-key"),
+		);
+		expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+	});
+
+	test("unmatched routes carry nosniff", async () => {
+		const response = await app.handle(
+			new Request("http://localhost:3001/zzz-nope"),
+		);
+		expect(response.status).toBe(404);
+		expect(response.headers.get("x-content-type-options")).toBe("nosniff");
 	});
 });
 
@@ -99,6 +142,7 @@ describe("CORS", () => {
 		expect(response.headers.get("access-control-allow-origin")).toBe(
 			"http://localhost:3000",
 		);
+		expect(response.headers.get("x-content-type-options")).toBe("nosniff");
 		expect(response.headers.get("access-control-allow-methods")).toContain(
 			"POST",
 		);
@@ -224,14 +268,12 @@ describe("attachment file routes", () => {
 		});
 	});
 
-	function multipart(files: { name: string; type: string; body: string }[]) {
+	function multipart(files: { name: string; type: string; body?: string }[]) {
 		const form = new FormData();
 		form.set("taskId", taskId);
 		for (const file of files) {
-			form.append(
-				"files",
-				new File([file.body], file.name, { type: file.type }),
-			);
+			const body = file.body ?? fixtureBytes(file.name);
+			form.append("files", new File([body], file.name, { type: file.type }));
 		}
 		return new Request("http://localhost:3001/api/v1/files", {
 			method: "POST",
@@ -243,15 +285,14 @@ describe("attachment file routes", () => {
 	test("stores many files of different formats in one request", async () => {
 		const response = await app.handle(
 			multipart([
-				{ name: "photo.png", type: "image/png", body: "image-bytes" },
-				{ name: "clip.mp4", type: "video/mp4", body: "video-bytes" },
-				{ name: "notes.csv", type: "text/csv", body: "a,b\n1,2" },
+				{ name: "photo.png", type: "image/png" },
+				{ name: "clip.mp4", type: "video/mp4" },
+				{ name: "notes.csv", type: "text/csv" },
 				{
 					name: "deck.pptx",
 					type: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-					body: "deck",
 				},
-				{ name: "archive.zip", type: "application/zip", body: "zip" },
+				{ name: "archive.zip", type: "application/zip" },
 			]),
 		);
 		expect(response.status).toBe(200);
@@ -272,10 +313,10 @@ describe("attachment file routes", () => {
 	test("keeps the valid files when one file in the batch is rejected", async () => {
 		const response = await app.handle(
 			multipart([
-				{ name: "good.png", type: "image/png", body: "image-bytes" },
+				{ name: "good.png", type: "image/png" },
 				{ name: "payload.exe", type: "application/octet-stream", body: "x" },
 				{ name: "empty.txt", type: "text/plain", body: "" },
-				{ name: "better.pdf", type: "application/pdf", body: "z" },
+				{ name: "better.pdf", type: "application/pdf" },
 			]),
 		);
 		expect(response.status).toBe(200);
@@ -313,7 +354,7 @@ describe("attachment file routes", () => {
 	test("streams a stored attachment inline and on demand as a download", async () => {
 		const upload = await app.handle(
 			multipart([
-				{ name: "photo.png", type: "image/png", body: "image-bytes" },
+				{ name: "photo.png", type: "image/png" },
 			]),
 		);
 		const created = (await upload.json()) as {
@@ -332,9 +373,11 @@ describe("attachment file routes", () => {
 		);
 		expect(inline.status).toBe(200);
 		expect(inline.headers.get("content-type")).toBe("image/png");
-		expect(inline.headers.get("content-disposition")).toBeNull();
+		expect(inline.headers.get("content-disposition")).toContain("inline");
 		expect(inline.headers.get("accept-ranges")).toBe("bytes");
-		expect(await inline.text()).toBe("image-bytes");
+		expect(new Uint8Array(await inline.arrayBuffer())).toEqual(
+			fixtureBytes("photo.png") as Uint8Array<ArrayBuffer>,
+		);
 
 		const download = await app.handle(
 			new Request(
@@ -363,6 +406,62 @@ describe("attachment file routes", () => {
 		expect(response.status).toBe(404);
 	});
 });
+
+/** An account with a live session and the given roles, for the export route. */
+async function accountWithToken(name: string, roleCodes: string[]) {
+	const userId = crypto.randomUUID();
+	await db.insert(user).values({
+		id: userId,
+		name,
+		email: `export-${userId}@example.test`,
+		userCode: `EX-${userId.slice(0, 6)}`,
+		departmentId: TEST_DEPARTMENT_ID,
+		isActive: true,
+		emailVerified: true,
+	});
+	for (const code of roleCodes) {
+		await insertRoleWithDefaultGrants(db, code);
+		await db.insert(userRoles).values({
+			id: crypto.randomUUID(),
+			userId,
+			roleId: `role-${code}`,
+		});
+	}
+	const token = `serve-token-${crypto.randomUUID()}`;
+	await db.insert(session).values({
+		id: crypto.randomUUID(),
+		token,
+		userId,
+		expiresAt: new Date(Date.now() + 60_000),
+		createdAt: new Date(),
+		updatedAt: new Date(),
+		ipAddress: null,
+		userAgent: null,
+	});
+	return { userId, token };
+}
+
+/** A recorded CSV artifact on disk, owned by a fresh account. */
+async function recordArtifact() {
+	const { promises: fs } = await import("node:fs");
+	const directory = join(TMP_ROOT, `mes-exports-${crypto.randomUUID()}`);
+	const filePath = join(directory, "report.csv");
+	await fs.mkdir(directory, { recursive: true });
+	await fs.writeFile(filePath, "code,state\nT-1,ACT\n");
+
+	const owner = await accountWithToken("Artifact Owner", ["EMPLOYEE"]);
+	const artifactId = crypto.randomUUID();
+	await db.insert(exportArtifacts).values({
+		id: artifactId,
+		userId: owner.userId,
+		fileName: "report.csv",
+		mimeType: "text/csv",
+		format: "CSV",
+		storagePath: filePath,
+		byteSize: 18,
+	});
+	return { artifactId, directory, ownerToken: owner.token };
+}
 
 describe("export download route", () => {
 	test("requires authentication", async () => {
@@ -406,55 +505,40 @@ describe("export download route", () => {
 	});
 
 	test("serves a recorded artifact to its authenticated owner", async () => {
-		const { promises: fs } = await import("node:fs");
-		const directory = join(TMP_ROOT, `mes-exports-${crypto.randomUUID()}`);
-		const filePath = join(directory, "report.csv");
-		await fs.mkdir(directory, { recursive: true });
-		await fs.writeFile(filePath, "code,state\nT-1,ACT\n");
-
-		const artifactId = crypto.randomUUID();
-		await db.insert(exportArtifacts).values({
-			id: artifactId,
-			userId: null,
-			fileName: "report.csv",
-			mimeType: "text/csv",
-			format: "CSV",
-			storagePath: filePath,
-			byteSize: 18,
-		});
-
-		const token = `serve-token-${crypto.randomUUID()}`;
-		const { session, user: userTable } = await import("./db/schema");
-		const userId = crypto.randomUUID();
-		await db.insert(userTable).values({
-			id: userId,
-			name: "Artifact Reader",
-			email: `artifact-${userId}@example.test`,
-			userCode: `AR-${userId.slice(0, 6)}`,
-			departmentId: TEST_DEPARTMENT_ID,
-			isActive: true,
-			emailVerified: true,
-		});
-		await db.insert(session).values({
-			id: crypto.randomUUID(),
-			token,
-			userId,
-			expiresAt: new Date(Date.now() + 60_000),
-			createdAt: new Date(),
-			updatedAt: new Date(),
-			ipAddress: null,
-			userAgent: null,
-		});
+		const { artifactId, directory, ownerToken } = await recordArtifact();
 
 		const response = await app.handle(
 			new Request(`http://localhost:3001/api/v1/exports/${artifactId}`, {
-				headers: { authorization: `Bearer ${token}` },
+				headers: { authorization: `Bearer ${ownerToken}` },
 			}),
 		);
 		expect(response.status).toBe(200);
 		expect(response.headers.get("content-type")).toContain("text/csv");
 		expect(response.headers.get("content-disposition")).toContain("report.csv");
 		expect(await response.text()).toContain("T-1,ACT");
+
+		rmSync(directory, { recursive: true, force: true });
+	});
+
+	test("a super admin serves another viewer's artifact; an outsider gets 404", async () => {
+		const { artifactId, directory } = await recordArtifact();
+		const admin = await accountWithToken("Artifact Admin", ["SUPER_ADMIN"]);
+		const outsider = await accountWithToken("Artifact Outsider", ["EMPLOYEE"]);
+
+		const asAdmin = await app.handle(
+			new Request(`http://localhost:3001/api/v1/exports/${artifactId}`, {
+				headers: { authorization: `Bearer ${admin.token}` },
+			}),
+		);
+		expect(asAdmin.status).toBe(200);
+		expect(await asAdmin.text()).toContain("T-1,ACT");
+
+		const asOutsider = await app.handle(
+			new Request(`http://localhost:3001/api/v1/exports/${artifactId}`, {
+				headers: { authorization: `Bearer ${outsider.token}` },
+			}),
+		);
+		expect(asOutsider.status).toBe(404);
 
 		rmSync(directory, { recursive: true, force: true });
 	});
@@ -653,5 +737,55 @@ describe("change-event stream", () => {
 		expect(outcome).toBe("quiet");
 
 		await reader.cancel();
+	});
+});
+
+describe("trusted-proxy client IP resolution (2026-12 audit N1)", () => {
+	test("a spoofed forwarded header from an untrusted peer is ignored", () => {
+		expect(
+			resolveClientIp("203.0.113.5", "198.51.100.1", ["10.0.0.1"]),
+		).toBe("203.0.113.5");
+		expect(resolveClientIp("203.0.113.5", "198.51.100.1", [])).toBe(
+			"203.0.113.5",
+		);
+	});
+
+	test("the forwarded client is used only via a trusted peer", () => {
+		expect(
+			resolveClientIp("10.0.0.1", "198.51.100.1, 10.0.0.2", ["10.0.0.1"]),
+		).toBe("198.51.100.1");
+		expect(resolveClientIp(null, "198.51.100.1", ["10.0.0.1"])).toBeNull();
+	});
+});
+
+describe("the library change-email endpoint is refused (2026-12 audit N6)", () => {
+	test("POST /api/auth/change-email with a valid session changes nothing", async () => {
+		const token = await authenticatedToken();
+		const [sessionRow] = await db
+			.select({ userId: session.userId })
+			.from(session)
+			.where(eq(session.token, token));
+		const [before] = await db
+			.select({ email: user.email })
+			.from(user)
+			.where(eq(user.id, sessionRow.userId));
+
+		const response = await app.handle(
+			new Request("http://localhost:3001/api/auth/change-email", {
+				method: "POST",
+				headers: {
+					"content-type": "application/json",
+					authorization: `Bearer ${token}`,
+				},
+				body: JSON.stringify({ newEmail: "attacker@example.test" }),
+			}),
+		);
+		expect(response.status).toBe(404);
+
+		const [after] = await db
+			.select({ email: user.email })
+			.from(user)
+			.where(eq(user.id, sessionRow.userId));
+		expect(after.email).toBe(before.email);
 	});
 });

@@ -741,17 +741,74 @@ async function awardKpi(
 	});
 }
 
+/**
+ * Assert every named attachment may be adopted by the viewer for `owner`.
+ *
+ * Only the viewer's own uploads qualify: each row must have been uploaded by
+ * the viewer and still be either in the viewer's pending slot or already
+ * owned by the very record the mutation targets. Mirrors
+ * `assertOwnedPendingImages` in `bugReports.ts`.
+ */
+export async function assertAdoptableAttachments(
+	ctx: ViewerContext,
+	ids: string[] | null | undefined,
+	ownerType: string,
+	ownerId: string,
+): Promise<void> {
+	if (!ids || ids.length === 0) return;
+	const viewer = requireActor(ctx);
+	const rows = await ctx.db
+		.select({ id: attachments.id })
+		.from(attachments)
+		.where(
+			and(
+				inArray(attachments.id, ids),
+				eq(attachments.uploadedBy, viewer.id),
+				or(
+					and(
+						eq(attachments.ownerType, "PENDING"),
+						eq(attachments.ownerId, viewer.id),
+					),
+					and(
+						eq(attachments.ownerType, ownerType),
+						eq(attachments.ownerId, ownerId),
+					),
+				),
+			),
+		);
+	if (rows.length !== ids.length) {
+		throw new DomainError(
+			"VALIDATION_FAILED",
+			"Every attachment must be one you uploaded for this record.",
+		);
+	}
+}
+
+/**
+ * Re-own the viewer's adoptable attachments to `owner` (see
+ * `assertAdoptableAttachments`); a failed check changes no row.
+ */
+export async function adoptAttachments(
+	ctx: ViewerContext,
+	ids: string[] | null | undefined,
+	ownerType: string,
+	ownerId: string,
+): Promise<void> {
+	if (!ids || ids.length === 0) return;
+	await assertAdoptableAttachments(ctx, ids, ownerType, ownerId);
+	await ctx.db
+		.update(attachments)
+		.set({ ownerType, ownerId })
+		.where(inArray(attachments.id, ids));
+}
+
 export async function linkAttachments(
 	ctx: ViewerContext,
 	ids: string[] | null | undefined,
 	ownerId: string,
 	ownerType: string,
 ): Promise<void> {
-	if (!ids || ids.length === 0) return;
-	await ctx.db
-		.update(attachments)
-		.set({ ownerType, ownerId })
-		.where(inArray(attachments.id, ids));
+	await adoptAttachments(ctx, ids, ownerType, ownerId);
 }
 
 export async function nextTaskCode(ctx: ViewerContext): Promise<string> {
@@ -1244,6 +1301,7 @@ export async function logTaskProgress(
 			"Multi-day progress cannot decrease.",
 		);
 	}
+	await assertAdoptableAttachments(ctx, input.attachmentIds, "TASK", task.id);
 
 	const now = new Date();
 	await ctx.db.insert(taskProgressLogs).values({
@@ -1299,6 +1357,7 @@ export async function submitTaskReport(
 		);
 	}
 
+	await assertAdoptableAttachments(ctx, input.attachmentIds, "TASK", task.id);
 	const fromState = task.state as TicketStateCode;
 	const now = new Date();
 	const deadline = effectiveDeadline(task);
@@ -1634,6 +1693,12 @@ export async function requestExtension(
 
 	const id = crypto.randomUUID();
 	const now = new Date();
+	await assertAdoptableAttachments(
+		ctx,
+		input.attachmentIds,
+		"TASK_REQUEST",
+		id,
+	);
 	await ctx.db.insert(taskRequests).values({
 		id,
 		taskId: task.id,
@@ -1719,6 +1784,12 @@ export async function explainLateSubmission(
 
 	const id = crypto.randomUUID();
 	const now = new Date();
+	await assertAdoptableAttachments(
+		ctx,
+		input.attachmentIds,
+		"TASK_REQUEST",
+		id,
+	);
 	await ctx.db.insert(taskRequests).values({
 		id,
 		taskId: task.id,
@@ -1991,6 +2062,12 @@ export async function submitTaskCompletionRequest(
 	const fromState = task.state as TicketStateCode;
 	const now = new Date();
 	const id = crypto.randomUUID();
+	await assertAdoptableAttachments(
+		ctx,
+		input.attachmentIds,
+		"TASK_COMPLETION_REQUEST",
+		id,
+	);
 	await ctx.db.insert(taskCompletionRequests).values({
 		id,
 		taskId: task.id,
@@ -2081,7 +2158,7 @@ export async function reviewTaskCompletionRequest(
 			`Completion request ${request.id} was already ${request.state}.`,
 		);
 	}
-	if (actor.id === request.requesterId) {
+	if (actor.id === request.requestedBy) {
 		throw new DomainError(
 			"FORBIDDEN",
 			"You cannot review your own completion request.",
@@ -2093,6 +2170,14 @@ export async function reviewTaskCompletionRequest(
 	const reviewComment = input.reviewComment?.trim() || null;
 	if (!approved && reviewComment === null) {
 		throw new DomainError("RULE_VIOLATION", "A rejection reason is required.");
+	}
+	if (!approved) {
+		await assertAdoptableAttachments(
+			ctx,
+			input.attachmentIds,
+			"TASK_COMPLETION_DECISION",
+			request.id,
+		);
 	}
 
 	const now = new Date();
@@ -2275,6 +2360,15 @@ export async function reviewTaskRequest(
 
 	const request = await requireTaskRequestRow(ctx, input.requestId);
 	const task = await requireTaskRow(ctx, scope, request.taskId);
+	// No one reviews their own request (2026-12 audit N16, mirroring the
+	// other request reviews): an extension the requester approves moves
+	// their own deadline.
+	if (request.userId === actor.id) {
+		throw new DomainError(
+			"FORBIDDEN",
+			"You cannot review your own task request.",
+		);
+	}
 	if (request.status !== "PENDING") {
 		throw new DomainError(
 			"STATE_TRANSITION_INVALID",

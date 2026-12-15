@@ -224,19 +224,22 @@ export const shoptifyMutation: Record<string, Resolver> = {
 				accessToken: String(args.input.accessToken),
 			},
 		);
+		// Read back by the id the connect returned, not the raw input domain:
+		// the stored domain is normalized (lowercased), so a mixed-case input
+		// would miss (2026-12 audit N31).
+		const [store] = await ctx.db
+			.select()
+			.from(shoptifyStores)
+			.where(eq(shoptifyStores.id, storeId));
 		// The credential itself never enters the audit payload.
 		await recordAuditEvent(ctx, {
 			action: "shoptify.store.connect",
 			moduleCode: "shoptify",
 			resourceType: "shoptify_store",
 			resourceId: storeId,
-			newData: { shopDomain: String(args.input.shopDomain) },
+			newData: { shopDomain: store?.shopDomain ?? null },
 		});
-		const [store] = await ctx.db
-			.select()
-			.from(shoptifyStores)
-			.where(eq(shoptifyStores.shopDomain, String(args.input.shopDomain)));
-		await backfillQuietly(ctx, storeId, String(args.input.shopDomain));
+		await backfillQuietly(ctx, storeId, store?.shopDomain ?? "");
 		return toStore(store);
 	},
 

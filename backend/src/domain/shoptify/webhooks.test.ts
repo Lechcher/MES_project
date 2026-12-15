@@ -100,6 +100,8 @@ describe("intakeWebhook", () => {
 				topic: "orders/create",
 				shopDomain: "shop.myshopify.com",
 				hmacHeader,
+				webhookId: "wh-test-1",
+				timestamp: String(Date.now()),
 			},
 		);
 		expect(outcome).toEqual({ status: 200, reason: "acknowledged" });
@@ -127,6 +129,8 @@ describe("intakeWebhook", () => {
 				topic: "orders/create",
 				shopDomain: "shop.myshopify.com",
 				hmacHeader: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+				webhookId: "wh-test-1",
+				timestamp: String(Date.now()),
 			},
 		);
 		expect(outcome.status).toBe(401);
@@ -142,6 +146,8 @@ describe("intakeWebhook", () => {
 				topic: "orders/create",
 				shopDomain: "nope.myshopify.com",
 				hmacHeader,
+				webhookId: "wh-test-1",
+				timestamp: String(Date.now()),
 			},
 		);
 		// Uniform 401: an unauthenticated caller cannot probe connected shops.
@@ -163,6 +169,57 @@ describe("intakeWebhook", () => {
 		expect(malformed).toEqual({ status: 400, reason: "malformed" });
 	});
 
+	test("refuses deliveries without replay headers (2026-12 audit N13)", async () => {
+		const { rawBody, hmacHeader } = signedRequest(
+			JSON.stringify({ id: 42 }),
+		);
+		const base = {
+			resolveStore: async () => ({ id: "s", webhookSecret: SECRET }),
+			publish: async () => {
+				throw new Error("must not publish");
+			},
+		};
+		const route = { rawBody, topic: "orders/create", shopDomain: "shop.myshopify.com", hmacHeader };
+		expect(
+			await intakeWebhook(base, { ...route, timestamp: String(Date.now()) }),
+		).toEqual({ status: 400, reason: "malformed" });
+		expect(
+			await intakeWebhook(base, { ...route, webhookId: "wh-1" }),
+		).toEqual({ status: 401, reason: "stale-timestamp" });
+		expect(
+			await intakeWebhook(base, {
+				...route,
+				webhookId: "wh-1",
+				timestamp: String(Date.now() - 60 * 60 * 1000),
+			}),
+		).toEqual({ status: 401, reason: "stale-timestamp" });
+	});
+
+	test("rejects a signed body re-routed to another shop (N13)", async () => {
+		const { rawBody, hmacHeader } = signedRequest(
+			JSON.stringify({ id: 7, myshopify_domain: "victim.myshopify.com" }),
+		);
+		const published: unknown[] = [];
+		const outcome = await intakeWebhook(
+			{
+				resolveStore: async () => ({ id: "s", webhookSecret: SECRET }),
+				publish: async (...args) => {
+					published.push(args);
+				},
+			},
+			{
+				rawBody,
+				topic: "orders/create",
+				shopDomain: "attacker.myshopify.com",
+				hmacHeader,
+				webhookId: "wh-2",
+				timestamp: String(Date.now()),
+			},
+		);
+		expect(outcome).toEqual({ status: 401, reason: "invalid-signature" });
+		expect(published).toEqual([]);
+	});
+
 	test("ignores topics this module does not subscribe to", async () => {
 		const { rawBody, hmacHeader } = signedRequest("{}");
 		const outcome = await intakeWebhook(
@@ -177,6 +234,8 @@ describe("intakeWebhook", () => {
 				topic: "carts/update",
 				shopDomain: "shop.myshopify.com",
 				hmacHeader,
+				webhookId: "wh-test-1",
+				timestamp: String(Date.now()),
 			},
 		);
 		expect(outcome).toEqual({ status: 204, reason: "uninteresting-topic" });

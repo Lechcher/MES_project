@@ -178,19 +178,21 @@ export async function intakeWebhook(
 		return { status: 401, reason: "invalid-signature" };
 	}
 
-	// Replay protection: reject duplicate webhook IDs and stale timestamps.
-	const now = Date.now();
-	if (request.webhookId) {
-		const seen = (await intake.seenWebhookId?.(request.webhookId)) ?? null;
-		if (seen) {
-			return { status: 200, reason: "acknowledged" };
-		}
+	// Replay protection (2026-12 audit N13): the webhook id and event time
+	// are part of the delivery contract — a delivery without them is not
+	// deduplicable or freshness-checkable, so it is refused outright rather
+	// than processed unchecked.
+	if (!request.webhookId) {
+		return { status: 400, reason: "malformed" };
 	}
-	if (request.timestamp) {
-		const ts = Number(request.timestamp);
-		if (Number.isNaN(ts) || Math.abs(now - ts) > 5 * 60 * 1000) {
-			return { status: 401, reason: "stale-timestamp" };
-		}
+	const ts = Number(request.timestamp);
+	if (
+		request.timestamp === null ||
+		request.timestamp === undefined ||
+		Number.isNaN(ts) ||
+		Math.abs(Date.now() - ts) > 5 * 60 * 1000
+	) {
+		return { status: 401, reason: "stale-timestamp" };
 	}
 
 	const store = await intake.resolveStore(request.shopDomain);
@@ -207,11 +209,13 @@ export async function intakeWebhook(
 		return { status: 401, reason: "invalid-signature" };
 	}
 
-	// Record the webhook ID so a duplicate delivery is acknowledged without
-	// re-processing (dedup is best-effort: the intake callback records it).
-	if (request.webhookId) {
-		await intake.recordWebhookId?.(request.webhookId);
+	// Deduplicate only verified deliveries: an unverified caller must not
+	// learn an id was seen, nor poison the dedup set.
+	const seen = (await intake.seenWebhookId?.(request.webhookId)) ?? null;
+	if (seen) {
+		return { status: 200, reason: "acknowledged" };
 	}
+	await intake.recordWebhookId?.(request.webhookId);
 
 	// A verified event makes live Admin reads for its resource area stale.
 	invalidateAdminCacheForTopic(request.shopDomain, request.topic);
@@ -225,6 +229,24 @@ export async function intakeWebhook(
 
 	if (!SUBSCRIBED_TOPICS.includes(request.topic as ShoptifyWebhookTopic)) {
 		return { status: 204, reason: "uninteresting-topic" };
+	}
+
+	// Bind the verified body to its routing (2026-12 audit N13): the HMAC
+	// covers the body only, so the shop claim inside a signed payload must
+	// agree with the routed shop domain, and a shop-scoped topic must carry
+	// its object id. `app/uninstalled` always carries the shop claim.
+	const shopClaim =
+		typeof payload.myshopify_domain === "string"
+			? payload.myshopify_domain
+			: null;
+	if (shopClaim !== null && shopClaim !== request.shopDomain) {
+		return { status: 401, reason: "invalid-signature" };
+	}
+	if (request.topic === "app/uninstalled" && shopClaim === null) {
+		return { status: 401, reason: "invalid-signature" };
+	}
+	if (payload.id === undefined || payload.id === null) {
+		return { status: 400, reason: "malformed" };
 	}
 
 	await intake.publish(

@@ -13,9 +13,12 @@ import type { DatabaseHandle } from "../db";
 import {
 	account,
 	departments,
+	departmentPermissions,
 	permissions,
 	rolePermissions,
 	roles,
+	session,
+	telegramLinks,
 	user,
 	userPermissions,
 	userRoles,
@@ -189,6 +192,83 @@ describe("account creation", () => {
 		const overridden = await loadViewer(db, userId);
 		expect(overridden?.permissions?.has("jobs.ticket.cancel")).toBe(false);
 		expect(overridden?.permissions?.has("bug-reports.review.read")).toBe(true);
+	});
+
+	test("folds the department's grants between the role grants and the overrides", async () => {
+		const userId = await createAccount("department@example.test", {
+			roleCode: "EMPLOYEE",
+		});
+
+		// The role layer alone: the department grants nothing.
+		const roleOnly = await loadViewer(db, userId);
+		expect(roleOnly?.departmentGrants?.size).toBe(0);
+		expect(roleOnly?.permissions?.has("bug-reports.review.read")).toBe(false);
+
+		// The department layer adds a code the role does not carry.
+		await db.insert(departmentPermissions).values({
+			id: crypto.randomUUID(),
+			departmentId,
+			permissionId: "perm-bug-reports.review.read",
+		});
+		const departmentAdded = await loadViewer(db, userId);
+		expect(departmentAdded?.departmentGrants?.has("bug-reports.review.read")).toBe(
+			true,
+		);
+		expect(
+			departmentAdded?.permissions?.has("bug-reports.review.read"),
+		).toBe(true);
+		expect(departmentAdded?.permissions?.has("jobs.ticket.cancel")).toBe(true);
+
+		// A personal deny outranks the department's grant.
+		await db.insert(userPermissions).values({
+			id: crypto.randomUUID(),
+			userId,
+			permissionId: "perm-bug-reports.review.read",
+			effect: "DENY",
+			setBy: null,
+		});
+		const personalDeny = await loadViewer(db, userId);
+		expect(
+			personalDeny?.departmentGrants?.has("bug-reports.review.read"),
+		).toBe(true);
+		expect(personalDeny?.permissions?.has("bug-reports.review.read")).toBe(false);
+
+		// A personal grant restores a code the department withholds.
+		await db.insert(userPermissions).values({
+			id: crypto.randomUUID(),
+			userId,
+			permissionId: "perm-performance.audit.level1_2_view",
+			effect: "GRANT",
+			setBy: null,
+		});
+		const personalGrant = await loadViewer(db, userId);
+		expect(
+			personalGrant?.permissions?.has("performance.audit.level1_2_view"),
+		).toBe(true);
+
+		// Another department's account is unaffected by this department's set.
+		const otherDepartmentId = crypto.randomUUID();
+		await db.insert(departments).values({
+			id: otherDepartmentId,
+			code: "OPS",
+			name: "Operations",
+		});
+		const otherUserId = await createAccount("other-department@example.test", {
+			roleCode: "EMPLOYEE",
+		});
+		await db
+			.update(user)
+			.set({ departmentId: otherDepartmentId })
+			.where(eq(user.id, otherUserId));
+		const otherViewer = await loadViewer(db, otherUserId);
+		expect(otherViewer?.permissions?.has("bug-reports.review.read")).toBe(false);
+
+		await db
+			.delete(departmentPermissions)
+			.where(eq(departmentPermissions.departmentId, departmentId));
+		await db
+			.delete(userPermissions)
+			.where(eq(userPermissions.userId, userId));
 	});
 });
 
@@ -364,5 +444,57 @@ describe("administrative password reset", () => {
 		await expect(
 			setUserPassword(db, { userId: orphanId, newPassword: NEW_PASSWORD }),
 		).rejects.toMatchObject({ code: "NOT_FOUND" });
+	});
+
+	test("revokes existing sessions and Telegram links (2026-12 audit N7)", async () => {
+		const email = "admin-reset-revokes@example.test";
+		const userId = await createAccount(email, { roleCode: "EMPLOYEE" });
+		const { token } = await signIn(auth, db, { email, password: PASSWORD });
+		expect(await resolveSession(db, token)).not.toBeNull();
+		await db.insert(telegramLinks).values({
+			id: crypto.randomUUID(),
+			userId,
+			telegramUserId: `tg-${userId}`,
+			telegramChatId: `tg-${userId}`,
+			isActive: true,
+		});
+
+		await setUserPassword(db, { userId, newPassword: NEW_PASSWORD });
+
+		expect(await resolveSession(db, token)).toBeNull();
+		const links = await db
+			.select()
+			.from(telegramLinks)
+			.where(eq(telegramLinks.userId, userId));
+		expect(links).toHaveLength(0);
+		const sessions = await db
+			.select()
+			.from(session)
+			.where(eq(session.userId, userId));
+		expect(sessions).toHaveLength(0);
+	});
+});
+
+describe("sign-in throttling with a source address (2026-12 audit N1)", () => {
+	test("repeated wrong passwords from one address are rate limited", async () => {
+		const email = "throttled-login@example.test";
+		await createAccount(email);
+		const ip = "198.51.100.23";
+
+		for (let i = 0; i < 5; i += 1) {
+			await expect(
+				signIn(auth, db, { email, password: "wrong-password" }, ip),
+			).rejects.toMatchObject({ code: "UNAUTHENTICATED" });
+		}
+		// Case variant shares the counter, and even the right password is
+		// refused while locked.
+		await expect(
+			signIn(
+				auth,
+				db,
+				{ email: email.toUpperCase(), password: PASSWORD },
+				ip,
+			),
+		).rejects.toMatchObject({ code: "RATE_LIMITED" });
 	});
 });

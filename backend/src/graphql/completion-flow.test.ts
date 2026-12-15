@@ -25,6 +25,7 @@ import {
 import { type ChangeBus, createChangeBus } from "../events/event-bus";
 import { createService } from "../index";
 import { createMemoryStore } from "../storage/s3";
+import { fixtureBytes } from "../files/upload-fixtures";
 
 let testDb: TestDatabase;
 
@@ -126,20 +127,32 @@ async function gql(
 	};
 }
 
-/** Upload a batch of files as the assignee and return the created records. */
+/**
+ * Upload a batch of files and return the created records. Defaults to the
+ * assignee uploading task-owned files; `pending` uploads into the caller's
+ * own pending slot instead (2026-12 audit N9), which is what completion
+ * evidence and review attachments must use so the submit/review adopt step
+ * accepts them as the acting viewer's.
+ */
 async function upload(
 	taskId: string,
-	files: { name: string; type: string; body: string }[],
+	files: { name: string; type: string; body?: string }[],
+	options?: { pending?: boolean; token?: string },
 ) {
 	const form = new FormData();
-	form.set("taskId", taskId);
+	if (options?.pending) {
+		form.set("pending", "true");
+	} else {
+		form.set("taskId", taskId);
+	}
 	for (const file of files) {
-		form.append("files", new File([file.body], file.name, { type: file.type }));
+		const body = file.body ?? fixtureBytes(file.name);
+		form.append("files", new File([body], file.name, { type: file.type }));
 	}
 	const response = await app.handle(
 		new Request("http://localhost:3001/api/v1/files", {
 			method: "POST",
-			headers: { authorization: "Bearer assignee-token" },
+			headers: { authorization: `Bearer ${options?.token ?? "assignee-token"}` },
 			body: form,
 		}),
 	);
@@ -240,12 +253,11 @@ describe("completion-request flow over HTTP", () => {
 
 	test("an upload of several formats stores them all and reports the rejected one", async () => {
 		const outcome = await upload(taskId, [
-			{ name: "photo.png", type: "image/png", body: "image-bytes" },
-			{ name: "clip.mp4", type: "video/mp4", body: "video-bytes" },
+			{ name: "photo.png", type: "image/png" },
+			{ name: "clip.mp4", type: "video/mp4" },
 			{
 				name: "brief.docx",
 				type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-				body: "docx",
 			},
 			{ name: "payload.exe", type: "application/octet-stream", body: "x" },
 		]);
@@ -268,9 +280,9 @@ describe("completion-request flow over HTTP", () => {
 
 	test("submitting a milestone moves ACT -> PEN and records a PEN journey entry", async () => {
 		const evidence = (
-			await upload(taskId, [
-				{ name: "evidence.png", type: "image/png", body: "evidence" },
-			])
+			await upload(taskId, [{ name: "evidence.png", type: "image/png" }], {
+				pending: true,
+			})
 		).files;
 
 		const submitted = await gql(
@@ -358,9 +370,11 @@ describe("completion-request flow over HTTP", () => {
 		const pending = await pendingEntry(taskId);
 
 		const fixes = (
-			await upload(taskId, [
-				{ name: "correct-result.png", type: "image/png", body: "correct" },
-			])
+			await upload(
+				taskId,
+				[{ name: "correct-result.png", type: "image/png" }],
+				{ pending: true, token: "reviewer-token" },
+			)
 		).files;
 
 		const rejected = await gql(
@@ -396,9 +410,9 @@ describe("completion-request flow over HTTP", () => {
 
 	test("the assignee resubmits and a FULL_JOB approval completes the ticket below 100%", async () => {
 		const evidence = (
-			await upload(taskId, [
-				{ name: "final.pdf", type: "application/pdf", body: "final" },
-			])
+			await upload(taskId, [{ name: "final.pdf", type: "application/pdf" }], {
+				pending: true,
+			})
 		).files;
 
 		await gql(
@@ -461,7 +475,7 @@ describe("the file routes over HTTP", () => {
 	test("serves a stored image inline and forces a download on demand", async () => {
 		const created = (
 			await upload(taskId, [
-				{ name: "photo.png", type: "image/png", body: "image-bytes" },
+				{ name: "photo.png", type: "image/png" },
 			])
 		).files;
 
@@ -473,7 +487,7 @@ describe("the file routes over HTTP", () => {
 		);
 		expect(inline.status).toBe(200);
 		expect(inline.headers.get("content-type")).toContain("image");
-		expect(inline.headers.get("content-disposition")).toBeNull();
+		expect(inline.headers.get("content-disposition")).toContain("inline");
 
 		const download = await app.handle(
 			new Request(

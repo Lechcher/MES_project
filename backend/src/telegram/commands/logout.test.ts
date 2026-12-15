@@ -27,7 +27,7 @@ const UNLINKED_TELEGRAM_ID = 51235;
 function botContext(replies: string[], telegramId: number): BotContext {
 	return {
 		from: { id: telegramId },
-		chat: { id: telegramId },
+		chat: { id: telegramId, type: "private" },
 		reply: async (text: string) => {
 			replies.push(text);
 		},

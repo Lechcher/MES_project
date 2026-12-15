@@ -93,11 +93,16 @@ tên role trong code. Điều này có nghĩa:
 
 - Sửa ma trận trong màn RBAC (Settings → RBAC) làm thay đổi ngay những gì
   server chấp nhận ở request tiếp theo — không cần khởi động lại backend.
-- Có thể tạo **vai trò tùy chỉnh** và đặt **quyền riêng cho từng tài khoản**
-  (cấp thêm hoặc thu hồi một quyền so với vai trò; thu hồi luôn thắng).
+- Có thể đặt **quyền cho từng ban ngành** (thành viên của ban ngành đó hưởng
+  theo), tạo **vai trò tùy chỉnh**, và đặt **quyền riêng cho từng tài khoản**
+  (cấp thêm hoặc thu hồi một quyền; thu hồi luôn thắng mọi lớp còn lại).
+- Thứ tự tính quyền: quyền của vai trò → quyền của ban ngành → quyền riêng
+  của tài khoản (cấp thêm, rồi thu hồi). Quyền chỉ đến từ ban ngành hoạt động
+  trong phạm vi ban ngành đó.
 - Các bảng seed mặc định theo ma trận đã rà soát: xem
   `DATABASE_SCHEMA_EXAMPLE_OPTIMIZED.sql` (mục *Reviewed default matrix*).
   Nếu một test kỳ vọng quyền mặc định mà DB đã bị chỉnh (ví dụ bị thu hồi
   hàng loạt khi test UI), hãy cấp lại theo bảng đó trước khi chạy.
-- Không thể tự thu hồi quyền `settings.rbac.manage` của chính mình, và vai
-  trò đang là vai trò duy nhất của một user thì không xóa được.
+- Không thể tự thu hồi quyền `settings.rbac.manage` của chính mình (qua vai
+  trò, ban ngành, hay quyền riêng), không thể bỏ vai trò cuối cùng của mình,
+  và vai trò đang là vai trò duy nhất của một user thì không xóa được.
