@@ -1,6 +1,6 @@
 # SYSTEM_ARCHITECTURE_DIAGRAM.md
 
-> Visual companion to [`SYSTEM_ARCHITECTURE.md`](./SYSTEM_ARCHITECTURE.md). Every diagram below is **Mermaid** (renders in Markdown viewers such as GitHub) and is derived from two documents: [`SYSTEM_ARCHITECTURE.md`](./SYSTEM_ARCHITECTURE.md) for **structure** (modules, layers, engines, authorization, extension model) and [`SYSTEM_PROCESS_FLOW-en.md`](./SYSTEM_PROCESS_FLOW-en.md) for **behavior** (state transitions, per-app flows, role-based screens).
+> Visual companion to [`SYSTEM_ARCHITECTURE.md`](./SYSTEM_ARCHITECTURE.md). Every diagram below is **Mermaid** (renders in Markdown viewers such as GitHub) and is derived from two documents: [`SYSTEM_ARCHITECTURE.md`](./SYSTEM_ARCHITECTURE.md) for **structure** (modules, layers, engines, authorization, extension model) and [`SYSTEM_PROCESS_FLOW.md`](./SYSTEM_PROCESS_FLOW.md) for **behavior** (state transitions, per-app flows, role-based screens).
 >
 > **How to read these diagrams.** Each view has a title, a one-line caption, the Mermaid block, and a `*Source:*` line pointing at the source section(s) it visualizes. The diagrams are a visual summary only — the source documents are authoritative for detail. The diagrams are deliberately technology-neutral (no frameworks, hosting, or infrastructure).
 
@@ -21,7 +21,7 @@
 
 ## 1. System & Module Map
 
-The Core Base Module provides shared platform services; the five apps plug into it.
+The Core Base Module provides shared platform services; the seven apps plug into it.
 
 ```mermaid
 flowchart TD
@@ -41,15 +41,19 @@ flowchart TD
     F["App 3: Performance & Audit"]
     S["App 4: Settings & IAM"]
     A["App 5: Audit Log"]
+    SH["App 6: Shoptify Commerce"]
+    BR["App 7: Bug Reports"]
 
     CORE --> J
     CORE --> P
     CORE --> F
     CORE --> S
     CORE --> A
+    CORE --> SH
+    CORE --> BR
 ```
 
-*Source:* `SYSTEM_ARCHITECTURE.md` §2 (System Overview & Context) and §4 (Logical Architecture); `SYSTEM_PROCESS_FLOW-en.md` — the `CORE BASE MODULE` diagram.
+*Source:* `SYSTEM_ARCHITECTURE.md` §2 (System Overview & Context) and §4 (Logical Architecture); `SYSTEM_PROCESS_FLOW.md` — the `CORE BASE MODULE` diagram.
 
 ---
 
@@ -64,7 +68,7 @@ flowchart TB
     end
 
     subgraph L2["App / module layer"]
-        APPS["Jobs | Planning | Performance | Settings | AuditLog"]
+        APPS["Jobs | Planning | Performance | Settings | AuditLog | Shoptify | BugReports"]
     end
 
     subgraph L3["Core-services layer"]
@@ -106,15 +110,20 @@ flowchart LR
     F["Performance"]
     S["Settings"]
     A["Audit Log"]
+    SH["Shoptify"]
+    BR["Bug Reports"]
 
     E1 --> J
     E1 --> P
     E1 --> F
     E1 --> S
     E1 --> A
+    E1 --> SH
+    E1 --> BR
 
     E2 --> J
     E2 --> P
+    E2 --> SH
 
     E3 --> F
 
@@ -124,6 +133,7 @@ flowchart LR
     E5 --> P
     E5 --> F
     E5 --> A
+    E5 --> SH
 
     E6 --> J
     E6 --> P
@@ -136,11 +146,13 @@ flowchart LR
     E8 --> F
     E8 --> S
     E8 --> A
+    E8 --> SH
+    E8 --> BR
 
     S --> E2
 ```
 
-*Source:* `SYSTEM_ARCHITECTURE.md` §9 (Core Engines & Services) and §4 (core contents); `SYSTEM_PROCESS_FLOW-en.md` — `CORE BASE MODULE` contents and per-app Print/Export Engine.
+*Source:* `SYSTEM_ARCHITECTURE.md` §9 (Core Engines & Services) and §4 (core contents); `SYSTEM_PROCESS_FLOW.md` — `CORE BASE MODULE` contents and per-app Print/Export Engine.
 
 ---
 
@@ -188,7 +200,7 @@ stateDiagram-v2
     class OVERDUE redWarning
 ```
 
-*Source:* `SYSTEM_ARCHITECTURE.md` §7.1–§7.2 (Shared Domain Model); `SYSTEM_PROCESS_FLOW-en.md` — Ticket State Codes & Color Codes and the App 1 state-transition flow.
+*Source:* `SYSTEM_ARCHITECTURE.md` §7.1–§7.2 (Shared Domain Model); `SYSTEM_PROCESS_FLOW.md` — Ticket State Codes & Color Codes and the App 1 state-transition flow.
 
 ---
 
@@ -226,7 +238,7 @@ sequenceDiagram
     end
 ```
 
-*Source:* `SYSTEM_ARCHITECTURE.md` §6.1 (Jobs) and §10 (timekeeping constraints); `SYSTEM_PROCESS_FLOW-en.md` — App 1 (Jobs & Projects) operational flow.
+*Source:* `SYSTEM_ARCHITECTURE.md` §6.1 (Jobs) and §10 (timekeeping constraints); `SYSTEM_PROCESS_FLOW.md` — App 1 (Jobs & Projects) operational flow.
 
 ---
 
@@ -253,7 +265,7 @@ sequenceDiagram
     end
 ```
 
-*Source:* `SYSTEM_ARCHITECTURE.md` §6.2 (Planning) and §10 (attendance rules); `SYSTEM_PROCESS_FLOW-en.md` — App 2 (Planning & Attendance) leave management workflow.
+*Source:* `SYSTEM_ARCHITECTURE.md` §6.2 (Planning) and §10 (attendance rules); `SYSTEM_PROCESS_FLOW.md` — App 2 (Planning & Attendance) leave management workflow.
 
 ---
 
@@ -288,7 +300,7 @@ flowchart TD
     SCOPE --> L2
 ```
 
-*Source:* `SYSTEM_ARCHITECTURE.md` §3 (Architectural Principles) and §8 (Authorization Architecture); `SYSTEM_PROCESS_FLOW-en.md` — RBAC & UI Rendering Mechanism and the Detailed Access Control Matrix.
+*Source:* `SYSTEM_ARCHITECTURE.md` §3 (Architectural Principles) and §8 (Authorization Architecture); `SYSTEM_PROCESS_FLOW.md` — RBAC & UI Rendering Mechanism and the Detailed Access Control Matrix.
 
 ---
 
@@ -321,7 +333,7 @@ flowchart LR
     SCORE --> PD["Personal KPI dashboard"]
 ```
 
-*Source:* `SYSTEM_ARCHITECTURE.md` §6.3 (Performance) and §9.3 (Deterministic Performance Calculation Engine); `SYSTEM_PROCESS_FLOW-en.md` — App 3 (Performance & Audit) scoring algorithm and audit tables.
+*Source:* `SYSTEM_ARCHITECTURE.md` §6.3 (Performance) and §9.3 (Deterministic Performance Calculation Engine); `SYSTEM_PROCESS_FLOW.md` — App 3 (Performance & Audit) scoring algorithm and audit tables.
 
 ---
 
@@ -355,7 +367,7 @@ flowchart LR
     GATE --> EXP["Filtered export (.xlsx / .csv)"]
 ```
 
-*Source:* `SYSTEM_ARCHITECTURE.md` §6.5 (Audit Log), §2 and §10 (auditability); `SYSTEM_PROCESS_FLOW-en.md` — App 5 (Audit Log).
+*Source:* `SYSTEM_ARCHITECTURE.md` §6.5 (Audit Log), §2 and §10 (auditability); `SYSTEM_PROCESS_FLOW.md` — App 5 (Audit Log).
 
 ---
 
@@ -374,12 +386,16 @@ flowchart TD
     F["Performance"]
     S["Settings"]
     A["Audit Log"]
+    SH["Shoptify"]
+    BR["Bug Reports"]
 
     CORE --> J
     CORE --> P
     CORE --> F
     CORE --> S
     CORE --> A
+    CORE --> SH
+    CORE --> BR
 
     REC["Recruitment (planned)"]
     PAY["Payroll (planned)"]
@@ -398,7 +414,7 @@ flowchart TD
     class REC,PAY,AST planned
 ```
 
-*Source:* `SYSTEM_ARCHITECTURE.md` §12 (Extensibility & Future Modules); `SYSTEM_PROCESS_FLOW-en.md` — Future Module Expansion.
+*Source:* `SYSTEM_ARCHITECTURE.md` §12 (Extensibility & Future Modules); `SYSTEM_PROCESS_FLOW.md` — Future Module Expansion.
 
 ---
 

@@ -1,6 +1,6 @@
 # SYSTEM_ARCHITECTURE.md
 
-> Architecture reference for the MES prototype. This document describes the **structure** of the system — its modules, layers, core engines, shared domain model, authorization model, integrations, and extension points. It is derived from, and should be read alongside, [`SYSTEM_PROCESS_FLOW-en.md`](./SYSTEM_PROCESS_FLOW-en.md), which describes the same system as process flows and role-based screens.
+> Architecture reference for the MES prototype. This document describes the **structure** of the system — its modules, layers, core engines, shared domain model, authorization model, integrations, and extension points. It is derived from, and should be read alongside, [`SYSTEM_PROCESS_FLOW.md`](./SYSTEM_PROCESS_FLOW.md), which describes the same system as process flows and role-based screens.
 
 ---
 
@@ -8,13 +8,13 @@
 
 This document is the single architecture reference for the system. It serves contributors, reviewers, and coding agents who need to understand how the system is put together without reading the full process-flow document end to end.
 
-- **Source of truth.** Every architectural statement here is derived from `SYSTEM_PROCESS_FLOW-en.md`. Where this document and the process-flow document differ in framing, the process-flow document governs behavior and this document governs structure.
+- **Source of truth.** Every architectural statement here is derived from `SYSTEM_PROCESS_FLOW.md`. Where this document and the process-flow document differ in framing, the process-flow document governs behavior and this document governs structure.
 - **View.** The process-flow document is organized by role and screen; this document is organized by structure — modules, layers, engines, and the shared domain model.
 - **Technology neutrality.** The architecture is described logically. It intentionally names no framework, language, data store, host, or deployment infrastructure.
 
 **In scope:** module boundaries, the layered view, core engines and services, the shared domain model (state and leave codes), the two-layer authorization model, integration points, cross-cutting concerns, and the extension model.
 
-**Out of scope:** implementation detail, concrete technology choices, deployment/infrastructure, data-schema definitions, and screen-by-screen process flows (see `SYSTEM_PROCESS_FLOW-en.md`).
+**Out of scope:** implementation detail, concrete technology choices, deployment/infrastructure, data-schema definitions, and screen-by-screen process flows (see `SYSTEM_PROCESS_FLOW.md`).
 
 ---
 
@@ -247,6 +247,8 @@ Layer 2 is decided by the permission matrix, not by role lists in code: every pr
 
 Delivers system notifications to a configured Telegram bot and alert group. It is the notification backbone for state changes and approval events, and is configured in the `Settings` app.
 
+The same Telegram surface also hosts the viewer-owned multi-account web client (see [`TELEGRAM_MULTI_ACCOUNT_ARCHITECTURE.md`](./TELEGRAM_MULTI_ACCOUNT_ARCHITECTURE.md)): the vendored Telegram Web client embedded same-origin, with per-viewer MTProto session blobs stored encrypted server-side (`backend/src/telegram-accounts/`) so linked accounts restore on any device. It is distinct from the inbound bot (see [`TELEGRAM_BOT_ARCHITECTURE.md`](./TELEGRAM_BOT_ARCHITECTURE.md)) and shares no credential material with it.
+
 ### 9.3 Deterministic Performance Calculation Engine (KPI)
 
 Computes performance scores from a fixed rule set so results are reproducible:
@@ -287,6 +289,7 @@ Pushes change signals to signed-in viewers so open screens stay current without 
 - **Timekeeping constraints.** Deadlines and transitions are rule-based: the daily planning/confirmation cutoff is **08:30**; urgent tasks use the hourly slots **10:30**, **14:00**, and **16:30**; daily tasks default to **17:00**/**18:00** the same day; multi-day tasks are tracked by accumulated progress with milestones at **25%**, **50%**, **75%**, and **100%**. A ticket becomes **OVERDUE** when it passes the relevant deadline.
 - **Attendance rules.** Approved leave displays the official leave badge for the day; unauthorized absence is tagged **UAL** or **USL** and deducts 100% of the daily wage plus an attendance KPI deduction.
 - **Reproducibility.** Scoring is deterministic (§9.3), so the same inputs always produce the same performance score.
+- **Observability.** Errors are captured to Sentry (`@sentry/node` on the backend, `@sentry/nextjs` on the frontend) when a DSN is configured; the instrumentation stays inactive without one. Breadcrumbs and contexts are scrubbed of query-string secrets (password-reset tokens and session material never reach the error tracker).
 
 ---
 
@@ -294,7 +297,7 @@ Pushes change signals to signed-in viewers so open screens stay current without 
 
 The system has three external integrations:
 
-- **Telegram webhook.** The Telegram Webhook Notification Engine (part of the core, §9.2) sends notifications to a configured bot's alert group. The integration is configured in the `Settings` app, where the **Telegram bot**, the **alert group Chat ID**, and the **webhook URL endpoints** are defined.
+- **Telegram webhook.** The Telegram Webhook Notification Engine (part of the core, §9.2) sends notifications to a configured bot's alert group. The integration is configured in the `Settings` app, where the **Telegram bot**, the **alert group Chat ID**, and the **webhook URL endpoints** are defined. The embedded multi-account web client (§9.2) reaches Telegram directly from the browser over MTProto; only encrypted session backups transit this server.
 - **Mail server.** The Email Delivery Service (§9.7) sends password-reset mail to a mail server named by deployment configuration (not by the `Settings` app).
 - **Shopify Admin API and webhooks.** The Shopify Commerce app (§6.6) connects stores through the OAuth handshake or registered Custom App offline tokens (credentials from deployment configuration) and receives order/product/refund events on a webhook receiver that verifies each payload's HMAC before any data change. Store tokens exist only encrypted at rest.
 
@@ -324,9 +327,9 @@ Full definitions and rules are in §7.2 and §7.3.
 
 ## Traceability
 
-Each architecture section derives from the following section(s) of `SYSTEM_PROCESS_FLOW-en.md`:
+Each architecture section derives from the following section(s) of `SYSTEM_PROCESS_FLOW.md`:
 
-| This document | `SYSTEM_PROCESS_FLOW-en.md` source |
+| This document | `SYSTEM_PROCESS_FLOW.md` source |
 | --- | --- |
 | 1. Purpose & Scope | Document scope (intro paragraph) |
 | 2. System Overview & Context | Intro paragraph; `CUSTOM APPLICATION MODULES` overview |

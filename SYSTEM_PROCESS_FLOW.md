@@ -98,6 +98,13 @@ The system manages access rights through **2 Layers of Control**:
 | • *View System-Wide Activity Stream* | ✅ | ✅ | ❌ | ❌ | ❌ |
 | • *View Per-Module Activity (each App module)* | ✅ | ✅ | ❌ | ❌ | ❌ |
 | • *Filter / Export Audit Events* | ✅ | ✅ | ❌ | ❌ | ❌ |
+| **App Shoptify Commerce (`shoptify`)**<br> | ✅ (All) | ✅ (All) | ❌ (Fully hidden) | ❌ (Fully hidden) | ❌ (Fully hidden) |
+| • *Connect Stores / Operate Orders, Catalog, Customers, Finance* | ✅ | ✅ | ❌ | ❌ | ❌ |
+| **App Bug Reports (`bug-reports`)**<br> | ✅ (All) | ✅ (All) | ✅ (Personal) | ✅ (Personal) | ✅ (Personal) |
+| • *File a Report / View Own Reports* | ✅ | ✅ | ✅ | ✅ | ✅ |
+| • *Review History (Claim / Resolve)* | ✅ | ✅ | ❌ | ❌ | ❌ |
+
+*The matrix shows the seeded defaults for the five system roles. At runtime the effective permission set layers further: grants made to the viewer's department apply on top of role grants, then per-user grants and denies — a personal deny always wins. Custom roles carry admin-selected grants and data scope. A change made in Settings therefore takes effect on the next request without a deployment (see `SYSTEM_ARCHITECTURE.md` §9.1).*
 
 ---
 
@@ -300,6 +307,53 @@ $$\text{Total Performance Score} = \text{Total Bonus Points (+)} - \text{Total P
 
 * **Employee, Department Head & HR Manager:** The App icon is fully hidden on the Home Page Dashboard.
 * **Technical Lead / Super Admin:** Full access to the system-wide stream, per-module activity, filters, and export.
+
+### 📱 APP 6: SHOPIFY COMMERCE (`shoptify`)
+
+
+
+> **Purpose:** Multi-store Shopify operations — stores, orders, fulfilment, catalog, customers, and finance — run from one console instead of per-store admin panels.
+
+#### 1. Functions & Operational Flow:
+
+* **Store Connection:** Connect a Shopify store through the OAuth install flow or a registered Custom App offline token. Store tokens exist only encrypted at rest. Connection outcomes and actionable failures (including repair) are shown in the app, and development-store connections are guided step by step.
+* **Event Sync:** An HMAC-verified webhook receiver (with replay protection) keeps orders, products, and refunds current as Shopify emits them, so the console reflects store activity without manual polling.
+* **Orders Workspace:** Operate orders across stores in one board — search and filter, order detail, exception flags with internal annotations, draft orders and abandoned checkouts — with lifecycle actions confirmed before they are sent to Shopify. Writes happen inside a single store's workspace; the all-stores view is read-only.
+* **Fulfilment:** Fulfil orders in bulk, recording tracking details per shipment.
+* **Catalog:** Manage products across stores: edit products with variants, options, and media; curate manual and automated collections; bulk-update cross-store inventory and prices; adjust stock by location; follow product imports with progress; read purchase orders within the store's limit and prepare transfers.
+* **Customers:** Review customers across stores, with segments and companies, and maintain blacklist / high-risk flags.
+* **Finance:** Review payouts, record per-order expense components, and read net profit per order.
+* **Discounts & Automation:** Operate a discounts workspace and create/edit automation rules that react to commerce events.
+* **Analytics:** A commerce analytics dashboard summarises activity across the connected stores.
+
+#### 2. Functional Screens & Role-Based Display:
+
+* The App is visible only to viewers holding `shoptify.*` permissions (store connection, order view/manage, fulfilment creation, catalog management, customer management, finance management, automation management, export). Seeded defaults grant them to **Super Admin** and **Tech Lead**; the App is hidden for HR Manager, Department Head, and Employee unless granted in Settings.
+
+#### 3. Print & Export Functions (Print/Export Engine):
+
+* Order and catalog listings export to spreadsheets (`.xlsx`, `.csv`) with the `shoptify.export` permission. This App has no PDF print slips.
+
+### 📱 APP 7: BUG REPORTS (`bug-reports`)
+
+
+
+> **Purpose:** Let any signed-in user report an error they hit in the application, with the evidence captured where it occurred, and let reviewers track it to a fix.
+
+#### 1. Core Functions:
+
+* **File a Report:** Any signed-in user files a report describing the error and attaches the images taken where the error occurred (evidence attachments follow the same validated-upload rules as ticket evidence).
+* **Lifecycle:** A report moves through its states in order — `OPEN` → `IN_PROGRESS` → `FIXED` (`OPEN`, `IN_PROGRESS`, `FIXED`). Resolution data, once recorded, is immutable.
+* **Review Queue:** Reviewers see every report, newest first and paginated; a reporter sees only their own reports.
+
+#### 2. Functional Screens & Role-Based Display:
+
+* The App is visible to every signed-in role at personal scope: everyone files reports and reads back their own.
+* The review history inside the App is permission-gated (`bug-reports.review.read`), seeded for **Super Admin** and **Tech Lead** only; HR Manager, Department Head, and Employee file reports like every other role but do not review them unless granted.
+
+#### 3. Print & Export Functions:
+
+* This App has no print or export output; evidence images stream back only to viewers entitled to the report (its reporter or the reviewers).
 
 ---
 

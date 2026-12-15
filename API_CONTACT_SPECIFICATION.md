@@ -1,6 +1,6 @@
 # API_CONTACT_SPECIFICATION.md
 
-> GraphQL API contract for the MES prototype. This document defines the **interface** between clients and the system: the transport and JSON wire format, how sessions are established, how the two-layer authorization model is expressed, the GraphQL type system, and every query and mutation for the five apps (`Jobs`, `Planning`, `Performance`, `Settings & IAM`, `Audit Log`), the `Telegram` module (§6.6), the Shopify Commerce app (`shoptify`, §6.7), plus shared/core concerns.
+> GraphQL API contract for the MES prototype. This document defines the **interface** between clients and the system: the transport and JSON wire format, how sessions are established, how the two-layer authorization model is expressed, the GraphQL type system, and every query and mutation for the five apps (`Jobs`, `Planning`, `Performance`, `Settings & IAM`, `Audit Log`), the `Telegram` module (§6.6), the Shopify Commerce app (`shoptify`, §6.7), the Bug Reports app (`bug-reports`), plus shared/core concerns.
 
 This is a **contract specification**, not code. It contains GraphQL SDL and JSON examples only; it introduces no resolvers, schema file, SQL, or client codegen.
 
@@ -12,7 +12,7 @@ This document is the single interface reference for the MES prototype. It serves
 
 It is derived from, and should be read alongside:
 
-- [`SYSTEM_PROCESS_FLOW-en.md`](./SYSTEM_PROCESS_FLOW-en.md) — behavior: roles, screens, flows, the two-layer authorization mechanism, and the shared code tables.
+- [`SYSTEM_PROCESS_FLOW.md`](./SYSTEM_PROCESS_FLOW.md) — behavior: roles, screens, flows, the two-layer authorization mechanism, and the shared code tables.
 - [`SYSTEM_ARCHITECTURE.md`](./SYSTEM_ARCHITECTURE.md) — structure: the module catalog, core engines, the shared domain model, and the authorization architecture.
 - [`DATABASE_SCHEMA_EXAMPLE_OPTIMIZED.sql`](./DATABASE_SCHEMA_EXAMPLE_OPTIMIZED.sql) — data: the persisted domain model (tables, enums, code registries, and views) that the type system mirrors.
 
@@ -5223,14 +5223,14 @@ Response (caller is a Department Head, who cannot assign `UAL`/`USL`):
 | --- | --- |
 | 1. Purpose & Scope | Document scope of all three sources; `SYSTEM_ARCHITECTURE.md` §1. |
 | 2. API Conventions | `SYSTEM_ARCHITECTURE.md` §5 (layered view) and §11 (integration points) for the client-facing transport framing; `DATABASE_SCHEMA_EXAMPLE_OPTIMIZED.sql` for naming/scalar mapping. |
-| 3. Authentication & Session | `SYSTEM_ARCHITECTURE.md` §9.1 (RBAC & Permission Matrix Engine), §9.7 (Email Delivery Service), §2/§4 (User Directory); `SYSTEM_PROCESS_FLOW-en.md` RBAC section (login/access guard). |
-| 4. Authorization Model | `SYSTEM_PROCESS_FLOW-en.md` "Authorization & UI Rendering Mechanism" + Detailed Access Control Matrix; `SYSTEM_ARCHITECTURE.md` §8; `DATABASE_SCHEMA_EXAMPLE_OPTIMIZED.sql` seed roles (`SUPER_ADMIN`, `TECH_LEAD`, `HR_MANAGER`, `DEPT_HEAD`, `EMPLOYEE`) and `role_permissions`. |
+| 3. Authentication & Session | `SYSTEM_ARCHITECTURE.md` §9.1 (RBAC & Permission Matrix Engine), §9.7 (Email Delivery Service), §2/§4 (User Directory); `SYSTEM_PROCESS_FLOW.md` RBAC section (login/access guard). |
+| 4. Authorization Model | `SYSTEM_PROCESS_FLOW.md` "Authorization & UI Rendering Mechanism" + Detailed Access Control Matrix; `SYSTEM_ARCHITECTURE.md` §8; `DATABASE_SCHEMA_EXAMPLE_OPTIMIZED.sql` seed roles (`SUPER_ADMIN`, `TECH_LEAD`, `HR_MANAGER`, `DEPT_HEAD`, `EMPLOYEE`) and `role_permissions`. |
 | 5. Type System | `DATABASE_SCHEMA_EXAMPLE_OPTIMIZED.sql` enums, `ticket_states`, `leave_codes`, `users`, `departments`, `roles`, `permissions`, `user_roles`, `role_permissions`; `SYSTEM_ARCHITECTURE.md` §7 (shared domain model). |
-| 6.1 Jobs & Projects | `SYSTEM_PROCESS_FLOW-en.md` App 1; `SYSTEM_ARCHITECTURE.md` §6.1, §7.1–7.2, §9.4; `DATABASE_SCHEMA_EXAMPLE_OPTIMIZED.sql` `projects`, `tasks`, `task_state_transitions`, `task_progress_logs`, `task_requests`, `attachments`. |
-| 6.2 Planning & Attendance | `SYSTEM_PROCESS_FLOW-en.md` App 2 + leave-state codes; `SYSTEM_ARCHITECTURE.md` §6.2, §10 (attendance rules); `DATABASE_SCHEMA_EXAMPLE_OPTIMIZED.sql` `attendance_records`, `leave_requests`, `leave_balance_entries`, `overtime_records`, `v_user_leave_balances`. |
-| 6.3 Performance & Audit | `SYSTEM_PROCESS_FLOW-en.md` App 3 (scoring algorithm, Tables 1–3); `SYSTEM_ARCHITECTURE.md` §6.3, §9.3; `DATABASE_SCHEMA_EXAMPLE_OPTIMIZED.sql` `kpi_point_rules`, `kpi_score_events`, `kpi_monthly_summaries`, `v_kpi_audit_level1_company`, `v_kpi_audit_level2_department`, `v_kpi_audit_level3_employee`. |
-| 6.4 Settings & IAM | `SYSTEM_PROCESS_FLOW-en.md` App 4; `SYSTEM_ARCHITECTURE.md` §6.4, §10 (auditability, notification); `DATABASE_SCHEMA_EXAMPLE_OPTIMIZED.sql` `system_audit_logs`, `app_settings`, `notifications`, `roles`, `permissions`, `role_permissions`, `modules`. |
-| 6.5 Audit Log | `SYSTEM_PROCESS_FLOW-en.md` App 5; `SYSTEM_ARCHITECTURE.md` §6.5, §10 (auditability); `DATABASE_SCHEMA_EXAMPLE_OPTIMIZED.sql` `system_audit_logs` (`module_code`), `modules`. |
-| 7. Shared & Core APIs | `SYSTEM_ARCHITECTURE.md` §9.5 (Print/Export Engine), §9.6 (Global State & Leave Code Registry), §9.2 (Telegram Webhook Notification Engine), §9.8 (Live Change Channel), §11; `SYSTEM_PROCESS_FLOW-en.md` Print/Export per app; `DATABASE_SCHEMA_EXAMPLE_OPTIMIZED.sql` `ticket_states`, `leave_codes`, `notifications`. |
+| 6.1 Jobs & Projects | `SYSTEM_PROCESS_FLOW.md` App 1; `SYSTEM_ARCHITECTURE.md` §6.1, §7.1–7.2, §9.4; `DATABASE_SCHEMA_EXAMPLE_OPTIMIZED.sql` `projects`, `tasks`, `task_state_transitions`, `task_progress_logs`, `task_requests`, `attachments`. |
+| 6.2 Planning & Attendance | `SYSTEM_PROCESS_FLOW.md` App 2 + leave-state codes; `SYSTEM_ARCHITECTURE.md` §6.2, §10 (attendance rules); `DATABASE_SCHEMA_EXAMPLE_OPTIMIZED.sql` `attendance_records`, `leave_requests`, `leave_balance_entries`, `overtime_records`, `v_user_leave_balances`. |
+| 6.3 Performance & Audit | `SYSTEM_PROCESS_FLOW.md` App 3 (scoring algorithm, Tables 1–3); `SYSTEM_ARCHITECTURE.md` §6.3, §9.3; `DATABASE_SCHEMA_EXAMPLE_OPTIMIZED.sql` `kpi_point_rules`, `kpi_score_events`, `kpi_monthly_summaries`, `v_kpi_audit_level1_company`, `v_kpi_audit_level2_department`, `v_kpi_audit_level3_employee`. |
+| 6.4 Settings & IAM | `SYSTEM_PROCESS_FLOW.md` App 4; `SYSTEM_ARCHITECTURE.md` §6.4, §10 (auditability, notification); `DATABASE_SCHEMA_EXAMPLE_OPTIMIZED.sql` `system_audit_logs`, `app_settings`, `notifications`, `roles`, `permissions`, `role_permissions`, `modules`. |
+| 6.5 Audit Log | `SYSTEM_PROCESS_FLOW.md` App 5; `SYSTEM_ARCHITECTURE.md` §6.5, §10 (auditability); `DATABASE_SCHEMA_EXAMPLE_OPTIMIZED.sql` `system_audit_logs` (`module_code`), `modules`. |
+| 7. Shared & Core APIs | `SYSTEM_ARCHITECTURE.md` §9.5 (Print/Export Engine), §9.6 (Global State & Leave Code Registry), §9.2 (Telegram Webhook Notification Engine), §9.8 (Live Change Channel), §11; `SYSTEM_PROCESS_FLOW.md` Print/Export per app; `DATABASE_SCHEMA_EXAMPLE_OPTIMIZED.sql` `ticket_states`, `leave_codes`, `notifications`. |
 | 8. Errors | Design D7; `SYSTEM_ARCHITECTURE.md` §8 (authorization outcomes). |
 | 9. Examples | Illustrative of §2–§7; no new behavior. |

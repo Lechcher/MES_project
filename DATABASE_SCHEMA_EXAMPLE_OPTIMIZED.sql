@@ -7,7 +7,7 @@
 --   Optimized, expansion-ready reference schema for the MES prototype. It
 --   refactors the original DATABASE_SCHEMA_EXAMPLE.sql and closes the gaps
 --   found when reviewing the schema against SYSTEM_ARCHITECTURE.md,
---   SYSTEM_ARCHITECTURE_DIAGRAM.md and SYSTEM_PROCESS_FLOW-en.md:
+--   SYSTEM_ARCHITECTURE_DIAGRAM.md and SYSTEM_PROCESS_FLOW.md:
 --     * persistence for the Telegram notification engine / Settings config
 --     * task state history + approval metadata (traceable lifecycle)
 --     * leave-fund ledger (AL / TOIL) + overtime records backing TOIL
@@ -158,6 +158,9 @@ CREATE TABLE IF NOT EXISTS departments (
     updated_at            TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
+-- Drizzle/better-auth name for this table is `user` (singular); credentials
+-- are stored in `account` (section 11.1), so `password_hash` below is part
+-- of this reference schema only.
 CREATE TABLE IF NOT EXISTS users (
     id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_code     VARCHAR(20) NOT NULL UNIQUE,
@@ -212,17 +215,19 @@ CREATE TABLE IF NOT EXISTS permissions (
 );
 
 CREATE TABLE IF NOT EXISTS user_roles (
+    id          TEXT PRIMARY KEY,
     user_id     UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     role_id     UUID NOT NULL REFERENCES roles(id) ON DELETE CASCADE,
     assigned_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    PRIMARY KEY (user_id, role_id)
+    CONSTRAINT uq_user_roles UNIQUE (user_id, role_id)
 );
 
 CREATE TABLE IF NOT EXISTS role_permissions (
+    id            TEXT PRIMARY KEY,
     role_id       UUID NOT NULL REFERENCES roles(id) ON DELETE CASCADE,
     permission_id UUID NOT NULL REFERENCES permissions(id) ON DELETE CASCADE,
     granted_at    TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    PRIMARY KEY (role_id, permission_id)
+    CONSTRAINT uq_role_permissions UNIQUE (role_id, permission_id)
 );
 
 -- Per-user permission overrides: one GRANT or DENY per user and permission.
@@ -305,6 +310,7 @@ CREATE TABLE IF NOT EXISTS tasks (
     is_urgent_hourly    BOOLEAN NOT NULL DEFAULT FALSE,
     is_extension_requested BOOLEAN NOT NULL DEFAULT FALSE,
     is_overdue          BOOLEAN NOT NULL DEFAULT FALSE,
+    is_late_submission  BOOLEAN NOT NULL DEFAULT FALSE,
 
     -- Acceptance / review metadata (traceability)
     approved_by         UUID REFERENCES users(id) ON DELETE SET NULL,
@@ -432,6 +438,7 @@ CREATE TABLE IF NOT EXISTS attendance_records (
     is_early_leave BOOLEAN NOT NULL DEFAULT FALSE,
     leave_code     VARCHAR(10) REFERENCES leave_codes(code),
     working_hours  NUMERIC(5,2) NOT NULL DEFAULT 0 CHECK (working_hours >= 0),
+    note           TEXT,
     created_at     TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at     TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT uq_attendance_user_date UNIQUE (user_id, work_date)
@@ -491,7 +498,8 @@ CREATE TABLE IF NOT EXISTS kpi_score_events (
     points       SMALLINT NOT NULL,
     period_year  SMALLINT NOT NULL,
     period_month SMALLINT NOT NULL CHECK (period_month BETWEEN 1 AND 12),
-    occurred_at  TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+    occurred_at  TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    note         TEXT
 );
 
 -- Computed per-user/month snapshot. Derived from kpi_score_events, attendance and
@@ -536,23 +544,20 @@ CREATE TABLE IF NOT EXISTS violation_tickets (
     user_id        UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     department_id  UUID REFERENCES departments(id) ON DELETE SET NULL,
     issued_by      UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    province       VARCHAR(80) NOT NULL,
-    reason         TEXT NOT NULL,
-    consequences   TEXT NOT NULL,
-    commitment     TEXT NOT NULL,
-    state          VARCHAR(10) NOT NULL DEFAULT 'REQ' CHECK (state IN ('REQ', 'APP', 'REJ', 'CAN')),
+    state          VARCHAR(10) NOT NULL DEFAULT 'DRAFT',
     confirmed_by   UUID REFERENCES users(id) ON DELETE SET NULL,
     confirmed_at   TIMESTAMPTZ,
     rejected_by    UUID REFERENCES users(id) ON DELETE SET NULL,
     rejected_at    TIMESTAMPTZ,
     decision_reason TEXT,
     created_at     TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at     TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+    updated_at     TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT ck_violation_state CHECK (state IN ('DRAFT', 'REQ', 'APP', 'REJ', 'CAN'))
 );
 
 CREATE INDEX IF NOT EXISTS idx_violation_user ON violation_tickets(user_id);
 CREATE INDEX IF NOT EXISTS idx_violation_department ON violation_tickets(department_id);
-CREATE INDEX IF NOT EXISTS idx_violation_issued_by ON violation_tickets(issued_by);
+CREATE INDEX IF NOT EXISTS idx_violation_issuer ON violation_tickets(issued_by);
 CREATE INDEX IF NOT EXISTS idx_violation_state ON violation_tickets(state);
 
 -- -----------------------------------------------------------------------------
@@ -593,86 +598,480 @@ CREATE TABLE IF NOT EXISTS notifications (
 );
 
 -- -----------------------------------------------------------------------------
--- 11. VIEWS
+-- 11. EXTENSION TABLES (AUTH, TELEGRAM, SHOPIFY, PLATFORM)
 -- -----------------------------------------------------------------------------
+-- Tables added after the original optimized schema, mirroring
+-- `backend/src/db/schema.ts` (Drizzle) column for column. The better-auth
+-- profile table `user` in Drizzle corresponds to `users` in section 5 above;
+-- credentials live in `account` (section 11.1), not on `users`.
 
--- Current AL / TOIL (and other balance-tracked) leave balances per user
-CREATE OR REPLACE VIEW v_user_leave_balances AS
-SELECT
-    u.id   AS user_id,
-    u.user_code,
-    u.full_name,
-    lc.code AS leave_code,
-    lc.name AS leave_name,
-    COALESCE(SUM(e.delta_days), 0) AS balance_days
-FROM users u
-JOIN leave_codes lc ON lc.is_balance_tracked
-LEFT JOIN leave_balance_entries e
-       ON e.user_id = u.id AND e.leave_code = lc.code
-WHERE u.deleted_at IS NULL
-GROUP BY u.id, u.user_code, u.full_name, lc.code, lc.name;
+-- 11.1 Better-auth identity & login attempts
+CREATE TABLE IF NOT EXISTS session (
+    id TEXT PRIMARY KEY,
+    expires_at TIMESTAMPTZ NOT NULL,
+    token TEXT NOT NULL UNIQUE,
+    created_at TIMESTAMPTZ NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL,
+    ip_address TEXT,
+    user_agent TEXT,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_session_user ON session(user_id);
 
--- KPI Audit Level 1 - general, company-wide, per employee (HR / Admin)
-CREATE OR REPLACE VIEW v_kpi_audit_level1_company AS
-SELECT
-    s.period_year,
-    s.period_month,
-    u.id   AS user_id,
-    u.user_code,
-    u.full_name,
-    d.id   AS department_id,
-    d.name AS department_name,
-    s.total_tasks_assigned,
-    s.completed_on_time,
-    s.overdue_tasks,
-    s.unapproved_leave_count,
-    s.perfect_attendance_bonus,
-    s.attendance_rate,
-    s.total_kpi_score
-FROM kpi_monthly_summaries s
-JOIN users u       ON u.id = s.user_id
-LEFT JOIN departments d ON d.id = u.department_id;
+CREATE TABLE IF NOT EXISTS account (
+    id TEXT PRIMARY KEY,
+    account_id TEXT NOT NULL,
+    provider_id TEXT NOT NULL,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    access_token TEXT,
+    refresh_token TEXT,
+    id_token TEXT,
+    access_token_expires_at TIMESTAMPTZ,
+    refresh_token_expires_at TIMESTAMPTZ,
+    scope TEXT,
+    password TEXT,
+    created_at TIMESTAMPTZ NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_account_user ON account(user_id);
 
--- KPI Audit Level 2 - aggregated by department / division (per period)
-CREATE OR REPLACE VIEW v_kpi_audit_level2_department AS
-SELECT
-    s.period_year,
-    s.period_month,
-    d.id   AS department_id,
-    d.name AS department_name,
-    COUNT(DISTINCT s.user_id)              AS total_employees,
-    SUM(s.total_tasks_assigned)            AS total_tasks_assigned,
-    ROUND(AVG(s.attendance_rate), 2)       AS avg_attendance_rate,
-    ROUND(AVG(s.total_kpi_score), 2)       AS avg_department_kpi_score
-FROM kpi_monthly_summaries s
-JOIN users u       ON u.id = s.user_id
-JOIN departments d ON d.id = u.department_id
-GROUP BY s.period_year, s.period_month, d.id, d.name;
+CREATE TABLE IF NOT EXISTS verification (
+    id TEXT PRIMARY KEY,
+    identifier TEXT NOT NULL,
+    value TEXT NOT NULL,
+    expires_at TIMESTAMPTZ NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_verification_identifier ON verification(identifier);
 
--- KPI Audit Level 3 - per employee within a department (Department Head; filter by department_id)
-CREATE OR REPLACE VIEW v_kpi_audit_level3_employee AS
-SELECT
-    s.period_year,
-    s.period_month,
-    d.id   AS department_id,
-    d.name AS department_name,
-    u.id   AS user_id,
-    u.user_code,
-    u.full_name,
-    s.total_tasks_assigned,
-    s.completed_on_time,
-    s.overdue_tasks,
-    s.approved_first_time AS immediate_approval_count,
-    s.rejected_tasks      AS returned_count,
-    s.perfect_attendance_bonus,
-    s.attendance_rate,
-    s.total_kpi_score
-FROM kpi_monthly_summaries s
-JOIN users u       ON u.id = s.user_id
-JOIN departments d ON d.id = u.department_id;
+CREATE TABLE IF NOT EXISTS auth_attempts (
+    id TEXT PRIMARY KEY,
+    identity TEXT NOT NULL,
+    ip_address TEXT NOT NULL,
+    failure_count INTEGER NOT NULL DEFAULT 0,
+    first_failure_at TIMESTAMPTZ,
+    last_attempt_at TIMESTAMPTZ NOT NULL,
+    locked_until TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_auth_attempts_identity_ip ON auth_attempts(identity, ip_address);
+CREATE INDEX IF NOT EXISTS idx_auth_attempts_locked_until ON auth_attempts(locked_until);
 
--- Note: per-module audit activity is served by queries over system_audit_logs
--- using idx_audit_module / idx_audit_module_created; no dedicated rollup view is defined.
+
+-- 11.2 Department permissions, user inbox, exports & bug reports
+CREATE TABLE IF NOT EXISTS department_permissions (
+    id TEXT PRIMARY KEY,
+    department_id TEXT NOT NULL REFERENCES departments(id) ON DELETE CASCADE,
+    permission_id TEXT NOT NULL REFERENCES permissions(id) ON DELETE CASCADE,
+    granted_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT uq_department_permissions UNIQUE (department_id, permission_id)
+);
+CREATE INDEX IF NOT EXISTS idx_department_permissions_permission ON department_permissions(permission_id);
+
+CREATE TABLE IF NOT EXISTS user_notifications (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    template TEXT NOT NULL,
+    payload TEXT,
+    related_type TEXT,
+    related_id TEXT,
+    read_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT ck_user_notifications_template CHECK (template in ('TASK_ACCEPTED', 'TASK_SUBMITTED', 'TASK_APPROVED', 'TASK_RETURNED', 'TASK_CANCELLED', 'TASK_COMPLETION_REQUESTED', 'TASK_COMPLETION_APPROVED', 'TASK_COMPLETION_REJECTED', 'EXTENSION_REQUESTED', 'LATE_SUBMISSION_EXPLAINED', 'LEAVE_REGISTERED', 'LEAVE_APPROVED', 'LEAVE_REJECTED', 'PENALTY_LEAVE_ASSIGNED', 'VIOLATION_TICKET_SUBMITTED', 'VIOLATION_TICKET_CONFIRMED', 'VIOLATION_TICKET_REJECTED', 'SHOPTIFY_ORDER_CREATED', 'SHOPTIFY_ORDER_PAID', 'SHOPTIFY_ORDER_FULFILLED', 'SHOPTIFY_ORDER_CANCELLED', 'SHOPTIFY_REFUND_CREATED', 'SHOPTIFY_ABANDONED_CHECKOUT', 'SHOPTIFY_CUSTOMER_CREATED', 'SHOPTIFY_DISCOUNT_CHANGED', 'SHOPTIFY_GIFT_CARD_ISSUED'))
+);
+CREATE INDEX IF NOT EXISTS idx_user_notifications_recipient_created ON user_notifications(user_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_user_notifications_recipient_read ON user_notifications(user_id, read_at);
+
+CREATE TABLE IF NOT EXISTS export_artifacts (
+    id TEXT PRIMARY KEY,
+    user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+    file_name TEXT NOT NULL,
+    mime_type TEXT NOT NULL,
+    format TEXT NOT NULL,
+    storage_path TEXT NOT NULL,
+    byte_size INTEGER NOT NULL DEFAULT 0,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT ck_export_artifacts_format CHECK (format in ('PDF', 'XLSX', 'CSV'))
+);
+CREATE INDEX IF NOT EXISTS idx_export_artifacts_user ON export_artifacts(user_id);
+
+CREATE TABLE IF NOT EXISTS bug_reports (
+    id TEXT PRIMARY KEY,
+    reporter_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    location TEXT NOT NULL,
+    state TEXT NOT NULL DEFAULT 'OPEN',
+    claimed_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+    claimed_at TIMESTAMPTZ,
+    fixed_title TEXT,
+    fixed_content TEXT,
+    resolved_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+    resolved_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT ck_bug_reports_state CHECK (state in ('OPEN', 'IN_PROGRESS', 'FIXED'))
+);
+CREATE INDEX IF NOT EXISTS idx_bug_reports_reporter_created ON bug_reports(reporter_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_bug_reports_created ON bug_reports(created_at);
+
+
+-- 11.3 Telegram module
+CREATE TABLE IF NOT EXISTS telegram_webhook_config (
+    id TEXT PRIMARY KEY,
+    bot_token TEXT,
+    alert_group_chat_id TEXT,
+    webhook_url TEXT,
+    is_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS telegram_bot_settings (
+    id TEXT PRIMARY KEY,
+    bot_token TEXT,
+    is_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+    ai_base_url TEXT,
+    ai_api_key TEXT,
+    ai_default_model TEXT,
+    push_alerts_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+    ai_bot_token TEXT,
+    ai_bot_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS telegram_links (
+    id TEXT PRIMARY KEY,
+    telegram_user_id TEXT NOT NULL,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    telegram_chat_id TEXT NOT NULL,
+    telegram_username TEXT,
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    last_seen_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT uq_telegram_links_telegram_user UNIQUE (telegram_user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_telegram_links_user ON telegram_links(user_id);
+
+CREATE TABLE IF NOT EXISTS telegram_link_codes (
+    code_hash TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    expires_at TIMESTAMPTZ NOT NULL,
+    consumed_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_telegram_link_codes_user ON telegram_link_codes(user_id);
+CREATE INDEX IF NOT EXISTS idx_telegram_link_codes_expiry ON telegram_link_codes(expires_at);
+
+CREATE TABLE IF NOT EXISTS telegram_ai_models (
+    model_id TEXT PRIMARY KEY,
+    display_name TEXT,
+    fetched_at TIMESTAMPTZ NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_telegram_ai_models_fetched ON telegram_ai_models(fetched_at);
+
+CREATE TABLE IF NOT EXISTS telegram_ai_usage (
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    window_start TIMESTAMPTZ NOT NULL,
+    query_count INTEGER NOT NULL DEFAULT 0,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS telegram_user_prefs (
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    selected_model TEXT,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS telegram_language_prefs (
+    telegram_user_id TEXT PRIMARY KEY,
+    language TEXT NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT ck_telegram_language_prefs_language CHECK (language in ('en', 'vi'))
+);
+
+CREATE TABLE IF NOT EXISTS telegram_accounts (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    telegram_user_id TEXT NOT NULL,
+    phone_number TEXT,
+    username TEXT,
+    first_name TEXT NOT NULL,
+    last_name TEXT,
+    avatar_url TEXT,
+    encrypted_session TEXT,
+    session_iv TEXT,
+    session_auth_tag TEXT,
+    device_fingerprint TEXT,
+    web_slot INTEGER,
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT uq_telegram_accounts_user_tg UNIQUE (user_id, telegram_user_id),
+    CONSTRAINT uq_telegram_accounts_web_slot UNIQUE (web_slot)
+);
+CREATE INDEX IF NOT EXISTS idx_telegram_accounts_user ON telegram_accounts(user_id);
+
+
+-- 11.4 Shopify commerce (shoptify)
+CREATE TABLE IF NOT EXISTS shoptify_sessions (
+    id TEXT PRIMARY KEY,
+    shop TEXT NOT NULL,
+    state TEXT NOT NULL,
+    is_online BOOLEAN NOT NULL DEFAULT FALSE,
+    scope TEXT,
+    expires TIMESTAMPTZ,
+    access_token TEXT NOT NULL,
+    user_id BIGINT,
+    first_name TEXT,
+    last_name TEXT,
+    email TEXT,
+    account_owner BOOLEAN,
+    locale TEXT,
+    collaborator BOOLEAN,
+    email_verified BOOLEAN,
+    refresh_token TEXT,
+    refresh_token_expires TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT uq_shoptify_sessions_shop_state UNIQUE (shop, state)
+);
+CREATE INDEX IF NOT EXISTS idx_shoptify_sessions_shop ON shoptify_sessions(shop);
+
+CREATE TABLE IF NOT EXISTS shoptify_stores (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    shop_domain TEXT NOT NULL UNIQUE,
+    access_token TEXT NOT NULL,
+    webhook_secret TEXT,
+    scopes TEXT,
+    iana_timezone TEXT,
+    country_code TEXT,
+    primary_domain TEXT,
+    contact_email TEXT,
+    plan_name TEXT,
+    profile_synced_at TIMESTAMPTZ,
+    webhook_health TEXT,
+    managed_groups TEXT[] NOT NULL DEFAULT '{ORDERS,CATALOG,CUSTOMERS,FINANCE,AUTOMATION,DISCOUNTS,ANALYTICS}'::text[],
+    currency TEXT NOT NULL DEFAULT 'USD',
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    last_sync_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT ck_shoptify_stores_groups CHECK (array_length(managed_groups, 1) >= 1 and managed_groups <@ array['ORDERS','CATALOG','CUSTOMERS','FINANCE','AUTOMATION','DISCOUNTS','ANALYTICS']::text[])
+);
+
+CREATE TABLE IF NOT EXISTS shoptify_orders (
+    id TEXT PRIMARY KEY,
+    store_id TEXT NOT NULL REFERENCES shoptify_stores(id) ON DELETE CASCADE,
+    shopify_order_id TEXT NOT NULL,
+    order_number TEXT,
+    customer_email TEXT,
+    customer_phone TEXT,
+    shipping_address TEXT,
+    financial_status TEXT,
+    fulfillment_status TEXT,
+    order_status TEXT NOT NULL DEFAULT 'OPEN',
+    payment_status TEXT,
+    return_status TEXT,
+    total_price INTEGER NOT NULL,
+    currency TEXT NOT NULL DEFAULT 'USD',
+    presentment_currency TEXT,
+    presentment_total INTEGER,
+    cancelled_at TIMESTAMPTZ,
+    closed_at TIMESTAMPTZ,
+    tags TEXT,
+    note TEXT,
+    has_exception BOOLEAN NOT NULL DEFAULT FALSE,
+    exception_reason TEXT,
+    shopify_created_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT ck_shoptify_orders_exception_reason CHECK (exception_reason is null or exception_reason in ('ADDRESS_INVALID', 'PAYMENT_HELD', 'OUT_OF_STOCK', 'FRAUD_RISK', 'CUSTOMER_EDIT', 'OTHER')),
+    CONSTRAINT uq_shoptify_orders_store_shopify UNIQUE (store_id, shopify_order_id)
+);
+CREATE INDEX IF NOT EXISTS idx_shoptify_orders_store ON shoptify_orders(store_id);
+CREATE INDEX IF NOT EXISTS idx_shoptify_orders_status ON shoptify_orders(store_id, fulfillment_status);
+CREATE INDEX IF NOT EXISTS idx_shoptify_orders_exception ON shoptify_orders(has_exception);
+CREATE INDEX IF NOT EXISTS idx_shoptify_orders_order_status ON shoptify_orders(store_id, order_status);
+
+CREATE TABLE IF NOT EXISTS shoptify_fulfillments (
+    id TEXT PRIMARY KEY,
+    order_id TEXT NOT NULL REFERENCES shoptify_orders(id) ON DELETE CASCADE,
+    shopify_fulfillment_id TEXT,
+    tracking_company TEXT,
+    tracking_number TEXT,
+    tracking_url TEXT,
+    shipment_status TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT uq_shoptify_fulfillments_shopify UNIQUE (order_id, shopify_fulfillment_id)
+);
+
+CREATE TABLE IF NOT EXISTS shoptify_refunds (
+    id TEXT PRIMARY KEY,
+    order_id TEXT NOT NULL REFERENCES shoptify_orders(id) ON DELETE CASCADE,
+    shopify_refund_id TEXT NOT NULL,
+    amount INTEGER NOT NULL,
+    currency TEXT NOT NULL DEFAULT 'USD',
+    reason TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT uq_shoptify_refunds_order_shopify UNIQUE (order_id, shopify_refund_id)
+);
+
+CREATE TABLE IF NOT EXISTS shoptify_products (
+    id TEXT PRIMARY KEY,
+    store_id TEXT NOT NULL REFERENCES shoptify_stores(id) ON DELETE CASCADE,
+    shopify_product_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    status TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT uq_shoptify_products_store_shopify UNIQUE (store_id, shopify_product_id)
+);
+
+CREATE TABLE IF NOT EXISTS shoptify_variants (
+    id TEXT PRIMARY KEY,
+    product_id TEXT NOT NULL REFERENCES shoptify_products(id) ON DELETE CASCADE,
+    store_id TEXT NOT NULL REFERENCES shoptify_stores(id) ON DELETE CASCADE,
+    shopify_variant_id TEXT NOT NULL,
+    sku TEXT,
+    master_sku TEXT,
+    price INTEGER,
+    cost_of_goods INTEGER,
+    available_quantity INTEGER NOT NULL DEFAULT 0,
+    min_stock_level INTEGER,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT uq_shoptify_variants_store_shopify UNIQUE (store_id, shopify_variant_id)
+);
+CREATE INDEX IF NOT EXISTS idx_shoptify_variants_master_sku ON shoptify_variants(master_sku);
+CREATE INDEX IF NOT EXISTS idx_shoptify_variants_product ON shoptify_variants(product_id);
+
+CREATE TABLE IF NOT EXISTS shoptify_customers (
+    id TEXT PRIMARY KEY,
+    email TEXT,
+    phone TEXT,
+    display_name TEXT,
+    locale TEXT,
+    state TEXT,
+    last_order_at TIMESTAMPTZ,
+    total_orders_count INTEGER NOT NULL DEFAULT 0,
+    total_spent INTEGER NOT NULL DEFAULT 0,
+    is_blacklisted BOOLEAN NOT NULL DEFAULT FALSE,
+    is_high_risk BOOLEAN NOT NULL DEFAULT FALSE,
+    notes TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT ck_shoptify_customers_contact CHECK (email is not null or phone is not null)
+);
+CREATE INDEX IF NOT EXISTS idx_shoptify_customers_email ON shoptify_customers(email);
+CREATE INDEX IF NOT EXISTS idx_shoptify_customers_blacklist ON shoptify_customers(is_blacklisted);
+
+CREATE TABLE IF NOT EXISTS shoptify_payouts (
+    id TEXT PRIMARY KEY,
+    store_id TEXT NOT NULL REFERENCES shoptify_stores(id) ON DELETE CASCADE,
+    shopify_payout_id TEXT NOT NULL,
+    amount INTEGER NOT NULL,
+    currency TEXT NOT NULL DEFAULT 'USD',
+    status TEXT NOT NULL DEFAULT 'SCHEDULED',
+    payout_date TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT ck_shoptify_payouts_status CHECK (status in ('SCHEDULED', 'IN_TRANSIT', 'PAID', 'FAILED')),
+    CONSTRAINT uq_shoptify_payouts_store_shopify UNIQUE (store_id, shopify_payout_id)
+);
+CREATE INDEX IF NOT EXISTS idx_shoptify_payouts_status ON shoptify_payouts(store_id, status);
+
+CREATE TABLE IF NOT EXISTS shoptify_order_expenses (
+    id TEXT PRIMARY KEY,
+    order_id TEXT NOT NULL REFERENCES shoptify_orders(id) ON DELETE CASCADE,
+    revenue INTEGER NOT NULL,
+    cogs INTEGER NOT NULL DEFAULT 0,
+    shipping INTEGER NOT NULL DEFAULT 0,
+    gateway_fee INTEGER NOT NULL DEFAULT 0,
+    ad_spend INTEGER NOT NULL DEFAULT 0,
+    net_profit INTEGER NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT uq_shoptify_order_expenses_order UNIQUE (order_id)
+);
+
+CREATE TABLE IF NOT EXISTS shoptify_order_line_items (
+    id TEXT PRIMARY KEY,
+    order_id TEXT NOT NULL REFERENCES shoptify_orders(id) ON DELETE CASCADE,
+    shopify_line_item_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    sku TEXT,
+    quantity INTEGER NOT NULL DEFAULT 0,
+    price INTEGER NOT NULL DEFAULT 0,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT uq_shoptify_order_line_items UNIQUE (order_id, shopify_line_item_id)
+);
+CREATE INDEX IF NOT EXISTS idx_shoptify_order_line_items_sku ON shoptify_order_line_items(sku);
+
+CREATE TABLE IF NOT EXISTS shoptify_order_discounts (
+    id TEXT PRIMARY KEY,
+    order_id TEXT NOT NULL REFERENCES shoptify_orders(id) ON DELETE CASCADE,
+    code TEXT NOT NULL,
+    type TEXT,
+    amount INTEGER NOT NULL DEFAULT 0,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT uq_shoptify_order_discounts UNIQUE (order_id, code)
+);
+CREATE INDEX IF NOT EXISTS idx_shoptify_order_discounts_code ON shoptify_order_discounts(code);
+
+CREATE TABLE IF NOT EXISTS shoptify_abandoned_checkouts (
+    id TEXT PRIMARY KEY,
+    store_id TEXT NOT NULL REFERENCES shoptify_stores(id) ON DELETE CASCADE,
+    shopify_checkout_id TEXT NOT NULL,
+    name TEXT,
+    total INTEGER NOT NULL DEFAULT 0,
+    currency TEXT NOT NULL DEFAULT 'USD',
+    recovery_url TEXT,
+    shopify_created_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT uq_shoptify_abandoned_checkouts UNIQUE (store_id, shopify_checkout_id)
+);
+CREATE INDEX IF NOT EXISTS idx_shoptify_abandoned_checkouts_created ON shoptify_abandoned_checkouts(created_at);
+
+CREATE TABLE IF NOT EXISTS shoptify_automation_rules (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    store_id TEXT REFERENCES shoptify_stores(id) ON DELETE CASCADE,
+    trigger_event TEXT NOT NULL,
+    conditions TEXT,
+    actions TEXT,
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT ck_shoptify_rules_trigger CHECK (trigger_event in ('ORDER_CREATED', 'ORDER_UPDATED', 'ORDER_EXCEPTION', 'STOCK_LOW', 'REFUND_CREATED', 'PAYOUT_FAILED'))
+);
+CREATE INDEX IF NOT EXISTS idx_shoptify_rules_trigger ON shoptify_automation_rules(trigger_event, is_active);
+
+CREATE TABLE IF NOT EXISTS shoptify_automation_log (
+    id TEXT PRIMARY KEY,
+    rule_id TEXT NOT NULL REFERENCES shoptify_automation_rules(id) ON DELETE CASCADE,
+    event_key TEXT NOT NULL,
+    target_type TEXT,
+    target_id TEXT,
+    action_results TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT uq_shoptify_automation_log_event UNIQUE (rule_id, event_key)
+);
+
+CREATE TABLE IF NOT EXISTS shopify_webhook_dedup (
+    id TEXT PRIMARY KEY,
+    received_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_shopify_webhook_dedup_received_at ON shopify_webhook_dedup(received_at);
 
 -- -----------------------------------------------------------------------------
 -- 12. INDEXES
@@ -745,7 +1144,8 @@ BEGIN
         'departments', 'users', 'roles', 'permissions', 'modules',
         'ticket_states', 'leave_codes', 'projects', 'tasks', 'task_requests',
         'leave_requests', 'attendance_records', 'overtime_records',
-        'kpi_point_rules', 'kpi_monthly_summaries', 'app_settings', 'notifications'
+        'kpi_point_rules', 'kpi_monthly_summaries', 'app_settings', 'notifications',
+        'session', 'account', 'verification', 'telegram_webhook_config', 'telegram_bot_settings', 'telegram_links', 'telegram_ai_models', 'telegram_ai_usage', 'telegram_user_prefs', 'telegram_language_prefs', 'telegram_accounts', 'shoptify_sessions', 'shoptify_stores', 'shoptify_orders', 'shoptify_fulfillments', 'shoptify_refunds', 'shoptify_products', 'shoptify_variants', 'shoptify_customers', 'shoptify_payouts', 'shoptify_order_expenses', 'shoptify_abandoned_checkouts', 'shoptify_automation_rules', 'auth_attempts'
     ] LOOP
         EXECUTE format('DROP TRIGGER IF EXISTS trg_%1$s_updated_at ON %1$I', t);
         EXECUTE format(
@@ -790,7 +1190,9 @@ INSERT INTO modules (code, name, description, sort_order) VALUES
     ('planning',    'Planning & Attendance','Matrix calendar, attendance and leave.',           2),
     ('performance', 'Performance & Audit',  'Deterministic KPI scoring and audit tables.',      3),
     ('settings',    'Settings & IAM',       'Authorization, organization and configuration.',   4),
-    ('audit-log',   'Audit Log',            'Technical monitoring of system-wide and per-module activity.', 5)
+    ('audit-log',   'Audit Log',            'Technical monitoring of system-wide and per-module activity.', 5),
+    ('shoptify',    'Shoptify Commerce',    'Shopify stores, orders, catalog, finance and automation.',     6),
+    ('bug-reports', 'Bug Reports',          'In-app error reports with evidence attachments.',              7)
 ON CONFLICT (code) DO NOTHING;
 
 -- Roles
@@ -885,8 +1287,8 @@ ON CONFLICT (code) DO NOTHING;
 --   EMPLOYEE     the personal workspace: read the board, accept/report/cancel/
 --                reschedule own tickets, register leave, personal KPI, file
 --                bug reports.
-INSERT INTO role_permissions (role_id, permission_id)
-SELECT r.id, p.id
+INSERT INTO role_permissions (id, role_id, permission_id)
+SELECT gen_random_uuid()::text, r.id, p.id
 FROM roles r
 JOIN permissions p ON TRUE
 WHERE

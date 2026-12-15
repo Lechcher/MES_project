@@ -5,7 +5,7 @@
 > of the module: its layers, data flow, and security posture. The behavioral
 > contract is [`openspec/specs/core/telegram-web-client/spec.md`](./openspec/specs/core/telegram-web-client/spec.md);
 > the decisions behind the structure are recorded in
-> [`openspec/changes/replace-telegram-client-with-embedded-web/design.md`](./openspec/changes/replace-telegram-client-with-embedded-web/design.md).
+> [`openspec/changes/archive/2026-11-21-replace-telegram-client-with-embedded-web/design.md`](./openspec/changes/archive/2026-11-21-replace-telegram-client-with-embedded-web/design.md).
 > It is distinct from the inbound bot of [`TELEGRAM_BOT_ARCHITECTURE.md`](./TELEGRAM_BOT_ARCHITECTURE.md):
 > the bot speaks the Bot API with a bot token from the server; this module
 > speaks MTProto with viewer sessions in the browser. The two share nothing

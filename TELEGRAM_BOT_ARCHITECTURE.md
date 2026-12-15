@@ -1,6 +1,6 @@
 # TELEGRAM_BOT_ARCHITECTURE.md
 
-> Architecture reference for the MES Telegram bot — the **inbound** channel that lets a linked user reach the system from Telegram. This document describes the **structure** of the bot module: its lifecycle, layers, command surface, engines, authorization model, data entities, integrations, and extension points. It is derived from the bot's OpenSpec artifacts — [`openspec/specs/core/telegram-bot/spec.md`](./openspec/specs/core/telegram-bot/spec.md) for the requirements and the change designs (archived [`archive/2026-11-01-add-telegram-bot`](./openspec/changes/archive/2026-11-01-add-telegram-bot/design.md) and [`fix-telegram-bot-commands`](./openspec/changes/fix-telegram-bot-commands/design.md)) for the decisions behind them — and should be read alongside [`SYSTEM_ARCHITECTURE.md`](./SYSTEM_ARCHITECTURE.md), which describes the system the bot plugs into.
+> Architecture reference for the MES Telegram bot — the **inbound** channel that lets a linked user reach the system from Telegram. This document describes the **structure** of the bot module: its lifecycle, layers, command surface, engines, authorization model, data entities, integrations, and extension points. It is derived from the bot's OpenSpec artifacts — [`openspec/specs/core/telegram-bot/spec.md`](./openspec/specs/core/telegram-bot/spec.md) for the requirements and the change designs (archived [`archive/2026-11-01-add-telegram-bot`](./openspec/changes/archive/2026-11-01-add-telegram-bot/design.md) and [`archive/2026-11-07-fix-telegram-bot-commands`](./openspec/changes/archive/2026-11-07-fix-telegram-bot-commands/design.md)) for the decisions behind them — and should be read alongside [`SYSTEM_ARCHITECTURE.md`](./SYSTEM_ARCHITECTURE.md), which describes the system the bot plugs into.
 
 ---
 
@@ -185,7 +185,7 @@ Dependencies point inward: the command surface depends on middleware, rendering,
 - **Key capabilities.** Settings precedence ladder (§9.2); conflict-aware startup with a fresh `Bot` per attempt (§9.1); token inheritance from the outbound webhook row so a deployment that configured Telegram earlier needs no re-entry; the link/session API (`resolveLinkedViewer`, `upsertLink`, `revokeLink`, `consumeLinkCode`).
 - **Who can reach it.** Nobody directly — it is infrastructure. Its configuration is edited in the web app's Settings → Telegram (technical roles only).
 
-### 6.2 Authentication Surface — `commands/login.ts`, `guard.ts`
+### 6.2 Authentication Surface — `commands/login.ts`, `commands/logout.ts`, `guard.ts`
 
 - **Purpose.** Turn an anonymous Telegram chat into a resolved MES session, and end it again.
 - **Responsibilities.** `/start` and `/help` (context-aware); `/link` with a one-time code; `/login` credentials fallback; `/logout` revoke-and-confirm; the guard middleware every later surface sits behind. `/clear` is declared here too, but it is cleanup-only and is documented in §6.7 rather than an authentication step.
