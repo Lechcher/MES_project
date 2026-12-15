@@ -21,12 +21,12 @@
  * Assertions keep clear of the query separator, which static markup escapes.
  */
 
-import { describe, expect, mock, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { NextIntlClientProvider } from "next-intl";
 import { renderToStaticMarkup } from "react-dom/server";
-import * as mesServer from "@/lib/mes/server";
 import { ThemeProvider } from "@/lib/mes/theme/provider";
 import { TelegramContext } from "@/lib/telegram/provider";
+import { telegramWebOrigin } from "@/lib/telegram/session-bridge";
 import { LINKING_SLOT_MIN } from "@/lib/telegram/session-store";
 import {
   type TelegramAccountEntry,
@@ -36,11 +36,17 @@ import type { TelegramAccount } from "@/lib/telegram/types";
 import en from "../../../messages/en.json";
 
 // Unit tests pin that the frame mounts with a configured isolated origin; the
-// real value comes from the environment at app runtime.
-mock.module("@/lib/mes/server", () => ({
-  ...mesServer,
-  TELEGRAM_WEB_ORIGIN: "/telegram-web",
-}));
+// real value comes from the environment at app runtime. The origin resolver
+// reads the env value at render time, so setting it here is the seam.
+beforeEach(() => {
+  process.env.NEXT_PUBLIC_TELEGRAM_WEB_ORIGIN = "/telegram-web";
+});
+
+afterEach(() => {
+  delete process.env.NEXT_PUBLIC_TELEGRAM_WEB_ORIGIN;
+  // biome-ignore lint/suspicious/noExplicitAny: resetting the stub
+  (globalThis as any).window = undefined;
+});
 const { defaultAccountId, WorkspaceStates } = await import(
   "./telegram-workspace"
 );
@@ -110,6 +116,34 @@ describe("Telegram workspace", () => {
     expect(markup).toContain("theme=light");
     expect(markup).toContain(LINK_HINT);
     expect(markup).not.toContain("<button");
+  });
+
+  test("on a custom dev port the frame src and bridge share the resolved origin", async () => {
+    process.env.NEXT_PUBLIC_TELEGRAM_WEB_ORIGIN =
+      "http://telegram-web.localhost:3000/telegram-web";
+    const controller = controllerWith([]);
+    await controller.start();
+    controller.startLinking();
+
+    // biome-ignore lint/suspicious/noExplicitAny: stub page location
+    (globalThis as any).window = {
+      location: {
+        hostname: "localhost",
+        port: "3100",
+        origin: "http://localhost:3100",
+      },
+    };
+    const markup = renderWorkspace(controller);
+
+    const src = markup.match(/src="([^"]+)"/)?.[1];
+    if (!src) throw new Error("expected the client frame to mount");
+    expect(
+      src.startsWith(
+        "http://telegram-web.localhost:3100/telegram-web/index.html",
+      ),
+    ).toBe(true);
+    expect(new URL(src).origin).toBe(telegramWebOrigin());
+    expect(telegramWebOrigin()).toBe("http://telegram-web.localhost:3100");
   });
 
   test("a viewer with accounts sees the client at the stable slot", async () => {

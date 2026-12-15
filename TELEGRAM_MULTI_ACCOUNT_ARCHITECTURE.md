@@ -17,8 +17,14 @@
 
 The chat surface is **not** written by MES: it is the Telegram Web A client
 (telegram-tt, GPL-3.0-or-later, vendored at `frontend/public/telegram-web/`,
-see [`NOTICES.md`](./NOTICES.md)), embedded same-origin in an iframe at
-`/telegram-web/index.html?account=<slot>&theme=<light|dark>`. MES adds only
+see [`NOTICES.md`](./NOTICES.md)), embedded in an iframe from the isolated
+Telegram Web origin configured by `NEXT_PUBLIC_TELEGRAM_WEB_ORIGIN` (the
+vendored build under its `/telegram-web` path — e.g.
+`http://telegram-web.localhost:3000/telegram-web` in dev, loaded as
+`…/telegram-web/index.html?account=<slot>&theme=<light|dark>`). On loopback
+dev hosts the page's current port is adopted automatically, so any dev port
+works; an unset origin fails closed instead of embedding same-origin.
+MES adds only
 the parts Telegram Web cannot have: the account list belongs to a MES viewer,
 the sessions are backed up to the MES backend so they restore on any device,
 and the client follows the MES shell's light/dark theme.

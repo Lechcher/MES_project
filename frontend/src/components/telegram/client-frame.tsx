@@ -27,8 +27,8 @@
  */
 
 import { forwardRef, useImperativeHandle, useRef } from "react";
-import { TELEGRAM_WEB_ORIGIN } from "@/lib/mes/server";
 import type { ResolvedTheme } from "@/lib/mes/theme/config";
+import { telegramWebBase } from "@/lib/telegram/session-bridge";
 
 export interface ClientFrameProps {
   /** The mounted account's slot; `null` renders nothing. */
@@ -50,6 +50,13 @@ const ClientFrameInner = forwardRef<ClientFrameHandle, ClientFrameProps>(
     // change must not rebuild the URL of an already-mounted frame.
     const bootTheme = useRef(theme).current;
 
+    // The effective client base, resolved through the same resolver the
+    // session bridge binds postMessage to: on loopback dev hosts the page's
+    // current port is adopted, so a non-default dev port still reaches the
+    // client. Stable for the page's lifetime, so computing it per render
+    // never changes an already-mounted frame's URL.
+    const telegramBase = telegramWebBase();
+
     useImperativeHandle(ref, () => ({
       get frame() {
         return frameRef.current;
@@ -60,7 +67,7 @@ const ClientFrameInner = forwardRef<ClientFrameHandle, ClientFrameProps>(
 
     if (slot === null) return null;
 
-    if (!TELEGRAM_WEB_ORIGIN) {
+    if (!telegramBase) {
       return (
         <div
           role="alert"
@@ -77,7 +84,7 @@ const ClientFrameInner = forwardRef<ClientFrameHandle, ClientFrameProps>(
         ref={frameRef}
         key={slot}
         data-telegram-frame=""
-        src={`${TELEGRAM_WEB_ORIGIN}/index.html?account=${slot}&theme=${bootTheme}`}
+        src={`${telegramBase}/index.html?account=${slot}&theme=${bootTheme}`}
         title={label}
         // Telegram Web asks for camera and microphone for calls and for the
         // QR-login scan; without these the embedded client degrades.

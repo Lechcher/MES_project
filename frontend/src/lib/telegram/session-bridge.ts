@@ -46,22 +46,75 @@ const LOCKED_PASSCODE_STATES = new Set([
 /** How often the poll re-reads a slot's blob when no event fires. */
 const POLL_INTERVAL_MS = 2000;
 
-/**
- * The configured isolated Telegram Web origin (2026-12 audit N12/N20), or
- * `""` when unconfigured. Every bridge message is bound to this exact
- * origin in both directions — never a wildcard.
- */
-export function telegramWebOrigin(): string {
+/** The parts of the page location the origin resolver reads. */
+export interface PageLocationLike {
+  hostname: string;
+  port: string;
+}
+
+function isLocalhostFamily(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  return host === "localhost" || host.endsWith(".localhost");
+}
+
+interface ResolvedTelegramWebUrl {
+  /** Bare origin the bridge binds postMessage to (`""` when unconfigured). */
+  origin: string;
+  /** Origin plus the configured path — the iframe base URL. */
+  base: string;
+}
+
+function resolveTelegramWebUrl(
+  page?: PageLocationLike | null,
+): ResolvedTelegramWebUrl {
   const raw = (process.env.NEXT_PUBLIC_TELEGRAM_WEB_ORIGIN ?? "").replace(
     /\/+$/,
     "",
   );
-  if (raw === "") return "";
+  if (raw === "") return { origin: "", base: "" };
+  let url: URL;
   try {
-    return new URL(raw).origin;
+    url = new URL(raw);
   } catch {
-    return raw;
+    return { origin: raw, base: raw };
   }
+  const pageLocation =
+    page ?? (typeof window !== "undefined" ? window.location : null);
+  if (
+    pageLocation &&
+    typeof pageLocation.hostname === "string" &&
+    isLocalhostFamily(url.hostname) &&
+    isLocalhostFamily(pageLocation.hostname)
+  ) {
+    // Loopback dev: the configured port names the default dev server, but the
+    // page may be served from any dev port — adopt it so the documented env
+    // value works unchanged. Scheme, host, and path stay as configured; a
+    // default port serializes with no port at all.
+    url.port = pageLocation.port;
+  }
+  const path = url.pathname.replace(/\/+$/, "");
+  return { origin: url.origin, base: `${url.origin}${path}` };
+}
+
+/**
+ * The effective isolated Telegram Web origin (2026-12 audit N12/N20), or
+ * `""` when unconfigured. Every bridge message is bound to this exact
+ * origin in both directions — never a wildcard. On loopback dev hosts the
+ * configured port is replaced with the page's current port (see
+ * `resolveTelegramWebUrl`); every other configuration is used verbatim.
+ */
+export function telegramWebOrigin(page?: PageLocationLike | null): string {
+  return resolveTelegramWebUrl(page).origin;
+}
+
+/**
+ * The effective Telegram Web base URL (origin plus configured path) the
+ * embedded frame loads from, or `""` when unconfigured. Companions
+ * `telegramWebOrigin` so the iframe `src` and the bridge always agree on
+ * the same effective origin.
+ */
+export function telegramWebBase(page?: PageLocationLike | null): string {
+  return resolveTelegramWebUrl(page).base;
 }
 
 function storage(): Storage | null {

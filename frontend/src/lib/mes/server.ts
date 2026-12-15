@@ -26,11 +26,6 @@ export const MES_EXPORTS_URL = `${MES_API_URL}/api/v1/exports`;
 /** Name of the httpOnly cookie that carries the backend session token. */
 export const MES_SESSION_COOKIE = "mes_session";
 
-/** Isolated origin for the vendored Telegram Web client iframe. */
-export const TELEGRAM_WEB_ORIGIN = (
-  process.env.NEXT_PUBLIC_TELEGRAM_WEB_ORIGIN ?? ""
-).replace(/\/+$/, "");
-
 export interface BackendGraphQLError {
   message: string;
   path?: (string | number)[];
@@ -153,6 +148,7 @@ export const MES_SERVER_VIEWER_QUERY = /* GraphQL */ `
         userCode
         fullName
         email
+        twoFactorEnabled
         department {
           id
           code
@@ -175,6 +171,8 @@ export const MES_SERVER_VIEWER_QUERY = /* GraphQL */ `
 export const MES_LOGIN_MUTATION = /* GraphQL */ `
   mutation Login($input: LoginInput!) {
     login(input: $input) {
+      twoFactorRequired
+      challengeToken
       session {
         id
         token
@@ -186,6 +184,7 @@ export const MES_LOGIN_MUTATION = /* GraphQL */ `
           userCode
           fullName
           email
+          twoFactorEnabled
           department {
             id
             code
@@ -205,6 +204,137 @@ export const MES_LOGIN_MUTATION = /* GraphQL */ `
   }
 `;
 
+export const MES_COMPLETE_TOTP_MUTATION = /* GraphQL */ `
+  mutation CompleteTotpLogin($input: CompleteTotpLoginInput!) {
+    completeTotpLogin(input: $input) {
+      session {
+        id
+        token
+        expiresAt
+      }
+      viewer {
+        user {
+          id
+          userCode
+          fullName
+          email
+          twoFactorEnabled
+          department {
+            id
+            code
+            name
+          }
+          roles {
+            code
+            name
+          }
+        }
+        session {
+          id
+          expiresAt
+        }
+        permissionCodes
+      }
+    }
+  }
+`;
+
+export const MES_PASSKEY_AUTH_OPTIONS_MUTATION = /* GraphQL */ `
+  mutation PasskeyAuthenticationOptions {
+    passkeyAuthenticationOptions {
+      options
+      challengeId
+    }
+  }
+`;
+
+export const MES_VERIFY_PASSKEY_AUTH_MUTATION = /* GraphQL */ `
+  mutation VerifyPasskeyAuthentication($input: VerifyPasskeyAuthenticationInput!) {
+    verifyPasskeyAuthentication(input: $input) {
+      session {
+        id
+        token
+        expiresAt
+      }
+      viewer {
+        user {
+          id
+          userCode
+          fullName
+          email
+          twoFactorEnabled
+          department {
+            id
+            code
+            name
+          }
+          roles {
+            code
+            name
+          }
+        }
+        session {
+          id
+          expiresAt
+        }
+        permissionCodes
+      }
+    }
+  }
+`;
+
+export const MES_AUTH_METHODS_QUERY = /* GraphQL */ `
+  query AuthMethods {
+    authMethods {
+      ssoEnabled
+      ssoProviderName
+    }
+  }
+`;
+
+export const MES_SSO_AUTHORIZATION_URL_MUTATION = /* GraphQL */ `
+  mutation SsoAuthorizationUrl($input: SsoAuthorizationUrlInput!) {
+    ssoAuthorizationUrl(input: $input) {
+      url
+    }
+  }
+`;
+
+export const MES_COMPLETE_SSO_MUTATION = /* GraphQL */ `
+  mutation CompleteSsoLogin($input: CompleteSsoLoginInput!) {
+    completeSsoLogin(input: $input) {
+      session {
+        id
+        token
+        expiresAt
+      }
+      viewer {
+        user {
+          id
+          userCode
+          fullName
+          email
+          twoFactorEnabled
+          department {
+            id
+            code
+            name
+          }
+          roles {
+            code
+            name
+          }
+        }
+        session {
+          id
+          expiresAt
+        }
+        permissionCodes
+      }
+    }
+  }
+`;
+
 export const MES_LOGOUT_MUTATION = /* GraphQL */ `
   mutation Logout {
     logout
@@ -217,15 +347,49 @@ export interface MesViewerUser {
   userCode: string;
   fullName: string;
   email: string;
+  twoFactorEnabled?: boolean;
   department: { id: string; code: string; name: string } | null;
   roles: { code: string; name: string }[];
 }
 
+/**
+ * One login-shaped result (password, TOTP completion, passkey, SSO).
+ * When a second factor is still owed, `session`/`viewer` are null and
+ * `challengeToken` carries the short-lived completion challenge.
+ */
+export interface MesLoginPayload {
+  twoFactorRequired?: boolean;
+  challengeToken?: string | null;
+  session: { id: string; token: string; expiresAt: string } | null;
+  viewer: { user: MesViewerUser; permissionCodes: string[] } | null;
+}
+
 export interface MesLoginResult {
-  login: {
-    session: { id: string; token: string; expiresAt: string };
-    viewer: { user: MesViewerUser; permissionCodes: string[] };
-  };
+  login: MesLoginPayload;
+}
+
+export interface MesCompleteTotpResult {
+  completeTotpLogin: MesLoginPayload;
+}
+
+export interface MesVerifyPasskeyResult {
+  verifyPasskeyAuthentication: MesLoginPayload;
+}
+
+export interface MesCompleteSsoResult {
+  completeSsoLogin: MesLoginPayload;
+}
+
+export interface MesPasskeyAuthOptionsResult {
+  passkeyAuthenticationOptions: { options: string; challengeId: string };
+}
+
+export interface MesAuthMethodsResult {
+  authMethods: { ssoEnabled: boolean; ssoProviderName: string | null };
+}
+
+export interface MesSsoAuthorizationUrlResult {
+  ssoAuthorizationUrl: { url: string };
 }
 
 export interface MesViewerQueryResult {

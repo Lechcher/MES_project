@@ -1066,7 +1066,7 @@ the same slot on the shared origin.
 | File | Variable | Purpose |
 | --- | --- | --- |
 | `backend/.env` | `TELEGRAM_ENCRYPTION_KEY` | 32-byte AES-256 key, generated with `openssl rand -hex 32`. Encrypts the stored session material |
-| `frontend/.env` | `NEXT_PUBLIC_TELEGRAM_WEB_ORIGIN` | Isolated origin that serves the vendored client — `http://telegram-web.localhost:3000/telegram-web` on the host (a distinct origin from `localhost:3000`, which resolves to loopback without a hosts entry), or the stack's origin from `docker/.env.prod` in containers. Inlined at build time |
+| `frontend/.env` | `NEXT_PUBLIC_TELEGRAM_WEB_ORIGIN` | Isolated origin that serves the vendored client — `http://telegram-web.localhost:3000/telegram-web` on the host (a distinct origin from the MES page origin; `*.localhost` resolves to loopback without a hosts entry, and on loopback dev hosts the page's current port is adopted automatically, so the `:3000` here is only the default-port example), or the stack's origin from `docker/.env.prod` in containers. Inlined at build time |
 
 With no encryption key the module refuses to link an account (an actionable
 configuration error) rather than storing a session unencrypted; with no

@@ -19,6 +19,8 @@ import {
   readAllSessionBlobs,
   readSessionBlob,
   sessionKey,
+  telegramWebBase,
+  telegramWebOrigin,
   watchAllSessionSlots,
   writeSessionBlob,
 } from "./session-bridge";
@@ -162,6 +164,66 @@ describe("session material on MES's origin", () => {
   });
 });
 
+describe("effective Telegram Web origin (loopback dev port)", () => {
+  const DEV_ENV = "http://telegram-web.localhost:3000/telegram-web";
+
+  test("adopts the page port on a custom dev port", () => {
+    process.env.NEXT_PUBLIC_TELEGRAM_WEB_ORIGIN = DEV_ENV;
+    const page = { hostname: "localhost", port: "3100" };
+    expect(telegramWebOrigin(page)).toBe("http://telegram-web.localhost:3100");
+    expect(telegramWebBase(page)).toBe(
+      "http://telegram-web.localhost:3100/telegram-web",
+    );
+  });
+
+  test("adopts the port for a mes.localhost page too", () => {
+    process.env.NEXT_PUBLIC_TELEGRAM_WEB_ORIGIN = DEV_ENV;
+    expect(telegramWebOrigin({ hostname: "mes.localhost", port: "3100" })).toBe(
+      "http://telegram-web.localhost:3100",
+    );
+  });
+
+  test("a default-port page drops the port", () => {
+    process.env.NEXT_PUBLIC_TELEGRAM_WEB_ORIGIN = DEV_ENV;
+    const page = { hostname: "localhost", port: "" };
+    expect(telegramWebOrigin(page)).toBe("http://telegram-web.localhost");
+    expect(telegramWebBase(page)).toBe(
+      "http://telegram-web.localhost/telegram-web",
+    );
+  });
+
+  test("a non-localhost configured origin is used verbatim", () => {
+    process.env.NEXT_PUBLIC_TELEGRAM_WEB_ORIGIN =
+      "https://telegram.example.com:8443/app";
+    const page = { hostname: "localhost", port: "3100" };
+    expect(telegramWebOrigin(page)).toBe("https://telegram.example.com:8443");
+    expect(telegramWebBase(page)).toBe("https://telegram.example.com:8443/app");
+  });
+
+  test("a non-loopback page uses the configured origin verbatim", () => {
+    process.env.NEXT_PUBLIC_TELEGRAM_WEB_ORIGIN = DEV_ENV;
+    const page = { hostname: "mes.example.com", port: "8443" };
+    expect(telegramWebOrigin(page)).toBe("http://telegram-web.localhost:3000");
+    expect(telegramWebBase(page)).toBe(
+      "http://telegram-web.localhost:3000/telegram-web",
+    );
+  });
+
+  test("unconfigured stays empty (fails closed)", () => {
+    delete process.env.NEXT_PUBLIC_TELEGRAM_WEB_ORIGIN;
+    const page = { hostname: "localhost", port: "3100" };
+    expect(telegramWebOrigin(page)).toBe("");
+    expect(telegramWebBase(page)).toBe("");
+  });
+
+  test("an unparsable configured value keeps the raw fallback", () => {
+    process.env.NEXT_PUBLIC_TELEGRAM_WEB_ORIGIN = "not-a-url";
+    const page = { hostname: "localhost", port: "3100" };
+    expect(telegramWebOrigin(page)).toBe("not-a-url");
+    expect(telegramWebBase(page)).toBe("not-a-url");
+  });
+});
+
 describe("isPasscodeLocked", () => {
   test("the recorded lock states block hydration", () => {
     for (const state of ["true", "enabling", "disabling", "false"]) {
@@ -197,6 +259,31 @@ describe("watchAllSessionSlots", () => {
     });
 
     expect(seen).toEqual([]);
+    stop();
+  });
+
+  test("matches the runtime-resolved origin on a custom dev port (N12)", () => {
+    process.env.NEXT_PUBLIC_TELEGRAM_WEB_ORIGIN =
+      "http://telegram-web.localhost:3000/telegram-web";
+    // biome-ignore lint/suspicious/noExplicitAny: stub page location
+    (globalThis as any).window.location = {
+      origin: "http://localhost:3100",
+      hostname: "localhost",
+      port: "3100",
+    };
+    const seen: Array<[number, string]> = [];
+    const stop = watchAllSessionSlots((slot, blob) => seen.push([slot, blob]));
+
+    // The stale configured port is rejected; the page's port is accepted.
+    announceFrameSession(5, "stale-port-blob", {
+      origin: "http://telegram-web.localhost:3000",
+    });
+    expect(seen).toEqual([]);
+
+    announceFrameSession(5, "custom-port-blob", {
+      origin: "http://telegram-web.localhost:3100",
+    });
+    expect(seen).toEqual([[5, "custom-port-blob"]]);
     stop();
   });
 
@@ -324,6 +411,29 @@ describe("postSessionToFrame (2026-12 audit N20)", () => {
     postSessionToFrame(frame, 3, "blob-3");
     expect(posts).toHaveLength(1);
     expect(posts[0]?.targetOrigin).toBe(FRAME_ORIGIN);
+  });
+
+  test("targets the runtime-resolved origin on a custom dev port (N20)", () => {
+    process.env.NEXT_PUBLIC_TELEGRAM_WEB_ORIGIN =
+      "http://telegram-web.localhost:3000/telegram-web";
+    // biome-ignore lint/suspicious/noExplicitAny: stub page location
+    (globalThis as any).window.location = {
+      origin: "http://localhost:3100",
+      hostname: "localhost",
+      port: "3100",
+    };
+    const posts: Array<{ message: unknown; targetOrigin: string }> = [];
+    const frame = {
+      contentWindow: {
+        postMessage: (message: unknown, targetOrigin: string) => {
+          posts.push({ message, targetOrigin });
+        },
+      },
+      // biome-ignore lint/suspicious/noExplicitAny: stub frame
+    } as any;
+    postSessionToFrame(frame, 3, "blob-3");
+    expect(posts).toHaveLength(1);
+    expect(posts[0]?.targetOrigin).toBe("http://telegram-web.localhost:3100");
   });
 
   test("posts nothing when no Telegram Web origin is configured", () => {
