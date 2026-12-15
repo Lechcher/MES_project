@@ -39,6 +39,18 @@ export interface ClientFrameProps {
   theme: ResolvedTheme;
 }
 
+/**
+ * Cache-bust version for the frame URL. Bump whenever response headers for
+ * the framed document change (e.g. its CSP): already-open tabs keep their
+ * frame element (keyed by slot), and changing `src` is what forces the
+ * browser to navigate the frame to a freshly-fetched document instead of
+ * spinning on the stale one. The vendored client's service worker keys its
+ * cache by full URL, query included, so a new version also bypasses any
+ * poisoned cached shell. (v2: connect-src/script-src relaxation for the
+ * Telegram data-center legs.)
+ */
+const TELEGRAM_FRAME_VERSION = "2";
+
 export interface ClientFrameHandle {
   /** The underlying iframe element, or `null` when unmounted. */
   frame: HTMLIFrameElement | null;
@@ -84,7 +96,7 @@ const ClientFrameInner = forwardRef<ClientFrameHandle, ClientFrameProps>(
         ref={frameRef}
         key={slot}
         data-telegram-frame=""
-        src={`${telegramBase}/index.html?account=${slot}&theme=${bootTheme}`}
+        src={`${telegramBase}/index.html?account=${slot}&theme=${bootTheme}&v=${TELEGRAM_FRAME_VERSION}`}
         title={label}
         // Telegram Web asks for camera and microphone for calls and for the
         // QR-login scan; without these the embedded client degrades.
